@@ -563,6 +563,14 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron { transform: rotate(180d
 .fp-space-room-label { fill: #282522; stroke: #f1e7d7c4; stroke-width: .038px; paint-order: stroke; stroke-linejoin: round; font-size: var(--fp-space-label, .27px); font-weight: 620; text-anchor: middle; pointer-events: none; }
 .fp-space-room-label { transition: opacity .25s ease; }
 .fp-space-room-label[data-near-person] { opacity: .16; }
+.fp-space-room-note { font-size: .82em; font-weight: 700; fill: #2f5fd0; }
+.fp-space-room-note[data-tone="good"] { fill: #1f7a45; }
+.fp-space-room-note[data-tone="warn"] { fill: #a85a06; }
+.fp-space-room-note[data-tone="urgent"] { fill: #b3261e; }
+.fp-room-note { fill: #9fb6ff; font-size: var(--fp-room-size, .17px); font-weight: 650; }
+.fp-room-note[data-tone="good"] { fill: #6fd69a; }
+.fp-room-note[data-tone="warn"] { fill: #f3b55b; }
+.fp-room-note[data-tone="urgent"] { fill: #ff8f88; }
 .fp-stair-plan { color: #ead4a7; }
 .fp-stairwell { fill: #3a372f; fill-opacity: .88; stroke: currentColor; stroke-width: .028px; }
 .fp-stair-plan line { stroke: #b6a486; stroke-width: .018px; }

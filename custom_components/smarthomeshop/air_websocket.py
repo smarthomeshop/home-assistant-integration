@@ -1,0 +1,238 @@
+"""WebSocket commands of the room air advice, for the panel and Live Home."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from .air_geometry import airing_routes, floor_area, room_opening, room_volume
+from .air_runtime import (
+    AIR_ADVICE_COORDINATOR,
+    AirAdviceCoordinator,
+    area_window_entities,
+    find_weather_entity,
+    mobile_notify_services,
+)
+from .air_settings import default_room_air_settings, normalise_room_air_settings
+from .const import DOMAIN, SIGNAL_AIR_CHANGED
+
+# Contacts a user may pick by hand for a room: a balcony door airs as well.
+_PICKABLE_CONTACTS = ("window", "door", "opening", "garage_door")
+
+
+def _coordinator(hass: HomeAssistant) -> AirAdviceCoordinator | None:
+    coordinator = hass.data.get(DOMAIN, {}).get(AIR_ADVICE_COORDINATOR)
+    return coordinator if isinstance(coordinator, AirAdviceCoordinator) else None
+
+
+def _name(hass: HomeAssistant, entity_id: str) -> str:
+    state = hass.states.get(entity_id)
+    return str(state.attributes.get("friendly_name") or entity_id) if state else entity_id
+
+
+def _contact_options(hass: HomeAssistant) -> list[dict[str, Any]]:
+    registry = er.async_get(hass)
+    options: list[dict[str, Any]] = []
+    for state in hass.states.async_all("binary_sensor"):
+        if state.attributes.get("device_class") not in _PICKABLE_CONTACTS:
+            continue
+        entry = registry.async_get(state.entity_id)
+        if entry is not None and entry.platform == DOMAIN:
+            continue
+        options.append(
+            {
+                "entity_id": state.entity_id,
+                "name": _name(hass, state.entity_id),
+                "device_class": state.attributes.get("device_class"),
+            }
+        )
+    return sorted(options, key=lambda option: option["name"].lower())
+
+
+def air_overview(hass: HomeAssistant) -> dict[str, Any]:
+    """Return the settings and the advice of every room in one answer."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _coordinator(hass)
+    settings = store.get_air_settings()
+    advice = (coordinator.data or {}) if coordinator else {}
+    stored_rooms = [room for room in store.get_rooms() if room.get("id")]
+    routes = airing_routes(stored_rooms, settings["rooms"])
+    names = {str(room["id"]): str(room.get("name") or "Room") for room in stored_rooms}
+
+    rooms: list[dict[str, Any]] = []
+    for room in stored_rooms:
+        room_id = str(room["id"])
+        route = routes[room_id]
+        opening = room_opening(room)
+        area = floor_area(room)
+        volume = room_volume(room)
+        rooms.append(
+            {
+                "room_id": room_id,
+                "room_name": names[room_id],
+                "settings": settings["rooms"].get(room_id) or default_room_air_settings(),
+                "advice": advice.get(room_id),
+                "plan": {
+                    "area_m2": None if area is None else round(area, 1),
+                    "volume_m3": None if volume is None else round(volume, 1),
+                    "windows": opening.count,
+                    "opening_area_m2": round(opening.area_m2, 2),
+                    "has_window": route.has_window,
+                    "via": list(route.via),
+                    "via_names": [names[other] for other in route.via],
+                    "route_source": route.source,
+                    "area_contacts": area_window_entities(hass, room.get("haAreaId")),
+                },
+            }
+        )
+
+    return {
+        "settings": {key: value for key, value in settings.items() if key != "rooms"},
+        "rooms": rooms,
+        "outdoor": dict(coordinator.outdoor) if coordinator else {},
+        "available": bool(coordinator and coordinator.last_update_success),
+        "options": {
+            "weather_entities": [
+                {"entity_id": state.entity_id, "name": _name(hass, state.entity_id)}
+                for state in hass.states.async_all("weather")
+            ],
+            "detected_weather_entity": find_weather_entity(hass),
+            "notify_services": mobile_notify_services(hass),
+            "contacts": _contact_options(hass),
+        },
+    }
+
+
+async def _apply(hass: HomeAssistant) -> None:
+    """Let entities and the coordinator pick up changed settings."""
+    async_dispatcher_send(hass, SIGNAL_AIR_CHANGED)
+    coordinator = _coordinator(hass)
+    if coordinator is not None:
+        await coordinator.async_refresh()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "smarthomeshop/air"})
+@callback
+def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Return the air advice of every room and its settings."""
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/settings",
+        vol.Required("settings"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Save the settings of the home; the rooms keep theirs."""
+    if not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    store = hass.data[DOMAIN]["store"]
+    rooms = store.get_air_settings()["rooms"]
+    await store.async_set_air_settings({**msg["settings"], "rooms": rooms})
+    await _apply(hass)
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/room",
+        vol.Required("room_id"): str,
+        vol.Required("settings"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Save the air advice settings of one room."""
+    if not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    store = hass.data[DOMAIN]["store"]
+    if store.get_room(msg["room_id"]) is None:
+        connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    settings = store.get_air_settings()
+    settings["rooms"][msg["room_id"]] = normalise_room_air_settings(msg["settings"])
+    await store.async_set_air_settings(settings)
+    await _apply(hass)
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/mark_aired",
+        vol.Required("room_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Record that a room was aired."""
+    coordinator = _coordinator(hass)
+    if coordinator is None or not await coordinator.async_mark_aired([msg["room_id"]]):
+        connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/snooze",
+        vol.Optional("room_id"): str,
+        vol.Optional("hours", default=1): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=24)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Keep the advice quiet for a while; zero hours ends the pause."""
+    coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
+    room_ids = [msg["room_id"]] if msg.get("room_id") else None
+    await coordinator.async_snooze(room_ids, msg["hours"])
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/reset_learning",
+        vol.Optional("room_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_reset_air_learning(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Forget what rooms learned about themselves."""
+    if not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
+    await coordinator.async_reset_learning([msg["room_id"]] if msg.get("room_id") else None)
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@callback
+def async_register_air_websocket(hass: HomeAssistant) -> None:
+    """Register the air advice commands."""
+    for command in (
+        ws_get_air,
+        ws_set_air_settings,
+        ws_set_air_room,
+        ws_mark_aired,
+        ws_snooze_air,
+        ws_reset_air_learning,
+    ):
+        websocket_api.async_register_command(hass, command)

@@ -13,6 +13,8 @@ and appliances around energy prices and solar.
   where people are, live.
 - **Room presence** from one or more radars per room, with room occupancy,
   temperature, humidity and CO2 entities.
+- **Air advice** per room: when to open a window, for how long, and when
+  airing does not help.
 - **Smart Energy**: dynamic prices, Home Assistant Energy sync, home battery
   planning, Smart EV charging and Smart Loads.
 - **Leak detection** for the water kits.
@@ -27,6 +29,7 @@ https://github.com/user-attachments/assets/4ae4f82c-ce34-4ee5-94c5-f45d7761d2e5
 - [Adding your devices](#adding-your-devices)
 - [The SmartHomeShop.io panel](#the-smarthomeshopio-panel)
 - [Floorplan Designer and presence](#floorplan-designer-and-presence)
+- [Air advice](#air-advice)
 - [Smart Energy](#smart-energy)
 - [Lovelace cards](#lovelace-cards)
 - [Updating](#updating)
@@ -165,6 +168,91 @@ checks the overlap between radars before it can be turned on.
 The radar firmware contract lives in the
 [radar-mounting repository](https://github.com/smarthomeshop/radar-mounting).
 
+## Air advice
+
+Every room you drew gets advice on airing, worked out from the temperature,
+humidity and CO2 its sensors measure and from the air outside. You find it on
+the **Dashboard** of the panel, on Live Home in the room itself, and as
+entities of the room.
+
+- **Does airing help?** The advice compares how much water the air holds
+  inside and outside. Cold winter air is dry even when it rains, so airing
+  dries the room. On a muggy summer day the air outside holds more water than
+  the air inside, and the advice tells you that opening a window does not help.
+- **Mould risk.** From the temperature inside and outside it estimates how
+  damp the air gets against the coldest spot of an outer wall. Mould grows
+  where that stays above about 80%. Tell it how well your home is insulated.
+- **How long.** A few minutes with frost, longer in summer. While you heat,
+  the time is kept short so the room cools down by no more than two degrees
+  (you choose that number).
+- **It learns your rooms.** After each airing it knows a little better how
+  fast a room swaps its air and how fast it cools down, and how fast CO2 and
+  moisture build up again. From that it tells you when the next airing is due.
+- **No window contacts needed.** A window contact in the room's area is used
+  when there is one. Without it the airing is recognised from the drop in
+  CO2, or in cold weather from the room cooling and drying at the same time.
+  You can also tap **Mark as aired**.
+- **Rooms without a window.** The floor plan knows the windows and the doors
+  between rooms. A bathroom or hallway without a window is aired through the
+  room next to it, and the advice says which one.
+- **Cooling down in summer.** When it is warm inside and cooler outside the
+  advice is to open the windows, and to keep them closed while it is warmer
+  outside.
+- **Presence counts.** A room in use fills up faster. For a room without a
+  CO2 sensor the advice estimates the stale air from how long somebody has
+  been in the room.
+
+The outdoor air comes from a weather entity, which is found automatically, or
+from your own outdoor temperature and humidity sensors. Open the settings with
+the cog next to **Air advice** on the Dashboard (administrators only).
+
+### Notifications
+
+Turn on notifications in the air advice settings to get a message on your
+phone through the Home Assistant app:
+
+- **Time to air**, with the reason and the number of minutes. It has a
+  **Done** and a **Snooze** button.
+- **Aired enough**, when the air is fresh again.
+- **Close the window**, when the room cools down too far or the window has
+  been open too long while the heating is on.
+
+Messages go to the phones of the people who are at home, to every phone or to
+the phones you pick. Quiet hours keep the night silent, and a room does not
+ask again within the time you set.
+
+### Entities, actions and events
+
+Each room gets these entities on its room device: **Air advice**, **Airing
+need**, **Recommended airing time**, **Mould risk**, **Humidity at the wall**,
+**Absolute humidity**, **Dew point**, **Last aired**, **Next airing**,
+**Airing time today**, **Airings today**, the binary sensors **Airing
+recommended** and **Airing**, and a **Mark as aired** button.
+
+Three actions work on one room or on all of them:
+`smarthomeshop.mark_room_aired`, `smarthomeshop.snooze_air_advice` and
+`smarthomeshop.reset_air_learning`.
+
+For your own automations the event `smarthomeshop_air_advice` fires with a
+`type` of `airing_recommended`, `airing_started`, `aired_enough`,
+`close_window` or `airing_finished`, together with the `room_id` and
+`room_name`:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: smarthomeshop_air_advice
+    event_data:
+      type: airing_recommended
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.event.data.room_name }} needs fresh air."
+```
+
+The advice is an aid for a healthy home. It does not replace mechanical
+ventilation and it is not a safety system for gas or smoke.
+
 ## Smart Energy
 
 Connect your SmartHomeShop.io account under **Energy > Settings** to get
@@ -230,7 +318,8 @@ view: 3d          # or 2d
 height: 430
 ```
 
-Use `room_id` instead of `floor` to show a single room.
+Use `room_id` instead of `floor` to show a single room. A room that needs
+airing shows that under its name; set `show_air_advice: false` to leave it out.
 
 ## Updating
 

@@ -1,0 +1,105 @@
+"""Tests for the building physics behind the room air advice."""
+
+import math
+
+import pytest
+
+from custom_components.smarthomeshop import air_physics as physics
+
+
+def test_absolute_humidity_matches_known_values():
+    # Reference points from psychrometric tables.
+    assert physics.absolute_humidity(20, 50) == pytest.approx(8.6, abs=0.1)
+    assert physics.absolute_humidity(0, 100) == pytest.approx(4.8, abs=0.1)
+    assert physics.absolute_humidity(30, 100) == pytest.approx(30.4, abs=0.3)
+
+
+def test_relative_humidity_is_the_inverse_of_absolute_humidity():
+    absolute = physics.absolute_humidity(21.5, 63)
+    assert physics.relative_humidity_from_absolute(21.5, absolute) == pytest.approx(63)
+
+
+def test_dew_point_matches_known_values():
+    assert physics.dew_point(20, 50) == pytest.approx(9.3, abs=0.1)
+    assert physics.dew_point(20, 100) == pytest.approx(20, abs=0.01)
+    assert physics.dew_point(20, 0) is None
+
+
+def test_cold_outdoor_air_is_dry_once_it_warms_up():
+    outdoor = physics.absolute_humidity(5, 90)
+    assert physics.humidity_after_full_exchange(20, outdoor) == pytest.approx(35, abs=1)
+
+
+def test_wall_surface_follows_the_weather_by_its_temperature_factor():
+    assert physics.surface_temperature(20, 0, 0.7) == pytest.approx(14)
+    assert physics.surface_temperature(20, 0, 1.0) == pytest.approx(20)
+    # A warm day never makes the wall warmer than the room.
+    assert physics.surface_temperature(20, 28, 0.7) == pytest.approx(20)
+
+
+def test_air_against_a_cold_wall_is_more_humid_than_the_room():
+    surface = physics.surface_relative_humidity(20, 60, 0, 0.7)
+    assert surface == pytest.approx(88, abs=1)
+    assert physics.surface_relative_humidity(20, 60, 20, 0.7) == pytest.approx(60)
+    assert physics.surface_relative_humidity(20, 95, -10, 0.5) == 100
+
+
+def test_a_window_exchanges_more_air_when_it_is_colder_outside():
+    frost = physics.window_airflow(1.2, 1.2, 20, -5)
+    mild = physics.window_airflow(1.2, 1.2, 20, 15)
+    assert frost > mild > 0
+    assert frost / mild == pytest.approx(math.sqrt(25 / 5), rel=0.03)
+    assert physics.window_airflow(0, 1.2, 20, 5) == 0
+
+
+def test_wind_keeps_air_moving_without_a_temperature_difference():
+    assert physics.window_airflow(1.2, 1.2, 20, 20) == 0
+    assert physics.window_airflow(1.2, 1.2, 20, 20, wind_speed=2) == pytest.approx(216)
+
+
+def test_time_constant_of_an_ordinary_bedroom():
+    airflow = physics.window_airflow(1.2, 1.2, 20, 5)
+    assert physics.exchange_time_constant(41.6, airflow) == pytest.approx(3.7, abs=0.1)
+    assert physics.exchange_time_constant(41.6, 0) is None
+    assert physics.exchange_time_constant(0, airflow) is None
+
+
+def test_replacing_air_follows_an_exponential():
+    assert physics.fraction_replaced(4, 4) == pytest.approx(0.632, abs=0.001)
+    assert physics.minutes_to_replace(0.632, 4) == pytest.approx(4, abs=0.01)
+    assert physics.minutes_to_replace(0, 4) == 0
+    assert physics.minutes_to_replace(1, 4) is None
+    assert physics.fraction_replaced(0, 4) == 0
+
+
+def test_fraction_to_reach_a_target():
+    assert physics.fraction_to_reach(1400, 800, 420) == pytest.approx(0.612, abs=0.001)
+    assert physics.fraction_to_reach(700, 800, 420) == 0
+    # Outdoor air can never bring a room below what it holds itself.
+    assert physics.fraction_to_reach(10, 8, 9) is None
+    assert physics.fraction_to_reach(10, 8, 6) == pytest.approx(0.5)
+
+
+def test_temperature_limit_only_applies_when_the_room_can_cool_that_far():
+    assert physics.minutes_until_drop(20, 0, 2, 12) == pytest.approx(1.26, abs=0.01)
+    assert physics.minutes_until_drop(20, 19, 2, 12) is None
+    assert physics.minutes_until_drop(20, 0, 2, 0) is None
+
+
+def test_measured_time_constant_reads_back_an_airing():
+    end = 420 + (1400 - 420) * math.exp(-6 / 4)
+    assert physics.measured_time_constant(1400, end, 420, 6) == pytest.approx(4)
+    # Hardly any change, or a start at outdoor level, teaches nothing.
+    assert physics.measured_time_constant(1400, 1395, 420, 6) is None
+    assert physics.measured_time_constant(420, 420, 420, 6) is None
+    assert physics.measured_time_constant(1400, 425, 420, 6) is None
+
+
+def test_co2_builds_up_while_people_are_in_a_closed_room():
+    after = physics.co2_after_presence(420, 1, 40, 180, 0.4)
+    assert after == pytest.approx(1250, abs=10)
+    # An empty room slowly returns to outdoor level.
+    assert physics.co2_after_presence(1250, 0, 40, 600, 0.4) == pytest.approx(435, abs=5)
+    # A sealed room keeps rising in a straight line.
+    assert physics.co2_after_presence(420, 1, 40, 60, 0) == pytest.approx(895)
+    assert physics.co2_after_presence(900, 1, 0, 60, 0.4) == 900

@@ -196,6 +196,60 @@
       },
       "room_co2": {
         "name": "CO2 de la pièce"
+      },
+      "air_advice": {
+        "name": "Conseil d'aération",
+        "state": {
+          "ok": "L'air est bon",
+          "air": "Aérer maintenant",
+          "air_briefly": "Aérer brièvement",
+          "wait": "Aérer n'aide pas maintenant",
+          "keep_closed": "Garder les fenêtres fermées",
+          "airing": "Aération en cours",
+          "aired_enough": "Assez aéré",
+          "close_window": "Fermer la fenêtre"
+        }
+      },
+      "air_need": {
+        "name": "Besoin d'aération"
+      },
+      "air_minutes": {
+        "name": "Durée d'aération conseillée"
+      },
+      "air_absolute_humidity": {
+        "name": "Humidité absolue"
+      },
+      "air_dew_point": {
+        "name": "Point de rosée"
+      },
+      "air_surface_humidity": {
+        "name": "Humidité au mur"
+      },
+      "air_mould_risk": {
+        "name": "Risque de moisissure",
+        "state": {
+          "low": "Faible",
+          "raised": "Élevé",
+          "high": "Fort"
+        }
+      },
+      "air_last_aired": {
+        "name": "Dernière aération"
+      },
+      "air_next_airing": {
+        "name": "Prochaine aération"
+      },
+      "air_time_today": {
+        "name": "Durée d'aération aujourd'hui"
+      },
+      "air_count_today": {
+        "name": "Aérations aujourd'hui"
+      },
+      "air_exchange_time": {
+        "name": "Temps de renouvellement de l'air"
+      },
+      "air_outdoor_absolute_humidity": {
+        "name": "Humidité absolue extérieure"
       }
     },
     "binary_sensor": {
@@ -237,6 +291,17 @@
       },
       "room_occupancy": {
         "name": "Occupation de la pièce"
+      },
+      "air_recommended": {
+        "name": "Aération recommandée"
+      },
+      "air_in_progress": {
+        "name": "Aération"
+      }
+    },
+    "button": {
+      "air_mark_aired": {
+        "name": "Marquer comme aéré"
       }
     }
   },
@@ -248,6 +313,52 @@
         "action": {
           "name": "Décision",
           "description": "Laisser vide pour utiliser la recommandation actuelle du planificateur."
+        }
+      }
+    },
+    "mark_room_aired": {
+      "name": "Marquer la pièce comme aérée",
+      "description": "Enregistre qu'une pièce a été aérée, pour les pièces sans contact de fenêtre.",
+      "fields": {
+        "device_id": {
+          "name": "Pièce",
+          "description": "La pièce SmartHomeShop qui a été aérée."
+        },
+        "room_id": {
+          "name": "ID de la pièce",
+          "description": "L'ID de la pièce, comme alternative au choix de l'appareil de la pièce."
+        }
+      }
+    },
+    "snooze_air_advice": {
+      "name": "Reporter le conseil d'aération",
+      "description": "Met en pause le conseil d'aération et ses notifications pendant un moment. Sans pièce, cela s'applique à toutes les pièces.",
+      "fields": {
+        "device_id": {
+          "name": "Pièce",
+          "description": "Les pièces SmartHomeShop à mettre en pause."
+        },
+        "room_id": {
+          "name": "ID de la pièce",
+          "description": "L'ID de la pièce, comme alternative au choix de l'appareil de la pièce."
+        },
+        "hours": {
+          "name": "Heures",
+          "description": "Combien de temps rester silencieux."
+        }
+      }
+    },
+    "reset_air_learning": {
+      "name": "Réinitialiser l'apprentissage de l'aération",
+      "description": "Oublie ce qu'une pièce a appris sur la vitesse à laquelle elle s'aère et à laquelle le CO2 et l'humidité montent. Sans pièce, cela s'applique à toutes les pièces.",
+      "fields": {
+        "device_id": {
+          "name": "Pièce",
+          "description": "Les pièces SmartHomeShop qui recommencent à apprendre."
+        },
+        "room_id": {
+          "name": "ID de la pièce",
+          "description": "L'ID de la pièce, comme alternative au choix de l'appareil de la pièce."
         }
       }
     }

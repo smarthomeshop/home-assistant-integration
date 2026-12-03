@@ -196,6 +196,60 @@
       },
       "room_co2": {
         "name": "Room CO2"
+      },
+      "air_advice": {
+        "name": "Air advice",
+        "state": {
+          "ok": "Air is fine",
+          "air": "Air now",
+          "air_briefly": "Air briefly",
+          "wait": "Airing does not help now",
+          "keep_closed": "Keep windows closed",
+          "airing": "Airing",
+          "aired_enough": "Aired enough",
+          "close_window": "Close the window"
+        }
+      },
+      "air_need": {
+        "name": "Airing need"
+      },
+      "air_minutes": {
+        "name": "Recommended airing time"
+      },
+      "air_absolute_humidity": {
+        "name": "Absolute humidity"
+      },
+      "air_dew_point": {
+        "name": "Dew point"
+      },
+      "air_surface_humidity": {
+        "name": "Humidity at the wall"
+      },
+      "air_mould_risk": {
+        "name": "Mould risk",
+        "state": {
+          "low": "Low",
+          "raised": "Raised",
+          "high": "High"
+        }
+      },
+      "air_last_aired": {
+        "name": "Last aired"
+      },
+      "air_next_airing": {
+        "name": "Next airing"
+      },
+      "air_time_today": {
+        "name": "Airing time today"
+      },
+      "air_count_today": {
+        "name": "Airings today"
+      },
+      "air_exchange_time": {
+        "name": "Air exchange time"
+      },
+      "air_outdoor_absolute_humidity": {
+        "name": "Outdoor absolute humidity"
       }
     },
     "binary_sensor": {
@@ -237,6 +291,17 @@
       },
       "room_occupancy": {
         "name": "Room occupancy"
+      },
+      "air_recommended": {
+        "name": "Airing recommended"
+      },
+      "air_in_progress": {
+        "name": "Airing"
+      }
+    },
+    "button": {
+      "air_mark_aired": {
+        "name": "Mark as aired"
       }
     }
   },
@@ -248,6 +313,52 @@
         "action": {
           "name": "Action override",
           "description": "Leave empty to use the current planner recommendation."
+        }
+      }
+    },
+    "mark_room_aired": {
+      "name": "Mark room as aired",
+      "description": "Records that a room was aired, for rooms without a window contact.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The SmartHomeShop room that was aired."
+        },
+        "room_id": {
+          "name": "Room ID",
+          "description": "The ID of the room, as an alternative to choosing the room device."
+        }
+      }
+    },
+    "snooze_air_advice": {
+      "name": "Snooze air advice",
+      "description": "Keeps the air advice and its notifications quiet for a while. Without a room it applies to every room.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The SmartHomeShop rooms to keep quiet."
+        },
+        "room_id": {
+          "name": "Room ID",
+          "description": "The ID of the room, as an alternative to choosing the room device."
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "How long to stay quiet."
+        }
+      }
+    },
+    "reset_air_learning": {
+      "name": "Reset air advice learning",
+      "description": "Forgets what a room learned about how fast it airs and how fast CO2 and moisture build up. Without a room it applies to every room.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The SmartHomeShop rooms to start learning again."
+        },
+        "room_id": {
+          "name": "Room ID",
+          "description": "The ID of the room, as an alternative to choosing the room device."
         }
       }
     }

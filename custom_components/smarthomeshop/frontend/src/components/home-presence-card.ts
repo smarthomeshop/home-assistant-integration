@@ -33,6 +33,7 @@ export interface HomePresenceCardConfig {
   show_empty_rooms?: boolean;
   show_summary?: boolean;
   show_room_status?: boolean;
+  show_air_advice?: boolean;
 }
 
 interface RoomsResponse { rooms: HomeRoom[] }
@@ -40,8 +41,10 @@ interface ProfilesResponse { devices: HomeRadarProfile[] }
 interface RuntimeResponse { rooms: Record<string, HomeRoomRuntime>; available: boolean }
 interface FloorPlanResponse extends RoomsResponse { project: unknown }
 interface CardFloorPlan { floors: Array<{ level: number; name: string | null }> }
+interface RoomNote { text: string; tone: string }
 interface SharedFloorScene {
   prepareCardPlan(project: unknown, rooms: HomeRoom[], profiles: HomeRadarProfile[], devices: unknown[]): CardFloorPlan;
+  airRoomNotes?(overview: unknown, language?: string): Record<string, RoomNote>;
 }
 
 const floorSceneUrl = new URL('/smarthomeshop_panel/floor-planner/card-scene.js', import.meta.url);
@@ -61,6 +64,7 @@ const defaults: Required<Omit<HomePresenceCardConfig, 'type' | 'title' | 'room_i
   show_empty_rooms: true,
   show_summary: true,
   show_room_status: true,
+  show_air_advice: true,
 };
 
 interface ScreenPoint { x: number; y: number }
@@ -115,6 +119,9 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
   @state() private _error = '';
   @state() private _rotation = 0;
   @state() private _focusedRoomId: string | null = null;
+  @state() private _airNotes: Record<string, RoomNote> = {};
+  private _airPending = false;
+  private _airTimer?: number;
   private _loaded = false;
   private _loadPending = false;
   private _resizeObserver?: ResizeObserver;
@@ -230,6 +237,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
       height: Math.max(280, Math.min(720, Number(config.height) || defaults.height)),
       floor_spacing: Math.max(.55, Math.min(1.4, Number(config.floor_spacing) || defaults.floor_spacing)),
     };
+    void this._refreshAir();
   }
 
   public static getStubConfig(): HomePresenceCardConfig {
@@ -248,6 +256,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
     this._reloadTimer = window.setInterval(() => void this._load(true), 60000);
     this._runtimeTimer = window.setInterval(() => void this._refreshRuntime(), 5000);
     this._presenceTimer = window.setInterval(() => this._refreshPresence(), 1000);
+    this._airTimer = window.setInterval(() => void this._refreshAir(), 30000);
   }
 
   disconnectedCallback(): void {
@@ -257,6 +266,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
     if (this._reloadTimer) window.clearInterval(this._reloadTimer);
     if (this._runtimeTimer) window.clearInterval(this._runtimeTimer);
     if (this._presenceTimer) window.clearInterval(this._presenceTimer);
+    if (this._airTimer) window.clearInterval(this._airTimer);
     if (this._drawFrame) cancelAnimationFrame(this._drawFrame);
     this._runtimeRequest += 1;
     this._runtimePending = false;
@@ -319,6 +329,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
         this._runtimeReceivedAt = 0;
       }
       this._refreshPresence();
+      void this._refreshAir();
       this._error = '';
     } catch (error) {
       console.error('Could not load Live Home card:', error);
@@ -328,6 +339,27 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
       this._loadPending = false;
       this._loading = false;
     }
+  }
+
+  // The air advice of each room, as one short line under its name on the plan.
+  private async _refreshAir(): Promise<void> {
+    if (!this.hass || !this._floorPlan || document.hidden || this._airPending) return;
+    let notes: Record<string, RoomNote> = {};
+    if (this._config.show_air_advice !== false) {
+      this._airPending = true;
+      try {
+        const [scene, overview] = await Promise.all([
+          loadFloorScene(),
+          this.hass.callWS<unknown>({ type: 'smarthomeshop/air' }),
+        ]);
+        notes = scene?.airRoomNotes?.(overview, this.hass?.language) ?? {};
+      } catch {
+        // No air advice on this installation: the plan simply stays without it.
+      } finally {
+        this._airPending = false;
+      }
+    }
+    if (JSON.stringify(notes) !== JSON.stringify(this._airNotes)) this._airNotes = notes;
   }
 
   private _refreshPresence(): void {
@@ -664,7 +696,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
             ${this._floorPlan ? html`<shs-floor-card-scene
               .scene=${{ plan: this._floorPlan, view, scope: scopeValue(this._config), rooms: this._shownRooms().map(room => room.id),
                 roomNames: this._config.show_room_names !== false, spacing: this._config.floor_spacing ?? defaults.floor_spacing,
-                focus: this._focusedRoomId, floorNames, locale: this.hass?.language,
+                focus: this._focusedRoomId, floorNames, locale: this.hass?.language, notes: this._airNotes,
                 dark: (this.hass?.themes as (HomeAssistant['themes'] & { darkMode?: boolean }) | undefined)?.darkMode
                   ?? window.matchMedia('(prefers-color-scheme: dark)').matches,
                 labels: { map: cardText(this.hass, 'Live floor plan'), stairs: cardText(this.hass, 'Stairs'), empty: cardText(this.hass, 'No rooms in this view') } }}
@@ -761,11 +793,12 @@ export class SmartHomeShopHomePresenceCardEditor extends LitElement {
       ${this._toggle('Show empty rooms', 'show_empty_rooms')}
       ${this._toggle('Show live summary', 'show_summary')}
       ${this._toggle('Show room status', 'show_room_status')}
+      ${this._toggle('Show air advice', 'show_air_advice')}
       <span class="hint">Rooms and radar sensors are managed in the SmartHomeShop Floorplan Designer. Exact positions are shown when the radar supplies coordinates; otherwise the card shows honest room-level presence.</span>
     </div>`;
   }
 
-  private _toggle(label: string, key: 'show_room_names' | 'show_empty_rooms' | 'show_summary' | 'show_room_status') {
+  private _toggle(label: string, key: 'show_room_names' | 'show_empty_rooms' | 'show_summary' | 'show_room_status' | 'show_air_advice') {
     return html`<label class="toggle"><span>${label}</span><input type="checkbox" .checked=${this._config[key] !== false} @change=${(event: Event) => this._change({ [key]: (event.target as HTMLInputElement).checked })}></label>`;
   }
 }

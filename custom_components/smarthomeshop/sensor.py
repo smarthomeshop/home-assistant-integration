@@ -37,6 +37,7 @@ from .const import (
     PRODUCT_WATERP1METERKIT,
 )
 from .energy_runtime import energy_runtime_enabled
+from .air_entities import setup_air_entities
 from .room_entities import (
     claim_room_host,
     setup_room_climate_entities,
@@ -242,6 +243,7 @@ async def async_setup_entry(
         setup_room_climate_entities(
             hass, config_entry, async_add_entities, entities
         )
+        setup_air_entities(hass, config_entry, async_add_entities, entities, "sensor")
 
     # Water product sensors (shared between WaterP1MeterKit, WaterMeterKit)
     # WaterFlowKit uses ESPHome sensors directly + utility meters

@@ -1,0 +1,524 @@
+"""One room followed through time: airings, learning and the next advice.
+
+`step_room` is called about once a minute with what the room measures at that
+moment. It keeps the small amount of state a room needs between calls (when
+it was last aired, an airing in progress, what it learned) and returns the
+advice to show, together with the things that just happened. It does not know
+Home Assistant, so a whole day can be replayed in a test.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import math
+from typing import Any
+
+from .air_advice import (
+    AirSettings,
+    Conditions,
+    RoomModel,
+    airing_progress,
+    evaluate,
+    exchange_minutes,
+    minutes_until_needed,
+)
+from .air_detection import airing_end, airing_started, airing_stopped
+from .air_geometry import DEFAULT_OPENING, DEFAULT_ROOM_VOLUME_M3, Opening
+from .air_learning import is_learned, learn_build_up, learn_from_airing, normalise_model
+from .air_physics import (
+    CO2_PER_PERSON_M3_H,
+    OUTDOOR_CO2_PPM,
+    absolute_humidity,
+    co2_after_presence,
+    fraction_replaced,
+)
+
+# Air a closed room exchanges through gaps and vents, in room volumes per hour.
+CLOSED_AIR_CHANGES_PER_HOUR = 0.5
+# Time is never advanced by more than this in one call, so a restart or a
+# pause does not count as hours of presence.
+MAX_STEP_MINUTES = 5.0
+# How long samples are kept for noticing an airing.
+SAMPLE_MINUTES = 20.0
+# An open window shorter than this is not an airing.
+MIN_AIRING_MINUTES = 2.0
+# An airing whose window sensor stopped reporting is closed after this long.
+MAX_UNKNOWN_MINUTES = 720.0
+# Right after an airing the room gives moisture back; that is no build-up.
+REBOUND_MINUTES = 20.0
+# Build-up is learned over stretches of about an hour.
+BUILD_UP_HOURS = 1.0
+MAX_BUILD_UP_HOURS = 1.5
+
+
+def default_room_state() -> dict[str, Any]:
+    """Return the state of a room that was never followed before."""
+    return {
+        "model": normalise_model(None),
+        "updated": None,
+        "last_aired": None,
+        "presence_minutes": 0.0,
+        "estimated_co2": None,
+        "today": None,
+        "airings_today": 0,
+        "minutes_today": 0.0,
+        "snoozed_until": None,
+        "notified": {},
+        "session": None,
+        "build_up": None,
+        "rebound_until": None,
+        "recommended_since": None,
+    }
+
+
+def normalise_room_state(raw: Any) -> dict[str, Any]:
+    """Return a stored room state with every value present."""
+    state = default_room_state()
+    if not isinstance(raw, dict):
+        return state
+    for key in state:
+        if key in raw:
+            state[key] = raw[key]
+    state["model"] = normalise_model(raw.get("model"))
+    state["presence_minutes"] = _positive(raw.get("presence_minutes"))
+    state["minutes_today"] = _positive(raw.get("minutes_today"))
+    state["airings_today"] = int(_positive(raw.get("airings_today")))
+    if not isinstance(state["notified"], dict):
+        state["notified"] = {}
+    if not isinstance(state["session"], dict):
+        state["session"] = None
+    if not isinstance(state["build_up"], dict):
+        state["build_up"] = None
+    estimate = raw.get("estimated_co2")
+    state["estimated_co2"] = (
+        float(estimate) if _is_number(estimate) and estimate >= 300 else None
+    )
+    return state
+
+
+def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[str, Any]:
+    """Return the state after somebody said the room was aired."""
+    state = normalise_room_state(state)
+    _roll_day(state, local_date)
+    state["last_aired"] = now.isoformat()
+    state["airings_today"] += 1
+    state["presence_minutes"] = 0.0
+    if state["estimated_co2"] is not None:
+        state["estimated_co2"] = OUTDOOR_CO2_PPM + 100
+    state["session"] = None
+    state["build_up"] = None
+    state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
+    state["recommended_since"] = None
+    state["snoozed_until"] = None
+    return state
+
+
+def step_room(
+    state: dict[str, Any],
+    *,
+    now: datetime,
+    local_date: str,
+    temperature: float | None,
+    humidity: float | None,
+    co2: float | None,
+    occupied: bool | None,
+    window_open: bool | None,
+    outdoor: dict[str, float | None],
+    heating: bool,
+    limits: AirSettings,
+    samples: list[dict[str, Any]],
+    volume: float | None = None,
+    airing_volume: float | None = None,
+    opening: Opening | None = None,
+    slowdown: float = 1.0,
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """Advance one room to `now`.
+
+    Returns the new state to keep, the advice to show and a list of events:
+    `airing_recommended`, `airing_started`, `aired_enough`, `close_window`
+    and `airing_finished`.
+
+    `volume` is the room itself, `airing_volume` everything the open windows
+    have to refresh (larger for a room aired through its neighbours).
+    """
+    state = normalise_room_state(state)
+    events: list[dict[str, Any]] = []
+    _roll_day(state, local_date)
+
+    volume = volume or DEFAULT_ROOM_VOLUME_M3
+    opening = opening or DEFAULT_OPENING
+    learned = state["model"]
+    model = RoomModel(
+        volume_m3=airing_volume or volume,
+        opening_area_m2=opening.area_m2,
+        opening_height_m=opening.height_m,
+        slowdown=slowdown,
+        exchange_factor=learned["exchange_factor"],
+        thermal_factor=learned["thermal_factor"],
+    )
+
+    previous = _parse(state["updated"])
+    step = 0.0
+    if previous is not None:
+        step = min(MAX_STEP_MINUTES, max(0.0, (now - previous).total_seconds() / 60))
+    state["updated"] = now.isoformat()
+
+    indoor_absolute = (
+        absolute_humidity(temperature, humidity)
+        if temperature is not None and humidity is not None
+        else None
+    )
+    outdoor_temperature = outdoor.get("temperature")
+    outdoor_humidity = outdoor.get("humidity")
+    outdoor_absolute = (
+        absolute_humidity(outdoor_temperature, outdoor_humidity)
+        if outdoor_temperature is not None and outdoor_humidity is not None
+        else None
+    )
+
+    if occupied:
+        state["presence_minutes"] += step
+
+    session = state["session"]
+    # A room without a CO2 sensor is judged by who was in it: the same mass
+    # balance a sensor would show, fed by the radar instead.
+    if co2 is not None:
+        state["estimated_co2"] = None
+        effective_co2: float | None = co2
+    elif occupied is None and state["estimated_co2"] is None:
+        effective_co2 = None
+    else:
+        estimate = state["estimated_co2"] or OUTDOOR_CO2_PPM
+        if step > 0:
+            if session is not None and session.get("time_constant"):
+                estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
+                    -step / session["time_constant"]
+                )
+            else:
+                estimate = co2_after_presence(
+                    estimate,
+                    1.0 if occupied else 0.0,
+                    volume,
+                    step,
+                    CLOSED_AIR_CHANGES_PER_HOUR,
+                )
+        state["estimated_co2"] = round(estimate, 1)
+        effective_co2 = estimate
+
+    conditions = Conditions(
+        temperature=temperature,
+        humidity=humidity,
+        co2=effective_co2,
+        co2_estimated=co2 is None and effective_co2 is not None,
+        outdoor_temperature=outdoor_temperature,
+        outdoor_mean_temperature=outdoor.get("mean_temperature"),
+        outdoor_humidity=outdoor_humidity,
+        wind_speed=outdoor.get("wind_speed"),
+        heating=heating,
+        window_open=window_open,
+    )
+    advice = evaluate(conditions, model, limits)
+
+    minute = now.timestamp() / 60
+    samples.append(
+        {
+            "minute": minute,
+            "co2": co2,
+            "absolute_humidity": indoor_absolute,
+            "temperature": temperature,
+        }
+    )
+    while samples and minute - samples[0]["minute"] > SAMPLE_MINUTES:
+        samples.pop(0)
+
+    def start_session(source: str, started: datetime, first: dict[str, Any]) -> None:
+        nonlocal session
+        plain = RoomModel(
+            volume_m3=model.volume_m3,
+            opening_area_m2=model.opening_area_m2,
+            opening_height_m=model.opening_height_m,
+            slowdown=model.slowdown,
+        )
+        session = {
+            "started": started.isoformat(),
+            "source": source,
+            "planned_minutes": advice.minutes,
+            "reason": advice.reason,
+            "start": {
+                "co2": first.get("co2"),
+                "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
+                "absolute_humidity": first.get("absolute_humidity"),
+                "temperature": first.get("temperature"),
+            },
+            "outdoor": {
+                "absolute_humidity": outdoor_absolute,
+                "temperature": outdoor_temperature,
+            },
+            "modelled_time_constant": exchange_minutes(plain, conditions),
+            "time_constant": advice.time_constant,
+            "enough_sent": False,
+            "close_sent": False,
+        }
+        state["session"] = session
+        state["build_up"] = None
+        events.append({"type": "airing_started", "source": source})
+
+    current = {
+        "co2": co2,
+        "absolute_humidity": indoor_absolute,
+        "temperature": temperature,
+    }
+    if session is None:
+        if window_open is True:
+            start_session("window", now, current)
+        elif window_open is None:
+            first = airing_started(samples, outdoor_temperature)
+            if first is not None:
+                started = now - timedelta(minutes=minute - first["minute"])
+                start_session("detected", started, first)
+    else:
+        started = _parse(session.get("started")) or now
+        elapsed = max(0.0, (now - started).total_seconds() / 60)
+        if session.get("source") == "detected" and window_open is True:
+            # A sensor on the window turned up: it knows better from here on.
+            session["source"] = "window"
+        if session.get("source") == "window":
+            # A window sensor that went quiet for half a day says nothing any more.
+            ended = window_open is False or (
+                window_open is None and elapsed > MAX_UNKNOWN_MINUTES
+            )
+        else:
+            ended = window_open is False or airing_stopped(
+                samples, session.get("start") or {}, elapsed
+            )
+        if ended:
+            ending, finished = current, now
+            if session.get("source") == "detected" and window_open is not False:
+                # Noticed late: the airing stopped where the readings bottomed out.
+                last = airing_end(samples, started.timestamp() / 60)
+                if last is not None:
+                    late = max(0.0, minute - last["minute"])
+                    elapsed = max(0.0, elapsed - late)
+                    finished = now - timedelta(minutes=late)
+                    ending = {key: last.get(key) for key in current}
+            session = None
+            _finish(state, events, elapsed, ending, finished)
+
+    session = state["session"]
+    airing: dict[str, Any] | None = None
+    shown_state = advice.state
+    close_reason = None
+    if session is not None:
+        started = _parse(session.get("started")) or now
+        elapsed = max(0.0, (now - started).total_seconds() / 60)
+        first = session.get("start") or {}
+        progress = airing_progress(
+            elapsed,
+            session.get("planned_minutes"),
+            Conditions(
+                temperature=first.get("temperature"),
+                co2=first.get("co2"),
+                outdoor_temperature=(session.get("outdoor") or {}).get("temperature"),
+            ),
+            conditions,
+            limits,
+            session.get("time_constant"),
+        )
+        shown_state = progress["state"]
+        close_reason = progress["close_reason"]
+        if shown_state == "aired_enough" and not session.get("enough_sent"):
+            session["enough_sent"] = True
+            events.append({"type": "aired_enough"})
+        if shown_state == "close_window" and not session.get("close_sent"):
+            session["close_sent"] = True
+            events.append({"type": "close_window", "close_reason": close_reason})
+        airing = {
+            "started": session.get("started"),
+            "source": session.get("source"),
+            "elapsed_minutes": round(elapsed, 1),
+            "planned_minutes": session.get("planned_minutes"),
+            "remaining_minutes": progress["remaining_minutes"],
+            "replaced": progress["replaced"],
+            "cooled": progress["cooled"],
+        }
+
+    snoozed_until = _parse(state["snoozed_until"])
+    snoozed = snoozed_until is not None and snoozed_until > now
+    if not snoozed:
+        state["snoozed_until"] = None
+    recommended = advice.recommended and session is None
+    if recommended:
+        if state["recommended_since"] is None:
+            state["recommended_since"] = now.isoformat()
+            events.append({"type": "airing_recommended"})
+    else:
+        state["recommended_since"] = None
+
+    _learn_build_up(state, now, step, co2, indoor_absolute, occupied, session)
+
+    next_airing = None
+    if session is None:
+        if recommended:
+            next_airing = now
+        else:
+            rise = state["model"]["co2_rise_per_hour"]
+            if co2 is None and effective_co2 is not None and occupied:
+                # What the mass balance says one person adds from here.
+                rise = (
+                    CO2_PER_PERSON_M3_H / volume * 1_000_000
+                    - CLOSED_AIR_CHANGES_PER_HOUR * (effective_co2 - OUTDOOR_CO2_PPM)
+                )
+            minutes = minutes_until_needed(
+                conditions,
+                limits,
+                co2_rise_per_hour=rise,
+                humidity_rise_per_hour=state["model"]["humidity_rise_per_hour"],
+                occupied=bool(occupied),
+            )
+            if minutes is not None:
+                next_airing = now + timedelta(minutes=minutes)
+
+    result = advice.as_dict()
+    result.update(
+        {
+            "state": shown_state,
+            "recommended": recommended and not snoozed,
+            "available": bool(advice.scores),
+            "temperature": temperature,
+            "humidity": humidity,
+            "co2": None if effective_co2 is None else round(effective_co2),
+            "co2_estimated": conditions.co2_estimated,
+            "occupied": occupied,
+            "window_open": window_open,
+            "heating": heating,
+            "outdoor_temperature": outdoor_temperature,
+            "outdoor_humidity": outdoor_humidity,
+            "airing": airing,
+            "airing_reason": None if session is None else session.get("reason"),
+            "close_reason": close_reason,
+            "last_aired": state["last_aired"],
+            "next_airing": None if next_airing is None else next_airing.isoformat(),
+            "airings_today": state["airings_today"],
+            "minutes_today": round(state["minutes_today"]),
+            "presence_minutes": round(state["presence_minutes"]),
+            "snoozed_until": state["snoozed_until"],
+            "recommended_since": state["recommended_since"],
+            "learned": is_learned(state["model"]),
+            "model": dict(state["model"]),
+            "volume_m3": round(volume, 1),
+            "opening_area_m2": round(opening.area_m2, 2),
+        }
+    )
+    return state, result, events
+
+
+def _finish(
+    state: dict[str, Any],
+    events: list[dict[str, Any]],
+    elapsed: float,
+    current: dict[str, Any],
+    now: datetime,
+) -> None:
+    session = state["session"] or {}
+    state["session"] = None
+    if elapsed < MIN_AIRING_MINUTES:
+        return
+    state["model"], seen = learn_from_airing(
+        state["model"],
+        minutes=elapsed,
+        modelled_time_constant=session.get("modelled_time_constant"),
+        start=session.get("start") or {},
+        end=current,
+        outdoor=session.get("outdoor") or {},
+    )
+    replaced = (
+        fraction_replaced(elapsed, session["time_constant"])
+        if session.get("time_constant")
+        else 1.0
+    )
+    state["presence_minutes"] *= 1 - replaced
+    state["last_aired"] = now.isoformat()
+    state["airings_today"] += 1
+    state["minutes_today"] += elapsed
+    state["build_up"] = None
+    state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
+    events.append(
+        {
+            "type": "airing_finished",
+            "minutes": round(elapsed),
+            "source": session.get("source"),
+            "learned": seen,
+        }
+    )
+
+
+def _learn_build_up(
+    state: dict[str, Any],
+    now: datetime,
+    step: float,
+    co2: float | None,
+    indoor_absolute: float | None,
+    occupied: bool | None,
+    session: dict[str, Any] | None,
+) -> None:
+    rebound_until = _parse(state["rebound_until"])
+    if session is not None or (rebound_until is not None and rebound_until > now):
+        state["build_up"] = None
+        return
+    state["rebound_until"] = None
+    anchor = state["build_up"]
+    started = _parse(anchor.get("at")) if anchor else None
+    fresh = {
+        "at": now.isoformat(),
+        "co2": co2,
+        "absolute_humidity": indoor_absolute,
+        "occupied_minutes": 0.0,
+    }
+    if anchor is None or started is None:
+        state["build_up"] = fresh
+        return
+    if occupied:
+        anchor["occupied_minutes"] = _positive(anchor.get("occupied_minutes")) + step
+    hours = (now - started).total_seconds() / 3600
+    if hours > MAX_BUILD_UP_HOURS:
+        # A gap, such as a restart: nothing reliable to compare with.
+        state["build_up"] = fresh
+    elif hours >= BUILD_UP_HOURS:
+        state["model"] = learn_build_up(
+            state["model"],
+            hours=hours,
+            occupied_share=min(1.0, _positive(anchor.get("occupied_minutes")) / (hours * 60)),
+            co2_start=anchor.get("co2"),
+            co2_end=co2,
+            humidity_start=anchor.get("absolute_humidity"),
+            humidity_end=indoor_absolute,
+        )
+        state["build_up"] = fresh
+
+
+def _roll_day(state: dict[str, Any], local_date: str) -> None:
+    if state["today"] != local_date:
+        state["today"] = local_date
+        state["airings_today"] = 0
+        state["minutes_today"] = 0.0
+
+
+def _parse(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _is_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _positive(value: Any) -> float:
+    return max(0.0, float(value)) if _is_number(value) else 0.0

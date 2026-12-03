@@ -30,6 +30,8 @@ SIGNAL_SCHEDULES_CHANGED: Final = f"{DOMAIN}_schedules_changed"
 SIGNAL_SMART_EV_CHANGED: Final = f"{DOMAIN}_smart_ev_changed"
 SIGNAL_SMART_LOADS_CHANGED: Final = f"{DOMAIN}_smart_loads_changed"
 SIGNAL_ROOMS_CHANGED: Final = f"{DOMAIN}_rooms_changed"
+# Fired when the room air advice is switched on or off, for a home or a room.
+SIGNAL_AIR_CHANGED: Final = f"{DOMAIN}_air_changed"
 
 # Product types
 PRODUCT_WATERP1METERKIT: Final = "waterp1meterkit"

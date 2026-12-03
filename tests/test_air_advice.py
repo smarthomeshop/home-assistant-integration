@@ -1,0 +1,414 @@
+"""Tests for the air advice of one room."""
+
+import pytest
+
+from custom_components.smarthomeshop import air_advice as advice_module
+from custom_components.smarthomeshop.air_advice import (
+    AirSettings,
+    Conditions,
+    RoomModel,
+    airing_progress,
+    evaluate,
+    minutes_until_needed,
+    need_score,
+)
+
+# A bedroom of 41.6 m3 with one window of 1.0 by 1.2 metres.
+BEDROOM = RoomModel(volume_m3=41.6, opening_area_m2=1.2, opening_height_m=1.2)
+
+
+def test_need_runs_from_comfortable_through_action_to_urgent():
+    assert need_score(700, 800, 1200, 1600) == 0
+    assert need_score(800, 800, 1200, 1600) == 0
+    assert need_score(1000, 800, 1200, 1600) == 30
+    assert need_score(1200, 800, 1200, 1600) == 60
+    assert need_score(1400, 800, 1200, 1600) == 80
+    assert need_score(2500, 800, 1200, 1600) == 100
+
+
+def test_fresh_room_needs_nothing():
+    advice = evaluate(
+        Conditions(
+            temperature=20.5, humidity=48, co2=620,
+            outdoor_temperature=8, outdoor_humidity=75,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "ok"
+    assert advice.recommended is False
+    assert advice.need == 0
+    # A routine airing still has a sensible length.
+    assert 3 <= advice.minutes <= 12
+
+
+def test_stale_air_asks_for_an_airing():
+    advice = evaluate(
+        Conditions(
+            temperature=20, humidity=50, co2=1450,
+            outdoor_temperature=5, outdoor_humidity=85,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "air"
+    assert advice.recommended is True
+    assert advice.reason == "co2"
+    assert advice.need == need_score(1450, 800, 1200, 1600)
+    assert advice.effect == "dries"
+    assert 4 <= advice.minutes <= 8
+
+
+def test_humid_room_dries_with_cold_outdoor_air():
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=72,
+            outdoor_temperature=4, outdoor_humidity=90,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "air"
+    assert advice.reason in ("humidity", "mould")
+    assert advice.effect == "dries"
+    assert advice.absolute_humidity == pytest.approx(13.2, abs=0.2)
+    assert advice.outdoor_absolute_humidity == pytest.approx(5.7, abs=0.2)
+    assert advice.humidity_after < 40
+    assert advice.blocked == []
+
+
+def test_airing_does_not_help_when_it_is_more_humid_outside():
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=72,
+            outdoor_temperature=24, outdoor_humidity=85,
+        ),
+        BEDROOM,
+    )
+    assert advice.effect == "moistens"
+    assert advice.state == "wait"
+    assert advice.recommended is False
+    assert advice.reason == "humidity"
+    assert "humidity" in advice.blocked
+    # The need itself is still there, it is only not solved by a window.
+    assert advice.need >= 60
+
+
+def test_nearly_equal_humidity_counts_as_no_help_either():
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=70,
+            outdoor_temperature=21, outdoor_humidity=69,
+        ),
+        BEDROOM,
+    )
+    assert advice.effect == "neutral"
+    assert advice.state == "wait"
+    assert advice_module.airing_effect(10.0, 9.4) == "dries"
+    assert advice_module.airing_effect(10.0, 10.6) == "moistens"
+
+
+def test_stale_air_still_gets_a_short_airing_when_it_is_humid_outside():
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=72, co2=1500,
+            outdoor_temperature=24, outdoor_humidity=85,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "air_briefly"
+    assert advice.recommended is True
+    assert advice.reason == "co2"
+    assert "humidity" in advice.blocked
+
+
+def test_mould_risk_follows_the_cold_wall_not_the_room():
+    conditions = Conditions(
+        temperature=20, humidity=58,
+        outdoor_temperature=-2, outdoor_humidity=80,
+    )
+    advice = evaluate(conditions, BEDROOM)
+    # 58 percent is fine for the room, but not against a wall of 13 degrees.
+    assert advice.scores["humidity"] == 0
+    assert advice.surface_temperature == pytest.approx(13.4, abs=0.1)
+    assert advice.surface_humidity >= 80
+    assert advice.mould_level == "high"
+    assert advice.state == "air"
+    assert advice.reason == "mould"
+
+    insulated = evaluate(conditions, BEDROOM, AirSettings(temperature_factor=0.9))
+    assert insulated.mould_level == "low"
+    assert insulated.state == "ok"
+
+
+def test_walls_are_judged_by_the_average_weather():
+    advice = evaluate(
+        Conditions(
+            temperature=20, humidity=58,
+            outdoor_temperature=-2, outdoor_mean_temperature=9,
+            outdoor_humidity=80,
+        ),
+        BEDROOM,
+    )
+    assert advice.surface_temperature == pytest.approx(16.7, abs=0.1)
+    assert advice.mould_level == "raised"
+
+
+def test_airing_is_short_in_frost_and_longer_in_mild_weather():
+    def minutes(outdoor: float) -> int:
+        return evaluate(
+            Conditions(
+                temperature=20, humidity=50, co2=1500,
+                outdoor_temperature=outdoor, outdoor_humidity=70, wind_speed=1,
+            ),
+            BEDROOM,
+        ).minutes
+
+    frost, cool, mild = minutes(-5), minutes(8), minutes(17)
+    assert frost < cool < mild
+    assert frost <= 6
+    assert mild >= 12
+
+
+def test_heating_season_limits_how_far_the_room_cools():
+    conditions = Conditions(
+        temperature=21, humidity=75, co2=1700,
+        outdoor_temperature=3, outdoor_humidity=80,
+    )
+    free = evaluate(conditions, BEDROOM)
+    heating = evaluate(
+        Conditions(**{**conditions.__dict__, "heating": True}), BEDROOM
+    )
+    assert free.limited_by is None
+    assert heating.limited_by == "temperature"
+    assert 3 <= heating.minutes < free.minutes
+
+    # A room that holds its warmth better may stay open for the full time.
+    solid = evaluate(
+        Conditions(**{**conditions.__dict__, "heating": True}),
+        RoomModel(41.6, 1.2, 1.2, thermal_factor=30),
+    )
+    assert solid.limited_by is None
+    assert solid.minutes == free.minutes
+
+    # In hard frost the window never has to stay open shorter than the minimum.
+    frost = evaluate(
+        Conditions(
+            temperature=21, humidity=75, co2=1700, heating=True,
+            outdoor_temperature=-12, outdoor_humidity=80,
+        ),
+        BEDROOM,
+    )
+    assert frost.minutes == 3
+
+
+def test_dry_room_is_only_aired_for_the_stale_air():
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=30, co2=1250,
+            outdoor_temperature=0, outdoor_humidity=80,
+        ),
+        BEDROOM,
+    )
+    assert advice.recommended is True
+    assert advice.minutes <= 6
+
+    dry_without_co2 = evaluate(
+        Conditions(
+            temperature=21, humidity=30, presence_minutes=30,
+            outdoor_temperature=0, outdoor_humidity=80,
+        ),
+        BEDROOM,
+    )
+    assert dry_without_co2.state == "ok"
+    assert dry_without_co2.limited_by == "dry_air"
+    assert dry_without_co2.minutes == 3
+
+
+def test_long_airings_are_capped():
+    advice = evaluate(
+        Conditions(
+            temperature=22, humidity=50, co2=1600,
+            outdoor_temperature=21.5, outdoor_humidity=50, wind_speed=0.2,
+        ),
+        BEDROOM,
+    )
+    assert advice.minutes == 30
+    assert advice.limited_by == "maximum"
+
+
+def test_presence_stands_in_for_co2():
+    fresh = evaluate(Conditions(temperature=20, humidity=50, presence_minutes=20))
+    used = evaluate(Conditions(temperature=20, humidity=50, presence_minutes=200))
+    assert fresh.scores["co2"] == 0
+    assert used.scores["co2"] >= 60
+    assert used.state == "air"
+    assert used.reason == "co2"
+
+
+def test_free_cooling_in_summer():
+    cooler_outside = evaluate(
+        Conditions(
+            temperature=27, humidity=50, co2=600,
+            outdoor_temperature=19, outdoor_humidity=70,
+        ),
+        BEDROOM,
+    )
+    assert cooler_outside.state == "air"
+    assert cooler_outside.reason == "cooling"
+    # Cooling works as long as it is cooler outside: no fixed time.
+    assert cooler_outside.minutes is None
+
+    hotter_outside = evaluate(
+        Conditions(
+            temperature=27, humidity=50, co2=600,
+            outdoor_temperature=31, outdoor_humidity=40,
+        ),
+        BEDROOM,
+    )
+    assert hotter_outside.state == "keep_closed"
+    assert hotter_outside.recommended is False
+    assert "cooling" in hotter_outside.blocked
+
+    # Cooling never counts while the heating is on.
+    heating = evaluate(
+        Conditions(
+            temperature=27, humidity=50, co2=600, heating=True,
+            outdoor_temperature=5, outdoor_humidity=70,
+        ),
+        BEDROOM,
+    )
+    assert "cooling" not in heating.scores
+
+
+def test_stale_air_on_a_hot_day_is_aired_briefly():
+    advice = evaluate(
+        Conditions(
+            temperature=27, humidity=45, co2=1500,
+            outdoor_temperature=32, outdoor_humidity=35,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "air_briefly"
+    assert advice.reason == "co2"
+
+
+def test_unknown_outdoor_humidity_is_assumed_carefully():
+    cold = evaluate(
+        Conditions(temperature=21, humidity=70, outdoor_temperature=2), BEDROOM
+    )
+    assert cold.outdoor_humidity_assumed is True
+    assert cold.effect == "dries"
+
+    # Summer rain could be more humid than the room: no promise that it helps.
+    warm = evaluate(
+        Conditions(temperature=21, humidity=70, outdoor_temperature=20), BEDROOM
+    )
+    assert warm.effect != "dries"
+    assert warm.state == "wait"
+
+
+def test_without_outdoor_data_the_room_is_still_judged():
+    advice = evaluate(Conditions(temperature=21, humidity=75, co2=1300), BEDROOM)
+    assert advice.effect is None
+    assert advice.surface_humidity is None
+    assert advice.state == "air"
+    assert advice.minutes is not None
+
+
+def test_no_measurements_means_no_advice():
+    advice = evaluate(Conditions())
+    assert advice.state == "unknown"
+    assert advice.recommended is False
+    assert advice.as_dict()["minutes"] is None
+
+
+def test_a_slower_room_is_aired_longer():
+    conditions = Conditions(
+        temperature=20, humidity=50, co2=1500,
+        outdoor_temperature=8, outdoor_humidity=70,
+    )
+    plain = evaluate(conditions, BEDROOM)
+    learned_slow = evaluate(conditions, RoomModel(41.6, 1.2, 1.2, exchange_factor=2.0))
+    through_door = evaluate(conditions, RoomModel(41.6, 1.2, 1.2, slowdown=1.5))
+    assert learned_slow.minutes > through_door.minutes > plain.minutes
+    assert learned_slow.time_constant == pytest.approx(plain.time_constant * 2, abs=0.1)
+
+
+def test_an_airing_is_enough_once_the_co2_is_gone():
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=6)
+    halfway = Conditions(temperature=19.5, humidity=50, co2=1000, outdoor_temperature=6)
+    done = Conditions(temperature=19, humidity=45, co2=680, outdoor_temperature=6)
+
+    progress = airing_progress(2, 8, start, halfway, time_constant=4)
+    assert progress["state"] == "airing"
+    assert progress["remaining_minutes"] == 6
+    assert progress["replaced"] == pytest.approx(0.46, abs=0.01)
+
+    progress = airing_progress(5, 8, start, done, time_constant=4)
+    assert progress["state"] == "aired_enough"
+    assert progress["replaced"] == pytest.approx(0.76, abs=0.01)
+
+
+def test_an_airing_is_enough_when_its_time_is_up():
+    start = Conditions(temperature=20, humidity=70, outdoor_temperature=6)
+    now = Conditions(temperature=19.5, humidity=60, outdoor_temperature=6)
+    assert airing_progress(4, 8, start, now, time_constant=4)["state"] == "airing"
+    progress = airing_progress(8, 8, start, now, time_constant=4)
+    assert progress["state"] == "aired_enough"
+    assert progress["remaining_minutes"] == 0
+    assert progress["replaced"] == pytest.approx(0.86, abs=0.01)
+
+
+def test_the_window_should_close_when_the_room_cools_too_far():
+    start = Conditions(temperature=21, humidity=60, outdoor_temperature=0, heating=True)
+    cooled = Conditions(temperature=18.8, humidity=45, outdoor_temperature=0, heating=True)
+    progress = airing_progress(4, 8, start, cooled, time_constant=4)
+    assert progress["state"] == "close_window"
+    assert progress["cooled"] == 2.2
+
+    # Or when it has simply been open far too long while heating.
+    still_warm = Conditions(temperature=20.5, humidity=45, outdoor_temperature=0, heating=True)
+    assert airing_progress(15, 8, start, still_warm)["state"] == "aired_enough"
+    assert airing_progress(16, 8, start, still_warm)["state"] == "close_window"
+
+    # Outside the heating season an open window is nobody's problem.
+    summer = Conditions(temperature=20.5, humidity=45, outdoor_temperature=15)
+    assert airing_progress(120, 8, start, summer)["state"] == "aired_enough"
+
+
+def test_the_window_should_close_when_heat_comes_in():
+    start = Conditions(temperature=25, humidity=50, outdoor_temperature=22)
+    now = Conditions(temperature=25.5, humidity=50, outdoor_temperature=29)
+    assert airing_progress(90, None, start, now)["state"] == "close_window"
+
+
+def test_forecast_from_learned_build_up():
+    conditions = Conditions(
+        temperature=20, humidity=50, co2=900,
+        outdoor_temperature=5, outdoor_humidity=80,
+    )
+    # 300 ppm an hour while somebody is in: an hour to go until 1200.
+    assert minutes_until_needed(
+        conditions, co2_rise_per_hour=300, occupied=True
+    ) == pytest.approx(60)
+    # Nobody in: CO2 does not rise, so it gives no forecast.
+    assert minutes_until_needed(conditions, co2_rise_per_hour=300) is None
+    assert minutes_until_needed(conditions) is None
+    # Already over the limit.
+    assert minutes_until_needed(
+        Conditions(temperature=20, humidity=50, co2=1250), occupied=True
+    ) == 0
+
+
+def test_forecast_from_moisture_build_up():
+    conditions = Conditions(
+        temperature=20, humidity=50,
+        outdoor_temperature=12, outdoor_humidity=60,
+    )
+    minutes = minutes_until_needed(conditions, humidity_rise_per_hour=0.5)
+    assert minutes is not None and 200 < minutes < 400
+    # Too slow to matter within two days.
+    assert minutes_until_needed(conditions, humidity_rise_per_hour=0.02) is None
+    # More humid outside: airing would not be the answer, so nothing is forecast.
+    humid = Conditions(
+        temperature=20, humidity=50, outdoor_temperature=24, outdoor_humidity=90
+    )
+    assert minutes_until_needed(humid, humidity_rise_per_hour=0.5) is None

@@ -6,6 +6,7 @@ import { coverageCells, coverageSummary, paintCoverageHeat } from '../src/js/flo
 import { blankPlan, validPlan } from '../src/js/floor-planner-model.mjs';
 import { paintPerson } from '../src/js/floor-planner-person.mjs';
 import { defaultSpaceCamera, paintSpace } from '../src/js/floor-planner-space.mjs';
+import { paintPlan } from '../src/js/floor-planner-drawing.mjs';
 import { removeOrphanedSensorZones, removeZonesOwnedBySensor } from '../src/js/floor-planner-zones.mjs';
 
 const room = { id: 'room', name: 'Living', x: 0, y: 0, width: 5, depth: 4, height: 2.6 };
@@ -21,6 +22,25 @@ test('a draft keeps every piece of furniture but drops textures, shadows and mos
     for (const kind of ['sofa', 'fan', 'pet', 'radiator', 'heater']) assert.match(draft, new RegExp(`data-model="${kind}"`));
     assert.doesNotMatch(draft, /class="(fp-model-texture|fp-model-shadow|fp-interior-shadow)"/);
     assert.ok(count(draft, /<polygon/g) * 2 < count(full, /<polygon/g));
+});
+
+test('a room can carry one short note under its name, in 3D and on the flat plan', () => {
+    const notes = new Map([['room', { text: 'Air now, 5 min <b>', tone: 'warn' }]]);
+    const bare = paintSpace(plan({ furniture: [] }), defaultSpaceCamera, null).markup;
+    assert.doesNotMatch(bare, /fp-space-room-note/);
+    const noted = paintSpace(plan({ furniture: [] }), defaultSpaceCamera, null, { roomNotes: notes }).markup;
+    // Inside the label, so it fades with the name when somebody stands in front of it.
+    assert.match(noted, /<text class="fp-space-room-label"[^>]*>Living<tspan class="fp-space-room-note" data-tone="warn"[^>]*>Air now, 5 min &lt;b&gt;<\/tspan><\/text>/);
+    // A room linked to Home Assistant is found by that id.
+    const linked = plan({ furniture: [], rooms: [{ ...room, haRoom: 'ha-room' }] });
+    assert.match(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: new Map([['ha-room', { text: 'Airing' }]]) }).markup,
+        /<tspan class="fp-space-room-note" data-tone=""[^>]*>Airing<\/tspan>/);
+    assert.doesNotMatch(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: notes }).markup, /fp-space-room-note/);
+
+    const number = new Intl.NumberFormat('en');
+    assert.doesNotMatch(paintPlan(plan({ furniture: [] }), false, null, number), /fp-room-note/);
+    assert.match(paintPlan(plan({ furniture: [] }), false, null, number, null, { roomNotes: notes }),
+        /<text class="fp-room-note" data-tone="warn" y="[.\d]+">Air now, 5 min &lt;b&gt;<\/text>/);
 });
 
 test('walls can stand up, follow the camera or stay down', () => {

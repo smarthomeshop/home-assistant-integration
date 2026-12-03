@@ -11,3 +11,73 @@ apply_battery_recommendation:
             - charge
             - hold
             - discharge
+
+mark_room_aired:
+  name: Mark room as aired
+  description: Records that a room was aired, for rooms without a window contact.
+  fields:
+    device_id:
+      name: Room
+      description: The SmartHomeShop room that was aired.
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: smarthomeshop
+              model: Multi-sensor room
+    room_id:
+      name: Room ID
+      description: The ID of the room, as an alternative to choosing the room device.
+      advanced: true
+      selector:
+        text:
+
+snooze_air_advice:
+  name: Snooze air advice
+  description: Keeps the air advice and its notifications quiet for a while. Without a room it applies to every room.
+  fields:
+    device_id:
+      name: Room
+      description: The SmartHomeShop rooms to keep quiet.
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: smarthomeshop
+              model: Multi-sensor room
+    room_id:
+      name: Room ID
+      description: The ID of the room, as an alternative to choosing the room device.
+      advanced: true
+      selector:
+        text:
+    hours:
+      name: Hours
+      description: How long to stay quiet.
+      default: 1
+      selector:
+        number:
+          min: 0.25
+          max: 24
+          step: 0.25
+          unit_of_measurement: h
+
+reset_air_learning:
+  name: Reset air advice learning
+  description: Forgets what a room learned about how fast it airs and how fast CO2 and moisture build up. Without a room it applies to every room.
+  fields:
+    device_id:
+      name: Room
+      description: The SmartHomeShop rooms to start learning again.
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: smarthomeshop
+              model: Multi-sensor room
+    room_id:
+      name: Room ID
+      description: The ID of the room, as an alternative to choosing the room device.
+      advanced: true
+      selector:
+        text:

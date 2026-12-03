@@ -45,7 +45,7 @@ from .products.waterflowkit import WaterFlowKitCoordinator
 from .products.waterflowkit.lines import add_new_flow_lines
 from .products.ultimatesensor import UltimateSensorCoordinator
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 # Panel constants

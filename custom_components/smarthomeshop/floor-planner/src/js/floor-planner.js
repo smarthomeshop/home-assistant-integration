@@ -530,6 +530,8 @@ const motionLegend = copy.legend_motion ? (() => {
 })() : null;
 let liveMode = false;
 let livePeople = [];
+// One short line under the name of a room, by room id: { text, tone }.
+let roomNotes = new Map();
 const openingWidth = element('fp-opening-width');
 const openingHeight = element('fp-opening-height');
 const openingDefaults = {
@@ -2550,8 +2552,8 @@ function renderSpatialDrawing() {
     const singleCoverage = showHeatmap ? { floorOverlay: heat(plan, spaceCamera) + '<g id="fp-wall-coverage-space" pointer-events="none"></g>' } : null;
     const draft = space.hasAttribute('data-orbiting');
     const scene = stacked ? paintBuilding(projectFloors().map(floor => ({ ...floor, plan: planForDrawing(floor.plan), label: floorLabel(floor, copy) })),
-        spaceCamera, floorSeparation, building?.staircase, floorCoverage, { draft, wallMode, daylight })
-        : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage });
+        spaceCamera, floorSeparation, building?.staircase, floorCoverage, { draft, wallMode, daylight, roomNotes })
+        : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage, roomNotes });
     element('fp-space-empty').hidden = Boolean(scene);
     element('fp-space-guide').hidden = !scene;
     element('fp-space-furniture').hidden = !scene?.hasFurniture;
@@ -2746,7 +2748,7 @@ function renderBeam() {
         const stair = currentStairTrip();
         replaceMapMarkup(drawing, paintPlan(planForDrawing(plan), showCoverage, selected, number,
             focus && { ...focus, profile }, { measures: showMeasures, interactiveSensors: true, radarOptions: coverageRadarOptions,
-                casing: Boolean(plan.underlay), motion: Boolean(copy.sim_motion) })
+                casing: Boolean(plan.underlay), motion: Boolean(copy.sim_motion), roomNotes })
             + (stair ? paintStairPlan(stair.stair, escapeText(copy.staircase), stair.up) : '')
             + (showHeatmap ? paintCoverageHeat(heatCells(plan)) : '') + paintMirrorWedges());
     }
@@ -6291,6 +6293,12 @@ if (integration) integration.connect({
     setPeople(people) {
         livePeople = people;
         renderPerson();
+    },
+    setRoomNotes(notes) {
+        const next = new Map(Object.entries(notes ?? {}));
+        if (!next.size && !roomNotes.size) return;
+        roomNotes = next;
+        renderDrawing();
     },
     applySaved(project) {
         readProject(project);

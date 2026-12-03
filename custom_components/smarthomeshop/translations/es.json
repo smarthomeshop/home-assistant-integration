@@ -196,6 +196,60 @@
       },
       "room_co2": {
         "name": "CO2 de la habitación"
+      },
+      "air_advice": {
+        "name": "Consejo de ventilación",
+        "state": {
+          "ok": "El aire está bien",
+          "air": "Ventilar ahora",
+          "air_briefly": "Ventilar brevemente",
+          "wait": "Ventilar no ayuda ahora",
+          "keep_closed": "Mantener las ventanas cerradas",
+          "airing": "Ventilando",
+          "aired_enough": "Ya ventilado",
+          "close_window": "Cerrar la ventana"
+        }
+      },
+      "air_need": {
+        "name": "Necesidad de ventilar"
+      },
+      "air_minutes": {
+        "name": "Tiempo de ventilación recomendado"
+      },
+      "air_absolute_humidity": {
+        "name": "Humedad absoluta"
+      },
+      "air_dew_point": {
+        "name": "Punto de rocío"
+      },
+      "air_surface_humidity": {
+        "name": "Humedad en la pared"
+      },
+      "air_mould_risk": {
+        "name": "Riesgo de moho",
+        "state": {
+          "low": "Bajo",
+          "raised": "Elevado",
+          "high": "Alto"
+        }
+      },
+      "air_last_aired": {
+        "name": "Última ventilación"
+      },
+      "air_next_airing": {
+        "name": "Próxima ventilación"
+      },
+      "air_time_today": {
+        "name": "Tiempo de ventilación hoy"
+      },
+      "air_count_today": {
+        "name": "Ventilaciones hoy"
+      },
+      "air_exchange_time": {
+        "name": "Tiempo de renovación del aire"
+      },
+      "air_outdoor_absolute_humidity": {
+        "name": "Humedad absoluta exterior"
       }
     },
     "binary_sensor": {
@@ -237,6 +291,17 @@
       },
       "room_occupancy": {
         "name": "Ocupación de la habitación"
+      },
+      "air_recommended": {
+        "name": "Ventilación recomendada"
+      },
+      "air_in_progress": {
+        "name": "Ventilación"
+      }
+    },
+    "button": {
+      "air_mark_aired": {
+        "name": "Marcar como ventilado"
       }
     }
   },
@@ -248,6 +313,52 @@
         "action": {
           "name": "Anulación de la acción",
           "description": "Deja vacío para usar la recomendación del planificador actual."
+        }
+      }
+    },
+    "mark_room_aired": {
+      "name": "Marcar habitación como ventilada",
+      "description": "Registra que una habitación se ha ventilado, para habitaciones sin sensor de ventana.",
+      "fields": {
+        "device_id": {
+          "name": "Habitación",
+          "description": "La habitación de SmartHomeShop que se ha ventilado."
+        },
+        "room_id": {
+          "name": "ID de la habitación",
+          "description": "El ID de la habitación, como alternativa a elegir el dispositivo de la habitación."
+        }
+      }
+    },
+    "snooze_air_advice": {
+      "name": "Posponer consejo de ventilación",
+      "description": "Silencia el consejo de ventilación y sus notificaciones durante un tiempo. Sin habitación se aplica a todas.",
+      "fields": {
+        "device_id": {
+          "name": "Habitación",
+          "description": "Las habitaciones de SmartHomeShop que se silencian."
+        },
+        "room_id": {
+          "name": "ID de la habitación",
+          "description": "El ID de la habitación, como alternativa a elegir el dispositivo de la habitación."
+        },
+        "hours": {
+          "name": "Horas",
+          "description": "Cuánto tiempo permanece en silencio."
+        }
+      }
+    },
+    "reset_air_learning": {
+      "name": "Restablecer el aprendizaje de ventilación",
+      "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y lo rápido que suben el CO2 y la humedad. Sin habitación se aplica a todas.",
+      "fields": {
+        "device_id": {
+          "name": "Habitación",
+          "description": "Las habitaciones de SmartHomeShop que vuelven a aprender."
+        },
+        "room_id": {
+          "name": "ID de la habitación",
+          "description": "El ID de la habitación, como alternativa a elegir el dispositivo de la habitación."
         }
       }
     }

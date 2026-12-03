@@ -1,0 +1,609 @@
+"""The air advice for one room, worked out from its measurements.
+
+The advice answers four questions: does the room need fresh air, does opening
+a window help right now, for how long, and when is it needed next. It looks at
+CO2, humidity, the risk of mould on the coldest wall and, in summer, at free
+cooling. Plain functions on plain values, so every rule can be tested.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any
+
+from .air_physics import (
+    OUTDOOR_CO2_PPM,
+    absolute_humidity,
+    dew_point,
+    exchange_time_constant,
+    fraction_replaced,
+    fraction_to_reach,
+    humidity_after_full_exchange,
+    minutes_to_replace,
+    minutes_until_drop,
+    saturation_vapour_pressure,
+    surface_relative_humidity,
+    surface_temperature,
+    window_airflow,
+)
+
+# A need of this much or more means: time to act.
+ACTION_NEED = 60
+
+# Two humidity sensors are each a few percent off. Outdoor air only counts as
+# drier or more humid when it differs by more than they can be wrong together.
+HUMIDITY_MARGIN_G_M3 = 0.5
+
+# The relative humidity at the coldest wall: fine below the first value, mould
+# can grow from the second (the limit building standards use), urgent at the third.
+MOULD_ANCHORS = (70.0, 80.0, 90.0)
+# Minutes somebody spent in a room since it was aired, for rooms without CO2
+# or volume data.
+PRESENCE_ANCHORS = (60.0, 180.0, 360.0)
+
+# Wind assumed when the weather does not report any, in metres per second.
+DEFAULT_WIND_M_S = 1.5
+# Temperature difference assumed when the outdoor temperature is unknown.
+DEFAULT_TEMPERATURE_DIFFERENCE = 8.0
+# Outdoor relative humidity assumed when only the temperature is known.
+DEFAULT_OUTDOOR_HUMIDITY = 80.0
+# Without a target that outdoor air can reach, air until this much is replaced.
+BEST_EFFORT_FRACTION = 0.86
+# A routine airing with nothing urgent replaces this much of the air.
+ROUTINE_FRACTION = 0.78
+# Below this indoor humidity cold outdoor air makes a room uncomfortably dry.
+DRY_AIR_HUMIDITY = 35.0
+# Outdoor air has to be this much cooler before it cools a warm room.
+COOLING_MARGIN = 2.0
+
+STATES = (
+    "ok",
+    "air",
+    "air_briefly",
+    "wait",
+    "keep_closed",
+    "airing",
+    "aired_enough",
+    "close_window",
+    "unknown",
+)
+
+
+@dataclass(frozen=True)
+class AirSettings:
+    """The limits the advice works with."""
+
+    humidity_target: float = 60.0
+    co2_good: float = 800.0
+    co2_action: float = 1200.0
+    co2_urgent: float = 1600.0
+    temperature_factor: float = 0.7
+    max_temperature_drop: float = 2.0
+    cooling_from: float = 24.0
+    min_minutes: float = 3.0
+    max_minutes: float = 30.0
+
+
+@dataclass(frozen=True)
+class RoomModel:
+    """How fast a room exchanges air: floor plan first, then what was learned."""
+
+    volume_m3: float = 40.0
+    opening_area_m2: float = 1.2
+    opening_height_m: float = 1.2
+    slowdown: float = 1.0
+    exchange_factor: float = 1.0
+    thermal_factor: float = 12.0
+
+
+@dataclass(frozen=True)
+class Conditions:
+    """What is known about a room and the weather at one moment."""
+
+    temperature: float | None = None
+    humidity: float | None = None
+    co2: float | None = None
+    co2_estimated: bool = False
+    presence_minutes: float | None = None
+    outdoor_temperature: float | None = None
+    outdoor_mean_temperature: float | None = None
+    outdoor_humidity: float | None = None
+    wind_speed: float | None = None
+    heating: bool = False
+    window_open: bool | None = None
+
+
+@dataclass
+class Advice:
+    """The outcome for one room."""
+
+    state: str = "unknown"
+    need: int = 0
+    recommended: bool = False
+    reason: str | None = None
+    scores: dict[str, int] = field(default_factory=dict)
+    blocked: list[str] = field(default_factory=list)
+    effect: str | None = None
+    outdoor_humidity_assumed: bool = False
+    minutes: int | None = None
+    limited_by: str | None = None
+    time_constant: float | None = None
+    absolute_humidity: float | None = None
+    outdoor_absolute_humidity: float | None = None
+    dew_point: float | None = None
+    surface_humidity: float | None = None
+    surface_temperature: float | None = None
+    mould_level: str | None = None
+    humidity_after: float | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the advice as plain values for entities and the panel."""
+        return {
+            "state": self.state,
+            "need": self.need,
+            "recommended": self.recommended,
+            "reason": self.reason,
+            "scores": dict(self.scores),
+            "blocked": list(self.blocked),
+            "effect": self.effect,
+            "outdoor_humidity_assumed": self.outdoor_humidity_assumed,
+            "minutes": self.minutes,
+            "limited_by": self.limited_by,
+            "time_constant": _rounded(self.time_constant, 1),
+            "absolute_humidity": _rounded(self.absolute_humidity, 1),
+            "outdoor_absolute_humidity": _rounded(self.outdoor_absolute_humidity, 1),
+            "dew_point": _rounded(self.dew_point, 1),
+            "surface_humidity": _rounded(self.surface_humidity, 0),
+            "surface_temperature": _rounded(self.surface_temperature, 1),
+            "mould_level": self.mould_level,
+            "humidity_after": _rounded(self.humidity_after, 0),
+        }
+
+
+def need_score(value: float, comfortable: float, action: float, urgent: float) -> int:
+    """Turn a measurement into a need from 0 to 100.
+
+    Nothing at the comfortable value, exactly the action need at the action
+    value and 100 at the urgent value, in straight lines between them.
+    """
+    if value <= comfortable:
+        return 0
+    if value >= urgent:
+        return 100
+    if value <= action:
+        share = (value - comfortable) / (action - comfortable)
+        return round(share * ACTION_NEED)
+    share = (value - action) / (urgent - action)
+    return round(ACTION_NEED + share * (100 - ACTION_NEED))
+
+
+def mould_level(surface_humidity: float | None) -> str | None:
+    """Name the mould risk at the coldest wall."""
+    if surface_humidity is None:
+        return None
+    if surface_humidity >= MOULD_ANCHORS[1]:
+        return "high"
+    if surface_humidity >= MOULD_ANCHORS[0]:
+        return "raised"
+    return "low"
+
+
+def airing_effect(
+    indoor_absolute: float, outdoor_absolute: float
+) -> str:
+    """Tell what opening a window does to the humidity of a room."""
+    difference = indoor_absolute - outdoor_absolute
+    if difference >= HUMIDITY_MARGIN_G_M3:
+        return "dries"
+    if difference <= -HUMIDITY_MARGIN_G_M3:
+        return "moistens"
+    return "neutral"
+
+
+def exchange_minutes(model: RoomModel, conditions: Conditions) -> float | None:
+    """Return the minutes in which 63 percent of the room air is replaced."""
+    indoor = conditions.temperature if conditions.temperature is not None else 20.0
+    outdoor = conditions.outdoor_temperature
+    if outdoor is None:
+        outdoor = indoor - DEFAULT_TEMPERATURE_DIFFERENCE
+    wind = conditions.wind_speed if conditions.wind_speed is not None else DEFAULT_WIND_M_S
+    airflow = window_airflow(
+        model.opening_area_m2, model.opening_height_m, indoor, outdoor, wind
+    )
+    base = exchange_time_constant(model.volume_m3, airflow)
+    if base is None:
+        return None
+    return base * model.slowdown * model.exchange_factor
+
+
+def _humidity_goal(
+    conditions: Conditions, settings: AirSettings, scores: dict[str, int]
+) -> float | None:
+    """Return the absolute humidity an airing should bring the room down to."""
+    assert conditions.temperature is not None
+    goals: list[float] = []
+    if scores.get("humidity"):
+        goals.append(
+            absolute_humidity(conditions.temperature, settings.humidity_target - 5)
+        )
+    if scores.get("mould"):
+        outdoor = _wall_outdoor(conditions)
+        if outdoor is not None:
+            surface = surface_temperature(
+                conditions.temperature, outdoor, settings.temperature_factor
+            )
+            # The vapour pressure at which the wall sits at the safe limit.
+            safe = saturation_vapour_pressure(surface) * MOULD_ANCHORS[0] / 100
+            room = saturation_vapour_pressure(conditions.temperature)
+            goals.append(
+                absolute_humidity(conditions.temperature, min(100.0, 100 * safe / room))
+            )
+    return min(goals) if goals else None
+
+
+def _wall_outdoor(conditions: Conditions) -> float | None:
+    """Walls follow the weather slowly, so they are judged by its average."""
+    if conditions.outdoor_mean_temperature is not None:
+        return conditions.outdoor_mean_temperature
+    return conditions.outdoor_temperature
+
+
+def evaluate(
+    conditions: Conditions,
+    model: RoomModel | None = None,
+    settings: AirSettings | None = None,
+) -> Advice:
+    """Work out the advice for one room."""
+    model = model or RoomModel()
+    settings = settings or AirSettings()
+    advice = Advice()
+    temperature, humidity = conditions.temperature, conditions.humidity
+    outdoor = conditions.outdoor_temperature
+    scores: dict[str, int] = {}
+
+    if conditions.co2 is not None:
+        scores["co2"] = need_score(
+            conditions.co2, settings.co2_good, settings.co2_action, settings.co2_urgent
+        )
+    elif conditions.presence_minutes is not None:
+        scores["co2"] = need_score(conditions.presence_minutes, *PRESENCE_ANCHORS)
+
+    if temperature is not None and humidity is not None:
+        advice.absolute_humidity = absolute_humidity(temperature, humidity)
+        advice.dew_point = dew_point(temperature, humidity)
+        scores["humidity"] = need_score(
+            humidity,
+            settings.humidity_target,
+            settings.humidity_target + 8,
+            settings.humidity_target + 20,
+        )
+        wall_outdoor = _wall_outdoor(conditions)
+        if wall_outdoor is not None:
+            advice.surface_temperature = surface_temperature(
+                temperature, wall_outdoor, settings.temperature_factor
+            )
+            advice.surface_humidity = surface_relative_humidity(
+                temperature, humidity, wall_outdoor, settings.temperature_factor
+            )
+            advice.mould_level = mould_level(advice.surface_humidity)
+            scores["mould"] = need_score(advice.surface_humidity, *MOULD_ANCHORS)
+
+    if outdoor is not None:
+        outdoor_humidity = conditions.outdoor_humidity
+        if outdoor_humidity is None:
+            outdoor_humidity = DEFAULT_OUTDOOR_HUMIDITY
+            advice.outdoor_humidity_assumed = True
+        advice.outdoor_absolute_humidity = absolute_humidity(outdoor, outdoor_humidity)
+        if advice.absolute_humidity is not None:
+            advice.effect = airing_effect(
+                advice.absolute_humidity, advice.outdoor_absolute_humidity
+            )
+            if advice.outdoor_humidity_assumed and advice.effect != "dries":
+                # Even soaked outdoor air may still be drier than the room.
+                soaked = absolute_humidity(outdoor, 100)
+                if advice.absolute_humidity - soaked >= HUMIDITY_MARGIN_G_M3:
+                    advice.effect = "dries"
+        if temperature is not None:
+            advice.humidity_after = humidity_after_full_exchange(
+                temperature, advice.outdoor_absolute_humidity
+            )
+
+    cooling_possible = (
+        temperature is not None
+        and outdoor is not None
+        and not conditions.heating
+        and outdoor <= temperature - COOLING_MARGIN
+    )
+    if temperature is not None and not conditions.heating:
+        cooling = need_score(
+            temperature,
+            settings.cooling_from,
+            settings.cooling_from + 2,
+            settings.cooling_from + 5,
+        )
+        if cooling:
+            scores["cooling"] = cooling
+
+    advice.scores = scores
+    advice.time_constant = exchange_minutes(model, conditions)
+
+    # A reason only counts when opening a window does something about it.
+    blocked: list[str] = []
+    for reason in ("humidity", "mould"):
+        if scores.get(reason) and advice.effect in ("moistens", "neutral"):
+            blocked.append(reason)
+    if scores.get("cooling") and not cooling_possible:
+        blocked.append("cooling")
+    advice.blocked = blocked
+    helped = {reason: score for reason, score in scores.items() if reason not in blocked}
+
+    advice.need = max(scores.values(), default=0)
+    if helped:
+        advice.reason = max(helped, key=lambda reason: (helped[reason], reason == "co2"))
+        if helped[advice.reason] == 0:
+            advice.reason = None
+    top_helped = max(helped.values(), default=0)
+    top_blocked = max((scores[reason] for reason in blocked), default=0)
+
+    if not scores:
+        advice.state = "unknown"
+        return advice
+
+    if top_helped >= ACTION_NEED:
+        advice.recommended = True
+        advice.minutes, advice.limited_by = _duration(
+            conditions, model, settings, advice, helped
+        )
+        # Fresh air is needed, but the open window also makes something worse.
+        worsens = (
+            advice.effect == "moistens"
+            and max(scores.get("humidity", 0), scores.get("mould", 0)) >= ACTION_NEED
+        ) or (
+            scores.get("cooling", 0) >= ACTION_NEED
+            and temperature is not None
+            and outdoor is not None
+            and outdoor > temperature
+        )
+        advice.state = (
+            "air_briefly" if worsens or advice.limited_by == "dry_air" else "air"
+        )
+    elif top_blocked >= ACTION_NEED:
+        advice.reason = max(blocked, key=lambda reason: scores[reason])
+        advice.state = "keep_closed" if advice.reason == "cooling" else "wait"
+    else:
+        advice.state = "ok"
+        # Still say how long a routine airing takes, for whoever wants one.
+        advice.minutes, advice.limited_by = _duration(
+            conditions, model, settings, advice, helped
+        )
+    return advice
+
+
+def _duration(
+    conditions: Conditions,
+    model: RoomModel,
+    settings: AirSettings,
+    advice: Advice,
+    helped: dict[str, int],
+) -> tuple[int | None, str | None]:
+    """Return the minutes to air and what, if anything, cut them short."""
+    time_constant = advice.time_constant
+    if time_constant is None:
+        return None, None
+    temperature = conditions.temperature
+    fractions: list[float] = []
+    fresh_air_fraction: float | None = None
+
+    if helped.get("co2") and conditions.co2 is not None:
+        target = max(OUTDOOR_CO2_PPM + 150, settings.co2_good - 150)
+        fraction = fraction_to_reach(conditions.co2, target, OUTDOOR_CO2_PPM)
+        fresh_air_fraction = BEST_EFFORT_FRACTION if fraction is None else fraction
+        fractions.append(fresh_air_fraction)
+    elif helped.get("co2"):
+        fresh_air_fraction = BEST_EFFORT_FRACTION
+        fractions.append(fresh_air_fraction)
+
+    wants_drying = (helped.get("humidity") or helped.get("mould")) and (
+        advice.effect == "dries"
+    )
+    if (
+        wants_drying
+        and temperature is not None
+        and advice.absolute_humidity is not None
+        and advice.outdoor_absolute_humidity is not None
+    ):
+        goal = _humidity_goal(conditions, settings, helped)
+        if goal is not None:
+            fraction = fraction_to_reach(
+                advice.absolute_humidity, goal, advice.outdoor_absolute_humidity
+            )
+            fractions.append(BEST_EFFORT_FRACTION if fraction is None else fraction)
+
+    cooling_only = bool(helped.get("cooling")) and not fractions
+    if cooling_only and helped.get("cooling", 0) >= ACTION_NEED:
+        # Cooling works for as long as it is cooler outside: no fixed time.
+        return None, None
+
+    fraction = max(fractions, default=0.0)
+    if fraction < ROUTINE_FRACTION and not any(
+        score >= ACTION_NEED for score in helped.values()
+    ):
+        fraction = ROUTINE_FRACTION
+    minutes = minutes_to_replace(min(fraction, 0.98), time_constant)
+    if minutes is None:
+        return None, None
+
+    limited_by: str | None = None
+    if minutes > settings.max_minutes:
+        minutes, limited_by = settings.max_minutes, "maximum"
+
+    outdoor = conditions.outdoor_temperature
+    if conditions.heating and temperature is not None and outdoor is not None:
+        limit = minutes_until_drop(
+            temperature,
+            outdoor,
+            settings.max_temperature_drop,
+            time_constant * model.thermal_factor,
+        )
+        if limit is not None and minutes > limit:
+            minutes, limited_by = limit, "temperature"
+
+    if (
+        conditions.humidity is not None
+        and conditions.humidity < DRY_AIR_HUMIDITY
+        and advice.effect == "dries"
+    ):
+        # Dry already: only stay open as long as the stale air needs.
+        needed = (
+            minutes_to_replace(min(fresh_air_fraction, 0.98), time_constant)
+            if fresh_air_fraction
+            else settings.min_minutes
+        )
+        if needed is not None and minutes > max(needed, settings.min_minutes):
+            minutes, limited_by = max(needed, settings.min_minutes), "dry_air"
+
+    minutes = max(settings.min_minutes, minutes)
+    return math.ceil(minutes - 1e-6), limited_by
+
+
+def airing_progress(
+    elapsed_minutes: float,
+    planned_minutes: float | None,
+    start: Conditions,
+    now: Conditions,
+    settings: AirSettings | None = None,
+    time_constant: float | None = None,
+) -> dict[str, Any]:
+    """Judge an airing that is going on: enough yet, or open for too long?
+
+    Returns the state ("airing", "aired_enough" or "close_window"), why the
+    window should close ("cooled", "long" or "heat"), the part of the air
+    that is fresh by now and the minutes still to go.
+    """
+    settings = settings or AirSettings()
+    replaced = (
+        fraction_replaced(elapsed_minutes, time_constant) if time_constant else None
+    )
+    if (
+        start.co2 is not None
+        and now.co2 is not None
+        and not now.co2_estimated
+        and start.co2 - OUTDOOR_CO2_PPM > 150
+    ):
+        # The CO2 sensor shows directly how much of the old air is gone.
+        measured = (start.co2 - now.co2) / (start.co2 - OUTDOOR_CO2_PPM)
+        replaced = min(1.0, max(0.0, measured))
+
+    fresh_target = max(OUTDOOR_CO2_PPM + 150, settings.co2_good - 150)
+    enough = False
+    if planned_minutes is not None and elapsed_minutes >= planned_minutes:
+        enough = True
+    if (
+        now.co2 is not None
+        and not now.co2_estimated
+        and start.co2 is not None
+        and start.co2 >= settings.co2_good
+        and now.co2 <= fresh_target + 50
+    ):
+        enough = True
+
+    close_reason: str | None = None
+    cooled = None
+    if start.temperature is not None and now.temperature is not None:
+        cooled = start.temperature - now.temperature
+    if now.heating:
+        longest = max(10.0, 2 * (planned_minutes or settings.max_minutes / 2))
+        if cooled is not None and cooled >= settings.max_temperature_drop:
+            close_reason = "cooled"
+        elif elapsed_minutes >= longest:
+            close_reason = "long"
+    elif (
+        now.temperature is not None
+        and now.outdoor_temperature is not None
+        and now.temperature >= settings.cooling_from
+        and now.outdoor_temperature > now.temperature
+    ):
+        # A warm day: the open window now lets the heat in.
+        close_reason = "heat"
+
+    remaining = None
+    if planned_minutes is not None:
+        remaining = max(0, math.ceil(planned_minutes - elapsed_minutes - 1e-6))
+    return {
+        "state": (
+            "close_window" if close_reason else "aired_enough" if enough else "airing"
+        ),
+        "close_reason": close_reason,
+        "replaced": None if replaced is None else round(replaced, 2),
+        "remaining_minutes": remaining,
+        "cooled": _rounded(cooled, 1),
+    }
+
+
+def minutes_until_needed(
+    conditions: Conditions,
+    settings: AirSettings | None = None,
+    *,
+    co2_rise_per_hour: float | None = None,
+    humidity_rise_per_hour: float | None = None,
+    occupied: bool = False,
+) -> float | None:
+    """Return in how many minutes the room will ask for fresh air.
+
+    Uses how fast CO2 and moisture built up in this room before. Zero when it
+    is needed now, None when nothing points to a moment within two days.
+    """
+    settings = settings or AirSettings()
+    estimates: list[float] = []
+
+    if conditions.co2 is not None:
+        if conditions.co2 >= settings.co2_action:
+            return 0.0
+        if occupied and co2_rise_per_hour and co2_rise_per_hour > 1:
+            estimates.append(
+                (settings.co2_action - conditions.co2) / co2_rise_per_hour * 60
+            )
+
+    temperature, humidity = conditions.temperature, conditions.humidity
+    if temperature is not None and humidity is not None:
+        indoor = absolute_humidity(temperature, humidity)
+        outdoor = conditions.outdoor_temperature
+        outdoor_humidity = (
+            conditions.outdoor_humidity
+            if conditions.outdoor_humidity is not None
+            else DEFAULT_OUTDOOR_HUMIDITY
+        )
+        dries = outdoor is None or airing_effect(
+            indoor, absolute_humidity(outdoor, outdoor_humidity)
+        ) == "dries"
+        limits = [absolute_humidity(temperature, settings.humidity_target + 8)]
+        wall_outdoor = _wall_outdoor(conditions)
+        if wall_outdoor is not None:
+            surface = surface_temperature(
+                temperature, wall_outdoor, settings.temperature_factor
+            )
+            pressure = saturation_vapour_pressure(surface) * MOULD_ANCHORS[1] / 100
+            limits.append(
+                absolute_humidity(
+                    temperature,
+                    min(100.0, 100 * pressure / saturation_vapour_pressure(temperature)),
+                )
+            )
+        limit = min(limits)
+        if dries:
+            if indoor >= limit:
+                return 0.0
+            if humidity_rise_per_hour and humidity_rise_per_hour > 0.01:
+                estimates.append((limit - indoor) / humidity_rise_per_hour * 60)
+
+    if not estimates:
+        return None
+    soonest = min(estimates)
+    return soonest if soonest <= 48 * 60 else None
+
+
+def _rounded(value: float | None, digits: int) -> float | None:
+    if value is None:
+        return None
+    return round(value, digits) if digits else float(round(value))

@@ -1,0 +1,192 @@
+"""Tests for what the floor plan says about airing a room."""
+
+import pytest
+
+from custom_components.smarthomeshop import air_geometry as geometry
+
+
+def _square(size: float = 4000) -> list[dict[str, float]]:
+    half = size / 2
+    return [
+        {"x1": -half, "y1": -half, "x2": half, "y2": -half},
+        {"x1": half, "y1": -half, "x2": half, "y2": half},
+        {"x1": half, "y1": half, "x2": -half, "y2": half},
+        {"x1": -half, "y1": half, "x2": -half, "y2": -half},
+    ]
+
+
+def _room(room_id, x=0, y=0, *, windows=None, doors=None, floor=0, size=4000, **extra):
+    return {
+        "id": room_id,
+        "name": room_id.title(),
+        "walls": _square(size),
+        "windows": windows or [],
+        "doors": doors or [],
+        "house": {"x": x, "y": y, "rotationDeg": 0, "floor": floor, "visible": True},
+        **extra,
+    }
+
+
+_WINDOW = {"id": "w", "wallIndex": 0, "position": 0.5, "width": 1200, "height": 1000}
+# A door in the middle of the right-hand wall (wall 1).
+_DOOR_RIGHT = {"id": "d", "wallIndex": 1, "position": 0.5, "width": 900}
+
+
+def test_area_and_volume_come_from_the_outline():
+    room = _room("bedroom")
+    assert geometry.floor_area(room) == pytest.approx(16)
+    assert geometry.ceiling_height(room) == pytest.approx(2.45)
+    assert geometry.room_volume(room) == pytest.approx(39.2)
+    assert geometry.room_volume({**room, "ceilingHeightMm": 2600}) == pytest.approx(41.6)
+    assert geometry.room_volume({"id": "x", "walls": []}) is None
+
+
+def test_implausible_ceiling_heights_fall_back_to_the_default():
+    assert geometry.ceiling_height({"ceilingHeightMm": 90}) == 2.45
+    assert geometry.ceiling_height({"ceilingHeightMm": "high"}) == 2.45
+    assert geometry.ceiling_height({"ceilingHeightMm": True}) == 2.45
+
+
+def test_only_windows_that_open_carry_air():
+    room = _room(
+        "living",
+        windows=[
+            {**_WINDOW, "windowType": "open"},
+            {**_WINDOW, "id": "tilt", "windowType": "tilt"},
+            {**_WINDOW, "id": "fixed", "windowType": "fixed", "height": 2000},
+            {"id": "broken", "width": "wide"},
+        ],
+    )
+    opening = geometry.room_opening(room)
+    assert opening.count == 2
+    assert opening.area_m2 == pytest.approx(1.2 + 0.24)
+    assert opening.height_m == pytest.approx(1.0)
+
+
+def test_a_window_without_a_type_counts_as_one_that_opens():
+    assert geometry.room_opening(_room("a", windows=[_WINDOW])).count == 1
+
+
+def test_a_door_links_the_rooms_on_both_sides():
+    rooms = [
+        _room("bathroom", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, 0),
+        _room("attic", 4100, 0, floor=1),
+        _room("shed", 20000, 0),
+    ]
+    assert geometry.room_neighbours(rooms) == {
+        "bathroom": ["bedroom"],
+        "bedroom": ["bathroom"],
+        "attic": [],
+        "shed": [],
+    }
+
+
+def test_a_door_in_a_turned_room_is_found_where_it_really_is():
+    # Turned a quarter, wall 1 of the bathroom faces the room below it.
+    bathroom = _room("bathroom", 0, 0, doors=[_DOOR_RIGHT])
+    bathroom["house"]["rotationDeg"] = 90
+    rooms = [bathroom, _room("below", 0, 4100), _room("right", 4100, 0)]
+    assert geometry.room_neighbours(rooms)["bathroom"] == ["below"]
+
+
+def test_rooms_without_a_place_in_the_house_have_no_neighbours():
+    loose = {"id": "loose", "walls": _square(), "doors": [_DOOR_RIGHT]}
+    assert geometry.room_neighbours([loose, _room("bedroom", 4100, 0)]) == {
+        "loose": [],
+        "bedroom": [],
+    }
+
+
+def test_a_room_without_a_window_is_aired_through_its_neighbour():
+    rooms = [
+        _room("bathroom", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, 0, windows=[_WINDOW]),
+    ]
+    routes = geometry.airing_routes(rooms)
+    assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "plan")
+    assert routes["bathroom"] == geometry.AiringRoute(False, ("bedroom",), 1, "plan")
+
+
+def test_a_hallway_in_between_is_passed_through():
+    rooms = [
+        _room("toilet", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("hall", 4100, 0, doors=[_DOOR_RIGHT]),
+        _room("living", 8200, 0, windows=[_WINDOW]),
+    ]
+    routes = geometry.airing_routes(rooms)
+    assert routes["hall"].via == ("living",)
+    assert routes["toilet"] == geometry.AiringRoute(False, ("living",), 2, "plan")
+
+
+def test_the_neighbour_with_the_largest_window_comes_first():
+    left_door = {"id": "l", "wallIndex": 3, "position": 0.5, "width": 900}
+    rooms = [
+        _room("small", -4100, 0, windows=[{**_WINDOW, "width": 600}]),
+        _room("hall", 0, 0, doors=[_DOOR_RIGHT, left_door]),
+        _room("large", 4100, 0, windows=[{**_WINDOW, "width": 2400}]),
+    ]
+    assert geometry.airing_routes(rooms)["hall"].via == ("large", "small")
+
+
+def test_a_plan_without_any_window_says_nothing_about_windows():
+    rooms = [_room("bathroom", 0, 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, 0)]
+    routes = geometry.airing_routes(rooms)
+    assert routes["bathroom"] == geometry.AiringRoute(True, (), 0, "assumed")
+    assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "assumed")
+
+
+def test_a_windowless_room_without_a_way_out_is_assumed_to_have_a_window():
+    rooms = [_room("cellar", 0, 0), _room("living", 9000, 0, windows=[_WINDOW])]
+    assert geometry.airing_routes(rooms)["cellar"].source == "assumed"
+
+
+def test_the_users_choice_beats_the_plan():
+    rooms = [
+        _room("bathroom", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, 0, windows=[_WINDOW]),
+        _room("office", 9000, 0, windows=[_WINDOW]),
+    ]
+    routes = geometry.airing_routes(
+        rooms,
+        {
+            "bathroom": {"window_mode": "window"},
+            "bedroom": {"window_mode": "none"},
+            "office": {"via_room_ids": ["bedroom", "office", "gone"]},
+        },
+    )
+    assert routes["bathroom"] == geometry.AiringRoute(True, (), 0, "setting")
+    # The bedroom has no window by choice; the bathroom next to it now has one.
+    assert routes["bedroom"] == geometry.AiringRoute(False, ("bathroom",), 1, "setting")
+    assert routes["office"] == geometry.AiringRoute(False, ("bedroom",), 1, "setting")
+
+
+def test_capacity_of_a_room_with_its_own_window():
+    room = _room("bedroom", windows=[_WINDOW], ceilingHeightMm=2600)
+    route = geometry.AiringRoute(True, (), 0, "plan")
+    volume, opening, slowdown = geometry.airing_capacity("bedroom", {"bedroom": room}, route)
+    assert volume == pytest.approx(41.6)
+    assert opening.area_m2 == pytest.approx(1.2)
+    assert slowdown == 1.0
+
+
+def test_capacity_without_plan_data_uses_an_ordinary_room():
+    route = geometry.AiringRoute(True, (), 0, "assumed")
+    volume, opening, slowdown = geometry.airing_capacity("x", {"x": {"id": "x"}}, route)
+    assert volume == geometry.DEFAULT_ROOM_VOLUME_M3
+    assert opening == geometry.DEFAULT_OPENING
+    assert slowdown == 1.0
+
+
+def test_capacity_through_a_neighbour_adds_its_air_and_slows_down():
+    rooms = {
+        "bathroom": _room("bathroom", size=2000),
+        "bedroom": _room("bedroom", windows=[_WINDOW]),
+    }
+    route = geometry.AiringRoute(False, ("bedroom",), 1, "plan")
+    volume, opening, slowdown = geometry.airing_capacity("bathroom", rooms, route)
+    assert volume == pytest.approx(4 * 2.45 + 16 * 2.45)
+    assert opening.area_m2 == pytest.approx(1.2)
+    assert slowdown == pytest.approx(1.5)
+    far = geometry.AiringRoute(False, ("bedroom",), 2, "plan")
+    assert geometry.airing_capacity("bathroom", rooms, far)[2] == pytest.approx(2.25)

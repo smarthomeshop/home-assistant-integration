@@ -1,0 +1,333 @@
+"""Tests for following one room through its airings."""
+
+from datetime import UTC, datetime, timedelta
+import math
+
+import pytest
+
+from custom_components.smarthomeshop.air_advice import AirSettings
+from custom_components.smarthomeshop.air_geometry import Opening
+from custom_components.smarthomeshop.air_room import (
+    default_room_state,
+    mark_aired,
+    normalise_room_state,
+    step_room,
+)
+
+START = datetime(2026, 1, 15, 8, 0, tzinfo=UTC)
+WINDOW = Opening(area_m2=1.2, height_m=1.2, count=1)
+COLD = {"temperature": 5.0, "mean_temperature": 5.0, "humidity": 85.0, "wind_speed": 1.0}
+
+
+class Room:
+    """A room replayed minute by minute."""
+
+    def __init__(self, **defaults):
+        self.state = default_room_state()
+        self.samples: list[dict] = []
+        self.now = START
+        self.events: list[dict] = []
+        self.defaults = {
+            "temperature": 20.0,
+            "humidity": 50.0,
+            "co2": 600.0,
+            "occupied": False,
+            "window_open": False,
+            "outdoor": COLD,
+            "heating": False,
+            **defaults,
+        }
+        self.result: dict = {}
+
+    def step(self, minutes: float = 1, **values):
+        self.now += timedelta(minutes=minutes)
+        inputs = {**self.defaults, **values}
+        self.defaults = inputs
+        self.state, self.result, events = step_room(
+            self.state,
+            now=self.now,
+            local_date=self.now.date().isoformat(),
+            limits=AirSettings(),
+            samples=self.samples,
+            volume=41.6,
+            opening=WINDOW,
+            **inputs,
+        )
+        self.events.extend(events)
+        return [event["type"] for event in events]
+
+    def kinds(self):
+        return [event["type"] for event in self.events]
+
+
+def test_a_fresh_room_needs_nothing():
+    room = Room()
+    assert room.step() == []
+    assert room.result["state"] == "ok"
+    assert room.result["recommended"] is False
+    assert room.result["available"] is True
+    assert room.result["airing"] is None
+
+
+def test_rising_co2_recommends_an_airing_once():
+    room = Room(co2=1100.0, occupied=True)
+    assert room.step() == []
+    assert room.step(co2=1300.0) == ["airing_recommended"]
+    assert room.result["state"] == "air"
+    assert room.result["recommended"] is True
+    assert room.result["next_airing"] == room.now.isoformat()
+    # Still needed a minute later, but that is the same recommendation.
+    assert room.step(co2=1320.0) == []
+    assert room.result["recommended_since"] is not None
+
+
+def test_a_full_airing_with_a_window_sensor():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    planned = room.result["minutes"]
+    assert planned and room.result["state"] == "air"
+
+    assert room.step(window_open=True) == ["airing_started"]
+    assert room.result["state"] == "airing"
+    assert room.result["recommended"] is False
+    assert room.result["airing"]["source"] == "window"
+    assert room.result["airing"]["planned_minutes"] == planned
+
+    # The room really exchanges air with a time constant of 5 minutes.
+    seen = []
+    for minute in range(1, 9):
+        co2 = 420 + (1500 - 420) * math.exp(-minute / 5)
+        seen += room.step(co2=co2, temperature=20.0 - minute * 0.1)
+    assert "aired_enough" in seen
+    assert seen.count("aired_enough") == 1
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["replaced"] == pytest.approx(0.8, abs=0.02)
+
+    last = 420 + (1500 - 420) * math.exp(-9 / 5)
+    assert room.step(window_open=False, co2=last) == ["airing_finished"]
+    finished = room.events[-1]
+    assert finished["minutes"] == 9
+    assert finished["learned"]["tracer"] == "co2"
+    assert room.result["airing"] is None
+    assert room.result["last_aired"] == room.now.isoformat()
+    assert room.result["airings_today"] == 1
+    assert room.result["minutes_today"] == 9
+    assert room.result["model"]["exchange_samples"] == 1
+    # The floor plan said about 3.6 minutes, the room showed 5.
+    assert finished["learned"]["time_constant"] == pytest.approx(5, abs=0.05)
+    assert room.result["model"]["exchange_factor"] == pytest.approx(1.38, abs=0.03)
+
+
+def test_a_window_opened_for_a_moment_is_not_an_airing():
+    room = Room()
+    room.step()
+    room.step(window_open=True)
+    assert room.step(window_open=False) == []
+    assert room.result["airings_today"] == 0
+    assert room.result["last_aired"] is None
+    assert room.result["model"]["exchange_samples"] == 0
+
+
+def test_an_airing_is_noticed_without_a_window_sensor():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    for _ in range(4):
+        room.step()
+    # The window opens half a minute after a reading and stays open for seven.
+    kinds = []
+    for minute in range(1, 8):
+        kinds += room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert "airing_started" in kinds
+    assert room.result["airing"]["source"] == "detected"
+    # It began when the CO2 started to fall, not when it was noticed.
+    assert room.result["airing"]["elapsed_minutes"] >= 6
+
+    # The window closes: CO2 creeps up again.
+    lowest = 420 + (1400 - 420) * math.exp(-7 / 4)
+    kinds = []
+    for rise in (1, 7, 14, 22, 31):
+        kinds += room.step(co2=lowest + rise)
+    assert "airing_finished" in kinds
+    assert room.result["airings_today"] == 1
+    assert room.result["model"]["exchange_samples"] == 1
+    # The minutes it took to notice the closed window are not part of it.
+    finished = room.events[-1]
+    assert finished["minutes"] == 7
+    assert finished["learned"]["time_constant"] == pytest.approx(4, abs=0.1)
+    assert room.result["last_aired"] < room.now.isoformat()
+
+
+def test_the_window_should_close_when_the_room_cools_in_the_heating_season():
+    room = Room(co2=1500.0, heating=True)
+    room.step()
+    room.step(window_open=True)
+    kinds = []
+    for minute in range(1, 7):
+        kinds += room.step(temperature=20.0 - minute * 0.5, co2=1500.0 - minute * 150)
+    assert "close_window" in kinds
+    assert kinds.count("close_window") == 1
+    closing = next(event for event in room.events if event["type"] == "close_window")
+    assert closing["close_reason"] == "cooled"
+    assert room.result["state"] == "close_window"
+    assert room.result["close_reason"] == "cooled"
+
+
+def test_a_room_without_co2_is_judged_by_who_is_in_it():
+    room = Room(co2=None, occupied=True)
+    room.step()
+    assert room.result["co2_estimated"] is True
+    assert room.result["co2"] == pytest.approx(420, abs=10)
+    kinds = []
+    for _ in range(60):
+        kinds += room.step(5)
+    # Five hours of somebody in a closed bedroom.
+    assert room.result["co2"] > 1200
+    assert "airing_recommended" in kinds
+    assert room.result["reason"] == "co2"
+    assert room.result["presence_minutes"] == pytest.approx(300, abs=5)
+
+    # Airing brings the estimate down again, and the room empties.
+    room.step(window_open=True)
+    for _ in range(10):
+        room.step()
+    room.step(window_open=False, occupied=False)
+    assert room.result["co2"] < 700
+    assert room.result["presence_minutes"] < 60
+    assert room.result["state"] == "ok"
+
+
+def test_a_room_without_co2_or_presence_gets_no_stale_air_guess():
+    room = Room(co2=None, occupied=None)
+    room.step()
+    assert room.result["co2"] is None
+    assert "co2" not in room.result["scores"]
+    assert room.result["state"] == "ok"
+
+
+def test_the_forecast_says_when_an_occupied_room_needs_air():
+    room = Room(co2=None, occupied=True)
+    room.step()
+    for _ in range(12):
+        room.step(5)
+    assert room.result["recommended"] is False
+    forecast = datetime.fromisoformat(room.result["next_airing"])
+    assert timedelta(minutes=20) < forecast - room.now < timedelta(hours=6)
+
+    room.step(occupied=False)
+    assert room.result["next_airing"] is None
+
+
+def test_build_up_is_learned_while_the_windows_stay_closed():
+    room = Room(co2=600.0, occupied=True, humidity=50.0)
+    room.step()
+    for minute in range(1, 62):
+        room.step(co2=600.0 + minute * 5, humidity=50.0 + minute * 0.02)
+    model = room.result["model"]
+    assert model["co2_rise_per_hour"] == pytest.approx(300, abs=15)
+    assert model["humidity_rise_per_hour"] > 0
+
+
+def test_nothing_is_learned_right_after_an_airing():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    for minute in range(1, 6):
+        room.step(co2=1500.0 - minute * 150)
+    room.step(window_open=False)
+    assert room.state["build_up"] is None
+    for _ in range(19):
+        room.step()
+    assert room.state["build_up"] is None
+    room.step(2)
+    assert room.state["build_up"] is not None
+
+
+def test_a_long_pause_does_not_count_as_hours_of_presence():
+    room = Room(co2=None, occupied=True)
+    room.step()
+    room.step(600)
+    assert room.result["presence_minutes"] == 5
+    assert room.result["co2"] < 520
+
+
+def test_the_counters_start_again_each_day():
+    room = Room(co2=1500.0)
+    room.step()
+    room.step(window_open=True)
+    for _ in range(5):
+        room.step()
+    room.step(window_open=False)
+    assert room.result["airings_today"] == 1
+    room.now = datetime(2026, 1, 16, 0, 0, tzinfo=UTC)
+    room.step()
+    assert room.result["airings_today"] == 0
+    assert room.result["minutes_today"] == 0
+    assert room.result["last_aired"] is not None
+
+
+def test_snoozing_silences_the_recommendation():
+    room = Room(co2=1500.0)
+    room.step()
+    assert room.result["recommended"] is True
+    room.state["snoozed_until"] = (room.now + timedelta(hours=1)).isoformat()
+    room.step()
+    assert room.result["recommended"] is False
+    assert room.result["state"] == "air"
+    assert room.result["snoozed_until"] is not None
+    room.step(61)
+    assert room.result["recommended"] is True
+    assert room.result["snoozed_until"] is None
+
+
+def test_marking_a_room_as_aired():
+    room = Room(co2=None, occupied=True)
+    room.step()
+    for _ in range(60):
+        room.step(5)
+    assert room.result["recommended"] is True
+    room.state = mark_aired(room.state, room.now, room.now.date().isoformat())
+    room.step(occupied=False)
+    assert room.result["recommended"] is False
+    assert room.result["airings_today"] == 1
+    assert room.result["presence_minutes"] == 0
+    assert room.result["last_aired"] is not None
+
+
+def test_a_room_through_its_neighbour_airs_slower():
+    def planned(**capacity):
+        state, result, _events = step_room(
+            default_room_state(),
+            now=START,
+            local_date="2026-01-15",
+            temperature=20.0, humidity=50.0, co2=1500.0, occupied=True,
+            window_open=False, outdoor=COLD, heating=False,
+            limits=AirSettings(), samples=[], opening=WINDOW, **capacity,
+        )
+        return result["minutes"]
+
+    own_window = planned(volume=10.0)
+    through_bedroom = planned(volume=10.0, airing_volume=50.0, slowdown=1.5)
+    assert through_bedroom > own_window * 3
+
+
+def test_stored_state_is_repaired_on_load():
+    state = normalise_room_state(
+        {
+            "presence_minutes": "long",
+            "airings_today": -3,
+            "notified": "yes",
+            "session": "open",
+            "build_up": 4,
+            "estimated_co2": 12,
+            "model": {"exchange_factor": 80},
+            "unknown": True,
+        }
+    )
+    assert state["presence_minutes"] == 0
+    assert state["airings_today"] == 0
+    assert state["notified"] == {}
+    assert state["session"] is None
+    assert state["build_up"] is None
+    assert state["estimated_co2"] is None
+    assert state["model"]["exchange_factor"] == 5.0
+    assert "unknown" not in state
+    assert normalise_room_state(None) == default_room_state()

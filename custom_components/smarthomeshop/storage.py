@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 
+from .air_settings import normalise_air_settings
 from .const import DOMAIN, LOGGER
 from .room_config import normalize_room_config, repair_room_config
 
@@ -615,6 +616,39 @@ class SmartHomeShopStore:
             await self.async_save()
             return True
         return False
+
+    # ---- Room air advice: settings and what every room learned ----
+
+    def get_air_settings(self) -> dict[str, Any]:
+        """Return the air advice settings, complete and valid."""
+        return normalise_air_settings(self._data.get("air_advice"))
+
+    async def async_set_air_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Save the air advice settings."""
+        self._data["air_advice"] = normalise_air_settings(settings)
+        await self.async_save()
+        return self.get_air_settings()
+
+    def get_air_runtime(self) -> dict[str, Any]:
+        """Return what the air advice remembers between restarts."""
+        runtime = self._data.get("air_runtime")
+        return copy.deepcopy(runtime) if isinstance(runtime, dict) else {}
+
+    async def async_set_air_runtime(
+        self, runtime: dict[str, Any], *, immediate: bool = False
+    ) -> None:
+        """Persist airings in progress and what each room learned.
+
+        The advice is worked out every minute; Home Assistant's Store bundles
+        those snapshots into one write, except when something just happened
+        that must survive a restart.
+        """
+        self._data["air_runtime"] = copy.deepcopy(runtime)
+        delayed_save = getattr(getattr(self, "_store", None), "async_delay_save", None)
+        if immediate or not callable(delayed_save):
+            await self.async_save()
+        else:
+            delayed_save(lambda: self._data, delay=120)
 
     # ---- Home-battery arbitrage mapping (account-wide) ----
 

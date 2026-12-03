@@ -1252,7 +1252,7 @@ function ceilingMask(rooms, sensors, heightTagSensor) {
         <rect x="${x}" y="${y}" width="${width}" height="${height}" fill="white"/>${sensorsCutout}${labelsCutout}
     </mask>`;
 }
-function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false } = {}) {
+function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes: roomNotes2 = null } = {}) {
   const selectedClass = (item) => selected2 === item.id ? " selected" : "";
   const activeSensor = plan2.sensors.find((item) => item.id === selected2);
   const activeRoom = plan2.rooms.find((room) => room.id === selected2) ?? (activeSensor && roomForDevice(plan2.rooms, activeSensor));
@@ -1264,13 +1264,15 @@ function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { mea
   const roomLabels = plan2.rooms.map((room) => {
     const measures2 = room.outline ? `${number4.format(roomArea(room))} m²` : `${number4.format(room.width)} × ${number4.format(room.depth)} m`;
     const label = room.outline ? roomLabelPosition(room) : null;
+    const note = roomNotes2?.get(room.haRoom ?? room.id);
+    const noteText = (y) => note?.text ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(note.text)}</text>` : "";
     const name = room.name.length > 24 && label ? room.name.slice(0, 23) + "..." : room.name;
     return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
             ${label ? `<g class="fp-room-label" text-anchor="middle" transform="translate(${label.x - room.x} ${label.y - room.y})">
-                <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures2}</text>
+                <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures2}</text>${noteText(".56")}
             </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - 0.31}" height="1.5" overflow="hidden">
                 <text y=".34">${escapeText(room.name)}</text>
-                <text class="fp-room-size" y=".64">${measures2}</text>
+                <text class="fp-room-size" y=".64">${measures2}</text>${noteText(".94")}
             </svg>`}
         </g>`;
   }).join("");
@@ -2433,7 +2435,8 @@ function paintSpace(plan2, camera3, selected2, {
   showWallMount = false,
   draft = false,
   wallMode: wallMode2,
-  daylight: daylight2 = "studio"
+  daylight: daylight2 = "studio",
+  roomNotes: roomNotes2 = null
 } = {}) {
   let left = Infinity, top2 = Infinity, right = -Infinity, bottom2 = -Infinity;
   const include = ([x, y]) => {
@@ -2484,7 +2487,8 @@ function paintSpace(plan2, camera3, selected2, {
   const labels = plan2.rooms.filter((room) => Math.min(room.width, room.depth) >= 2).map((room) => {
     const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * 0.68 });
     const [x, y] = project([label.x, label.y]);
-    return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
+    const note = roomNotes2?.get(room.haRoom ?? room.id);
+    return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}${note?.text ? `<tspan class="fp-space-room-note" data-tone="${escapeText(note.tone ?? "")}" x="${x}" dy="1.3em">${escapeText(note.text)}</tspan>` : ""}</text>`;
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];
@@ -2553,7 +2557,8 @@ function paintBuilding(floors, camera3, separation2 = 1, staircase = null, paint
   paintForeground,
   draft = false,
   wallMode: wallMode2,
-  daylight: daylight2 = "studio"
+  daylight: daylight2 = "studio",
+  roomNotes: roomNotes2 = null
 } = {}) {
   const levels = [...floors].sort((a, b) => a.level - b.level);
   const base = levels[0]?.level ?? 0;
@@ -2568,7 +2573,8 @@ function paintBuilding(floors, camera3, separation2 = 1, staircase = null, paint
       sceneId: floor.id,
       draft,
       wallMode: wallMode2,
-      daylight: daylight2
+      daylight: daylight2,
+      roomNotes: roomNotes2
     });
     if (!scene) return [];
     const [x2, y2, width2, height2] = scene.viewBox.split(" ").map(Number);
@@ -8945,8 +8951,8 @@ function renderSpatialDrawing() {
     floorSeparation,
     building?.staircase,
     floorCoverage,
-    { draft, wallMode, daylight }
-  ) : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage });
+    { draft, wallMode, daylight, roomNotes }
+  ) : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage, roomNotes });
   element("fp-space-empty").hidden = Boolean(scene);
   element("fp-space-guide").hidden = !scene;
   element("fp-space-furniture").hidden = !scene?.hasFurniture;
@@ -9083,7 +9089,8 @@ function renderBeam() {
         interactiveSensors: true,
         radarOptions: coverageRadarOptions,
         casing: Boolean(plan.underlay),
-        motion: Boolean(copy.sim_motion)
+        motion: Boolean(copy.sim_motion),
+        roomNotes
       }
     ) + (stair ? paintStairPlan(stair.stair, escapeText(copy.staircase), stair.up) : "") + (showHeatmap ? paintCoverageHeat(heatCells(plan)) : "") + paintMirrorWedges());
   } else if (layer) layer.innerHTML = focus ? paintBeam(focus, spaceCamera, profile2) : "";
@@ -11128,7 +11135,7 @@ async function openOrder(opener) {
     orderStep.disabled = false;
   }
 }
-var element, root, canvas, board, drawing, ghost, roomMidpoints, roomHandles, roomHandleFeedback, space, sensorTip, stage, stairPrompt, simGuide, simCast, simTools, simMenus, simReading, sensorEdit, pdfPages, imageParts, sensorEditForm, projectMenu, projectTrigger, floorMenu, floorTrigger, drawingMenu, toolbox, viewMenu, library, sidebar, compactLibrary, libraryIsOpen, libraryButton, roomForm, roomStep, sensorStep, testStep, orderStep, extraSensor, copy, integration, appPlanner, recogniseRooms, recognition, tracing, fileButtons, vacuumChoice, automationPanel, sharePanel, zoomBar, sensorAim, doorActions, roomRemoval, coverageRadarOptions, coverageEstimateLabel, coverageEstimateLegend, motionLegend, liveMode, livePeople, openingWidth, openingHeight, openingDefaults, number3, tenth, maxProjectFileSize, reducedMotion, sharedRoom, demo, exampleHome, sharedPlan, storageKey, withEditableFurniture, demoHome, building, plan, showStart, stopDemoPreview, roomFormOpen, placementInstallation, placementDevice, allFloors, floorSeparation, showMeasures, tool, placingOpening, choice, placedWithTool, start2, roomDraft, draftCorner, selected, showCoverage, showHeatmap, heatCache, beamChoices, beamChoice, beamKey, beamPanelKey, detectedBeam, inspectedMarker, sensorTipTimer, editingSensor, view, spaceCamera, spaceBounds, spaceZoom, wallMode, daylight, detailedSpacePeople, spaceFollow, orbitDrag, orbitFrame, ignoreSpaceClick, simulation, reviewedCoverage, walkers, activeWalker, currentWalker, walkFloorId, walkersOnFloor, walkWalls, walkSensors, walkFurniture, walkSight, heldDoors, heldDoorPaint, readingKey, autoWalk, autoWalkFrame, stairWalk, stairFrame, camera2, interaction, touchPositions, pinch, ignoreTouchClick, recentUndo, cursor, underlayMeasure, libraryOpener, libraryPanelWasOpen, quickPlacement, placementPoint, catalogMount, catalogRoomId, catalogAreaOnly, placementAreaId, lastRoomClick, placementOpener, furnitureOpener, history, future, unreadableDraft, sharedPending, currentStairTrip, deviceIcon, homeAssistantAreas, homeAssistantFloors, roomById, linkedAreaIds, homeAssistantAreaName, visiblePlan, furnitureDialog, sensorMarkerAt, field, mirrorReflectionCopy, heightField, options, viewSwitchIcons, viewSwitches, heatToggle, heatLegend, direction, wasd, walkControls, smokeTestAudio, limitPoint, finePoint, isWallMounted, canvasFile, actions, orderButton;
+var element, root, canvas, board, drawing, ghost, roomMidpoints, roomHandles, roomHandleFeedback, space, sensorTip, stage, stairPrompt, simGuide, simCast, simTools, simMenus, simReading, sensorEdit, pdfPages, imageParts, sensorEditForm, projectMenu, projectTrigger, floorMenu, floorTrigger, drawingMenu, toolbox, viewMenu, library, sidebar, compactLibrary, libraryIsOpen, libraryButton, roomForm, roomStep, sensorStep, testStep, orderStep, extraSensor, copy, integration, appPlanner, recogniseRooms, recognition, tracing, fileButtons, vacuumChoice, automationPanel, sharePanel, zoomBar, sensorAim, doorActions, roomRemoval, coverageRadarOptions, coverageEstimateLabel, coverageEstimateLegend, motionLegend, liveMode, livePeople, roomNotes, openingWidth, openingHeight, openingDefaults, number3, tenth, maxProjectFileSize, reducedMotion, sharedRoom, demo, exampleHome, sharedPlan, storageKey, withEditableFurniture, demoHome, building, plan, showStart, stopDemoPreview, roomFormOpen, placementInstallation, placementDevice, allFloors, floorSeparation, showMeasures, tool, placingOpening, choice, placedWithTool, start2, roomDraft, draftCorner, selected, showCoverage, showHeatmap, heatCache, beamChoices, beamChoice, beamKey, beamPanelKey, detectedBeam, inspectedMarker, sensorTipTimer, editingSensor, view, spaceCamera, spaceBounds, spaceZoom, wallMode, daylight, detailedSpacePeople, spaceFollow, orbitDrag, orbitFrame, ignoreSpaceClick, simulation, reviewedCoverage, walkers, activeWalker, currentWalker, walkFloorId, walkersOnFloor, walkWalls, walkSensors, walkFurniture, walkSight, heldDoors, heldDoorPaint, readingKey, autoWalk, autoWalkFrame, stairWalk, stairFrame, camera2, interaction, touchPositions, pinch, ignoreTouchClick, recentUndo, cursor, underlayMeasure, libraryOpener, libraryPanelWasOpen, quickPlacement, placementPoint, catalogMount, catalogRoomId, catalogAreaOnly, placementAreaId, lastRoomClick, placementOpener, furnitureOpener, history, future, unreadableDraft, sharedPending, currentStairTrip, deviceIcon, homeAssistantAreas, homeAssistantFloors, roomById, linkedAreaIds, homeAssistantAreaName, visiblePlan, furnitureDialog, sensorMarkerAt, field, mirrorReflectionCopy, heightField, options, viewSwitchIcons, viewSwitches, heatToggle, heatLegend, direction, wasd, walkControls, smokeTestAudio, limitPoint, finePoint, isWallMounted, canvasFile, actions, orderButton;
 var init_floor_planner2 = __esm({
   "src/js/floor-planner.js"() {
     init_floor_planner();
@@ -11518,6 +11525,7 @@ var init_floor_planner2 = __esm({
     })() : null;
     liveMode = false;
     livePeople = [];
+    roomNotes = /* @__PURE__ */ new Map();
     openingWidth = element("fp-opening-width");
     openingHeight = element("fp-opening-height");
     openingDefaults = {
@@ -13439,6 +13447,12 @@ var init_floor_planner2 = __esm({
       setPeople(people) {
         livePeople = people;
         renderPerson();
+      },
+      setRoomNotes(notes) {
+        const next = new Map(Object.entries(notes ?? {}));
+        if (!next.size && !roomNotes.size) return;
+        roomNotes = next;
+        renderDrawing();
       },
       applySaved(project) {
         readProject(project);

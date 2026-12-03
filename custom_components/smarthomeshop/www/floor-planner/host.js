@@ -2166,24 +2166,117 @@ async function presenceLightsState(hass, room) {
 async function savePresenceLights(hass, room, { minutes, onlyDark }, texts) {
   const state = await presenceLightsState(hass, room);
   if (!state.presence || !state.areaId) throw new Error("Room not ready");
-  const fill = (text) => String(text ?? "").replaceAll("{room}", room.name).replaceAll("{area}", state.areaName);
+  const fill2 = (text) => String(text ?? "").replaceAll("{room}", room.name).replaceAll("{area}", state.areaName);
   await hass.callApi("POST", address(state.id), presenceLightsConfig({
     presence: state.presence,
     areaId: state.areaId,
     minutes,
     onlyDark: Boolean(onlyDark) && state.sun,
-    alias: fill(texts.automationName),
-    description: fill(texts.automationDescription)
+    alias: fill2(texts.automationName),
+    description: fill2(texts.automationDescription)
   }));
   return state.id;
 }
 var removePresenceLights = (hass, room) => hass.callApi("DELETE", address(presenceLightsId(room.haRoom ?? room.id)));
+
+// src/ha/ha-air.js
+var airCopy = {
+  nl: {
+    air: "Nu luchten, {minutes} min",
+    airOpen: "Nu luchten",
+    brief: "Kort luchten, {minutes} min",
+    airing: "Aan het luchten, {elapsed} van {planned} min",
+    airingOpen: "Aan het luchten, {elapsed} min",
+    enough: "Genoeg gelucht",
+    close: "Raam dicht",
+    keepClosed: "Ramen dicht houden"
+  },
+  en: {
+    air: "Air now, {minutes} min",
+    airOpen: "Air now",
+    brief: "Air briefly, {minutes} min",
+    airing: "Airing, {elapsed} of {planned} min",
+    airingOpen: "Airing, {elapsed} min",
+    enough: "Aired enough",
+    close: "Close the window",
+    keepClosed: "Keep windows closed"
+  },
+  de: {
+    air: "Jetzt lüften, {minutes} Min.",
+    airOpen: "Jetzt lüften",
+    brief: "Kurz lüften, {minutes} Min.",
+    airing: "Wird gelüftet, {elapsed} von {planned} Min.",
+    airingOpen: "Wird gelüftet, {elapsed} Min.",
+    enough: "Genug gelüftet",
+    close: "Fenster schließen",
+    keepClosed: "Fenster geschlossen halten"
+  },
+  fr: {
+    air: "Aérez maintenant, {minutes} min",
+    airOpen: "Aérez maintenant",
+    brief: "Aérez brièvement, {minutes} min",
+    airing: "Aération, {elapsed} sur {planned} min",
+    airingOpen: "Aération, {elapsed} min",
+    enough: "Assez aéré",
+    close: "Fermez la fenêtre",
+    keepClosed: "Gardez les fenêtres fermées"
+  },
+  es: {
+    air: "Ventila ahora, {minutes} min",
+    airOpen: "Ventila ahora",
+    brief: "Ventila brevemente, {minutes} min",
+    airing: "Ventilando, {elapsed} de {planned} min",
+    airingOpen: "Ventilando, {elapsed} min",
+    enough: "Ventilación suficiente",
+    close: "Cierra la ventana",
+    keepClosed: "Mantén las ventanas cerradas"
+  }
+};
+var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
+var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+function roomNote(advice, text, now) {
+  if (!advice) return null;
+  const airing = advice.airing;
+  switch (advice.state) {
+    case "air":
+    case "air_briefly": {
+      if (!advice.recommended || Date.parse(advice.snoozed_until ?? "") > now) return null;
+      const tone = advice.need >= 85 ? "urgent" : "warn";
+      if (advice.minutes == null) return { text: text.airOpen, tone };
+      return { text: fill(advice.state === "air" ? text.air : text.brief, { minutes: advice.minutes }), tone };
+    }
+    case "airing": {
+      const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
+      return { text: airing?.planned_minutes ? fill(text.airing, { elapsed, planned: airing.planned_minutes }) : fill(text.airingOpen, { elapsed }), tone: "active" };
+    }
+    case "aired_enough":
+      return { text: text.enough, tone: "good" };
+    case "close_window":
+      return { text: text.close, tone: "urgent" };
+    case "keep_closed":
+      return { text: text.keepClosed, tone: "warn" };
+    default:
+      return null;
+  }
+}
+function airRoomNotes(overview, language, now = Date.now()) {
+  if (!overview?.settings?.enabled) return {};
+  const text = airText(language);
+  const notes = {};
+  for (const room of overview.rooms ?? []) {
+    if (room.settings?.enabled === false) continue;
+    const note = roomNote(room.advice, text, now);
+    if (note) notes[room.room_id] = note;
+  }
+  return notes;
+}
 
 // src/ha/host.js
 var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var withoutActiveFloor = ({ activeFloor, ...project }) => project;
 var editorLanguages = ["nl", "en", "de", "fr", "es"];
 var runtimeTimeout = 2500;
+var airInterval = 3e4;
 var template = `<style>
     :host { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; }
     .fp-ha-actions { padding:10px 14px; color:var(--secondary-text-color,#526178); }
@@ -2232,6 +2325,9 @@ var FloorPlannerPage = class extends HTMLElement {
   #runtimeRequest = 0;
   #runtimePending = false;
   #runtimeReceivedAt = 0;
+  #air;
+  #airRequestedAt = 0;
+  #sentNotes;
   #text = pageText("nl");
   get isDirty() {
     return Boolean(this.#current && !same2(withoutActiveFloor(this.#current), withoutActiveFloor(this.#saved)));
@@ -2275,6 +2371,8 @@ var FloorPlannerPage = class extends HTMLElement {
     this.#sentPeople = void 0;
     this.#renderStatus();
     if (this.#editor) this.#refreshRuntime();
+    this.#airRequestedAt = 0;
+    this.#refreshAir();
   }
   connectedCallback() {
     for (const name of ["hass", "mode"]) {
@@ -2311,7 +2409,9 @@ var FloorPlannerPage = class extends HTMLElement {
     if (this.#hass) this.#load();
     clearInterval(this.#refreshTimer);
     this.#refreshTimer = setInterval(() => {
-      if (this.#editor && !document.hidden) this.#refreshRuntime();
+      if (!this.#editor || document.hidden) return;
+      this.#refreshRuntime();
+      this.#refreshAir();
     }, 1e3);
   }
   disconnectedCallback() {
@@ -2447,6 +2547,8 @@ var FloorPlannerPage = class extends HTMLElement {
       connect: (editor) => {
         if (frame !== this.#frame) return;
         this.#editor = editor;
+        this.#sentNotes = void 0;
+        this.#airRequestedAt = 0;
         if (this.#mode === "live") editor.applySaved(withoutHiddenRooms(this.#saved));
         editor.setMode(this.#mode);
         this.#renderStatus();
@@ -2564,6 +2666,29 @@ var FloorPlannerPage = class extends HTMLElement {
       if (request === this.#runtimeRequest) this.#runtimePending = false;
     }
     this.#renderLive();
+  }
+  // Live Home shows the air advice in the room itself; the editing view
+  // keeps the plan clean. An integration without air advice shows nothing.
+  async #refreshAir() {
+    if (!this.#editor?.setRoomNotes || !this.#hass) return;
+    if (this.#mode !== "live") {
+      this.#sendRoomNotes({});
+      return;
+    }
+    const now = Date.now();
+    if (now - this.#airRequestedAt < airInterval) return;
+    this.#airRequestedAt = now;
+    try {
+      this.#air = await this.#hass.callWS({ type: "smarthomeshop/air" });
+    } catch {
+      this.#air = void 0;
+    }
+    if (this.#mode === "live") this.#sendRoomNotes(airRoomNotes(this.#air, this.#language()));
+  }
+  #sendRoomNotes(notes) {
+    if (same2(this.#sentNotes, notes)) return;
+    this.#sentNotes = notes;
+    this.#editor.setRoomNotes(notes);
   }
   // The people on the plan and the detection line under it.
   #renderLive() {

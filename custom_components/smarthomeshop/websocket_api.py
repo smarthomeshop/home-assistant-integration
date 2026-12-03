@@ -19,6 +19,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from .air_runtime import async_setup_air_runtime
+from .air_websocket import async_register_air_websocket
 from .const import (
     CONF_DEVICE_ID,
     CONF_MAIN_FUSE_AMPS,
@@ -177,6 +179,8 @@ async def async_register_websocket_api(hass: HomeAssistant) -> None:
     await store.async_load()
     hass.data[DOMAIN]["store"] = store
     await async_setup_room_runtime(hass, store)
+    await async_setup_air_runtime(hass, store)
+    async_register_air_websocket(hass)
 
     websocket_api.async_register_command(hass, ws_get_config)
     websocket_api.async_register_command(hass, ws_get_devices)

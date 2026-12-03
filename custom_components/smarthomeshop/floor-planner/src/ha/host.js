@@ -23,6 +23,7 @@ import {
 import { coverageEstimateCopy, editorLabels, pageText, pickerCopy } from './host-copy.js';
 import { hasRobotVacuum, loadVacuumMap, vacuumMaps } from './ha-vacuum.js';
 import { presenceLightsState, removePresenceLights, savePresenceLights } from './ha-automation.js';
+import { airRoomNotes } from './ha-air.js';
 import { validProject } from '../js/floor-planner-building.mjs';
 import { EntityReportReceiptTracker, latestIndependentReportTimestamp } from '../../../panel/src/utils/whole-home.ts';
 
@@ -32,6 +33,8 @@ const withoutActiveFloor = ({ activeFloor, ...project }) => project;
 const editorLanguages = ['nl', 'en', 'de', 'fr', 'es'];
 // A runtime answer that took longer than this is too old to trust.
 const runtimeTimeout = 2500;
+// The air advice changes by the minute, not by the second.
+const airInterval = 30000;
 
 // The status line and the two buttons. They live in the editor's project bar
 // once the editor mounts them (mountActions); the styles here cover the time
@@ -85,6 +88,9 @@ class FloorPlannerPage extends HTMLElement {
     #runtimeRequest = 0;
     #runtimePending = false;
     #runtimeReceivedAt = 0;
+    #air;
+    #airRequestedAt = 0;
+    #sentNotes;
     #text = pageText('nl');
 
     get isDirty() {
@@ -135,6 +141,8 @@ class FloorPlannerPage extends HTMLElement {
         this.#sentPeople = undefined;
         this.#renderStatus();
         if (this.#editor) this.#refreshRuntime();
+        this.#airRequestedAt = 0;
+        this.#refreshAir();
     }
 
     connectedCallback() {
@@ -175,7 +183,9 @@ class FloorPlannerPage extends HTMLElement {
         if (this.#hass) this.#load();
         clearInterval(this.#refreshTimer);
         this.#refreshTimer = setInterval(() => {
-            if (this.#editor && !document.hidden) this.#refreshRuntime();
+            if (!this.#editor || document.hidden) return;
+            this.#refreshRuntime();
+            this.#refreshAir();
         }, 1000);
     }
 
@@ -330,6 +340,9 @@ class FloorPlannerPage extends HTMLElement {
             connect: editor => {
                 if (frame !== this.#frame) return;
                 this.#editor = editor;
+                // A new editor starts without notes.
+                this.#sentNotes = undefined;
+                this.#airRequestedAt = 0;
                 if (this.#mode === 'live') editor.applySaved(withoutHiddenRooms(this.#saved));
                 editor.setMode(this.#mode);
                 this.#renderStatus();
@@ -460,6 +473,31 @@ class FloorPlannerPage extends HTMLElement {
             if (request === this.#runtimeRequest) this.#runtimePending = false;
         }
         this.#renderLive();
+    }
+
+    // Live Home shows the air advice in the room itself; the editing view
+    // keeps the plan clean. An integration without air advice shows nothing.
+    async #refreshAir() {
+        if (!this.#editor?.setRoomNotes || !this.#hass) return;
+        if (this.#mode !== 'live') {
+            this.#sendRoomNotes({});
+            return;
+        }
+        const now = Date.now();
+        if (now - this.#airRequestedAt < airInterval) return;
+        this.#airRequestedAt = now;
+        try {
+            this.#air = await this.#hass.callWS({ type: 'smarthomeshop/air' });
+        } catch {
+            this.#air = undefined;
+        }
+        if (this.#mode === 'live') this.#sendRoomNotes(airRoomNotes(this.#air, this.#language()));
+    }
+
+    #sendRoomNotes(notes) {
+        if (same(this.#sentNotes, notes)) return;
+        this.#sentNotes = notes;
+        this.#editor.setRoomNotes(notes);
     }
 
     // The people on the plan and the detection line under it.

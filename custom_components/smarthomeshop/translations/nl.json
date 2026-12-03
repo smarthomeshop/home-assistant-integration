@@ -196,6 +196,60 @@
       },
       "room_co2": {
         "name": "CO2 kamer"
+      },
+      "air_advice": {
+        "name": "Luchtadvies",
+        "state": {
+          "ok": "Lucht is in orde",
+          "air": "Nu luchten",
+          "air_briefly": "Kort luchten",
+          "wait": "Luchten helpt nu niet",
+          "keep_closed": "Ramen dicht houden",
+          "airing": "Aan het luchten",
+          "aired_enough": "Genoeg gelucht",
+          "close_window": "Raam dicht doen"
+        }
+      },
+      "air_need": {
+        "name": "Luchtbehoefte"
+      },
+      "air_minutes": {
+        "name": "Aanbevolen luchttijd"
+      },
+      "air_absolute_humidity": {
+        "name": "Absolute luchtvochtigheid"
+      },
+      "air_dew_point": {
+        "name": "Dauwpunt"
+      },
+      "air_surface_humidity": {
+        "name": "Luchtvochtigheid bij de muur"
+      },
+      "air_mould_risk": {
+        "name": "Schimmelrisico",
+        "state": {
+          "low": "Laag",
+          "raised": "Verhoogd",
+          "high": "Hoog"
+        }
+      },
+      "air_last_aired": {
+        "name": "Laatst gelucht"
+      },
+      "air_next_airing": {
+        "name": "Volgende luchtbeurt"
+      },
+      "air_time_today": {
+        "name": "Luchttijd vandaag"
+      },
+      "air_count_today": {
+        "name": "Luchtbeurten vandaag"
+      },
+      "air_exchange_time": {
+        "name": "Luchtverversingstijd"
+      },
+      "air_outdoor_absolute_humidity": {
+        "name": "Absolute luchtvochtigheid buiten"
       }
     },
     "binary_sensor": {
@@ -237,6 +291,17 @@
       },
       "room_occupancy": {
         "name": "Aanwezigheid kamer"
+      },
+      "air_recommended": {
+        "name": "Luchten aanbevolen"
+      },
+      "air_in_progress": {
+        "name": "Luchten"
+      }
+    },
+    "button": {
+      "air_mark_aired": {
+        "name": "Markeren als gelucht"
       }
     }
   },
@@ -248,6 +313,52 @@
         "action": {
           "name": "Actie overschrijven",
           "description": "Laat leeg om het huidige advies van de planner te gebruiken."
+        }
+      }
+    },
+    "mark_room_aired": {
+      "name": "Kamer als gelucht markeren",
+      "description": "Legt vast dat een kamer is gelucht, voor kamers zonder raamcontact.",
+      "fields": {
+        "device_id": {
+          "name": "Kamer",
+          "description": "De SmartHomeShop-kamer die is gelucht."
+        },
+        "room_id": {
+          "name": "Kamer-ID",
+          "description": "De ID van de kamer, als alternatief voor het kiezen van het kamerapparaat."
+        }
+      }
+    },
+    "snooze_air_advice": {
+      "name": "Luchtadvies uitstellen",
+      "description": "Houdt het luchtadvies en de meldingen een tijdje stil. Zonder kamer geldt het voor elke kamer.",
+      "fields": {
+        "device_id": {
+          "name": "Kamer",
+          "description": "De SmartHomeShop-kamers die stil moeten blijven."
+        },
+        "room_id": {
+          "name": "Kamer-ID",
+          "description": "De ID van de kamer, als alternatief voor het kiezen van het kamerapparaat."
+        },
+        "hours": {
+          "name": "Uren",
+          "description": "Hoe lang het stil blijft."
+        }
+      }
+    },
+    "reset_air_learning": {
+      "name": "Geleerd luchtgedrag wissen",
+      "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht en hoe snel CO2 en vocht oplopen. Zonder kamer geldt het voor elke kamer.",
+      "fields": {
+        "device_id": {
+          "name": "Kamer",
+          "description": "De SmartHomeShop-kamers die opnieuw gaan leren."
+        },
+        "room_id": {
+          "name": "Kamer-ID",
+          "description": "De ID van de kamer, als alternatief voor het kiezen van het kamerapparaat."
         }
       }
     }

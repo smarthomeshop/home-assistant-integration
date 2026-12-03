@@ -149,7 +149,7 @@ export const sensorMarkerAttributes = (item, index) =>
 // With casing, every room outline gets a wider line in the floor colour under
 // it. The editor asks for that while the floors are see-through on top of an
 // image, where the outline alone would fade into a light plan.
-export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false } = {}) {
+export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null } = {}) {
     const selectedClass = item => selected === item.id ? ' selected' : '';
     const activeSensor = plan.sensors.find(item => item.id === selected);
     const activeRoom = plan.rooms.find(room => room.id === selected) ?? (activeSensor && roomForDevice(plan.rooms, activeSensor));
@@ -161,13 +161,15 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
     const roomLabels = plan.rooms.map(room => {
         const measures = room.outline ? `${number.format(roomArea(room))} m²` : `${number.format(room.width)} × ${number.format(room.depth)} m`;
         const label = room.outline ? roomLabelPosition(room) : null;
+        const note = roomNotes?.get(room.haRoom ?? room.id);
+        const noteText = y => note?.text ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(note.text)}</text>` : '';
         const name = room.name.length > 24 && label ? room.name.slice(0, 23) + '...' : room.name;
         return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
             ${label ? `<g class="fp-room-label" text-anchor="middle" transform="translate(${label.x - room.x} ${label.y - room.y})">
-                <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures}</text>
+                <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures}</text>${noteText('.56')}
             </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - .31}" height="1.5" overflow="hidden">
                 <text y=".34">${escapeText(room.name)}</text>
-                <text class="fp-room-size" y=".64">${measures}</text>
+                <text class="fp-room-size" y=".64">${measures}</text>${noteText('.94')}
             </svg>`}
         </g>`;
     }).join('');

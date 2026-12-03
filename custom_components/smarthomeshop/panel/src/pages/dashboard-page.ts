@@ -13,6 +13,7 @@ import './settings-page';
 import './automations-page';
 import '../components/ha-energy-sync';
 import '../components/device-radar-view';
+import '../components/air-advice';
 
 interface DeviceWithEntities extends SmartHomeShopDevice {
   entities?: DeviceEntity[];
@@ -2653,6 +2654,8 @@ export class DashboardPage extends LitElement {
           </details>
         ` : nothing}
       `}
+
+      <shs-air-advice .hass=${this.hass}></shs-air-advice>
 
       <!-- Tools -->
       <div class="section-header">

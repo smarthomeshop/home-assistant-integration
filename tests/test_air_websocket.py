@@ -1,0 +1,310 @@
+"""Tests for the air advice commands of the panel and Live Home."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.core import State
+
+from custom_components.smarthomeshop import air_websocket
+from custom_components.smarthomeshop.air_runtime import (
+    AIR_ADVICE_COORDINATOR,
+    AirAdviceCoordinator,
+)
+from custom_components.smarthomeshop.air_settings import normalise_air_settings
+from custom_components.smarthomeshop.const import DOMAIN
+
+
+def _square(size=4000):
+    half = size / 2
+    return [
+        {"x1": -half, "y1": -half, "x2": half, "y2": -half},
+        {"x1": half, "y1": -half, "x2": half, "y2": half},
+        {"x1": half, "y1": half, "x2": -half, "y2": half},
+        {"x1": -half, "y1": half, "x2": -half, "y2": -half},
+    ]
+
+
+_WINDOW = {"id": "w", "wallIndex": 0, "position": 0.5, "width": 1200, "height": 1000}
+_DOOR_RIGHT = {"id": "d", "wallIndex": 1, "position": 0.5, "width": 900}
+
+_ROOMS = [
+    {
+        "id": "bathroom",
+        "name": "Bathroom",
+        "walls": _square(),
+        "windows": [],
+        "doors": [_DOOR_RIGHT],
+        "haAreaId": "bath",
+        "house": {"x": 0, "y": 0, "rotationDeg": 0, "floor": 0, "visible": True},
+    },
+    {
+        "id": "bedroom",
+        "name": "Bedroom",
+        "walls": _square(),
+        "windows": [_WINDOW],
+        "doors": [],
+        "haAreaId": "bed",
+        "house": {"x": 4100, "y": 0, "rotationDeg": 0, "floor": 0, "visible": True},
+    },
+]
+
+
+class _States:
+    def __init__(self, states=()):
+        self._states = {state.entity_id: state for state in states}
+
+    def get(self, entity_id):
+        return self._states.get(entity_id)
+
+    def async_all(self, domain=None):
+        return [
+            state
+            for state in self._states.values()
+            if domain is None or state.entity_id.startswith(f"{domain}.")
+        ]
+
+
+class _Store:
+    def __init__(self, settings=None):
+        self.settings = settings or {}
+
+    def get_rooms(self):
+        return _ROOMS
+
+    def get_room(self, room_id):
+        return next((room for room in _ROOMS if room["id"] == room_id), None)
+
+    def get_air_settings(self):
+        return normalise_air_settings(self.settings)
+
+    async def async_set_air_settings(self, settings):
+        self.settings = normalise_air_settings(settings)
+        return self.get_air_settings()
+
+
+class _Connection:
+    def __init__(self, admin=True):
+        self.result = None
+        self.error = None
+        self.user = SimpleNamespace(is_admin=admin)
+
+    def send_result(self, _message_id, result):
+        self.result = result
+
+    def send_error(self, _message_id, code, message):
+        self.error = (code, message)
+
+
+def _coordinator(rooms=("bathroom", "bedroom")):
+    coordinator = object.__new__(AirAdviceCoordinator)
+    coordinator.data = {"bedroom": {"state": "air", "minutes": 6}}
+    coordinator.outdoor = {"temperature": 6.0, "heating": True}
+    coordinator.last_update_success = True
+    coordinator.calls = []
+
+    def answer(name, known):
+        async def call(room_ids, *args):
+            coordinator.calls.append((name, room_ids, *args))
+            chosen = list(rooms) if room_ids is None else room_ids
+            return [room_id for room_id in chosen if room_id in known]
+
+        return call
+
+    coordinator.async_mark_aired = answer("aired", rooms)
+    coordinator.async_snooze = answer("snooze", rooms)
+    coordinator.async_reset_learning = answer("reset", rooms)
+
+    async def refresh():
+        coordinator.calls.append(("refresh",))
+
+    coordinator.async_refresh = refresh
+    return coordinator
+
+
+@pytest.fixture
+def hass(monkeypatch):
+    states = [
+        State("weather.home", "cloudy", {"temperature": 6, "humidity": 80, "friendly_name": "Home"}),
+        State("binary_sensor.zolder_window", "off", {"device_class": "window", "friendly_name": "Zolder window"}),
+        State("binary_sensor.balcony_door", "off", {"device_class": "door", "friendly_name": "Balcony door"}),
+        State("binary_sensor.motion", "off", {"device_class": "motion"}),
+        State("binary_sensor.own_window", "off", {"device_class": "window", "friendly_name": "Own"}),
+    ]
+    services = {"mobile_app_phone": None, "persistent_notification": None}
+    registry = {"binary_sensor.own_window": SimpleNamespace(platform=DOMAIN)}
+    monkeypatch.setattr(
+        air_websocket.er, "async_get", lambda _hass: SimpleNamespace(async_get=registry.get)
+    )
+    monkeypatch.setattr(
+        air_websocket,
+        "area_window_entities",
+        lambda _hass, area_id: ["binary_sensor.bed_window"] if area_id == "bed" else [],
+    )
+    sent: list = []
+    monkeypatch.setattr(
+        air_websocket, "async_dispatcher_send", lambda _hass, signal: sent.append(signal)
+    )
+    hass = SimpleNamespace(
+        states=_States(states),
+        services=SimpleNamespace(async_services=lambda: {"notify": services}),
+        data={DOMAIN: {"store": _Store(), AIR_ADVICE_COORDINATOR: _coordinator()}},
+        sent=sent,
+    )
+    return hass
+
+
+def _call(command, hass, connection, **message):
+    outcome = inspect.unwrap(command)(hass, connection, {"id": 1, **message})
+    if inspect.isawaitable(outcome):
+        asyncio.run(outcome)
+    return connection
+
+
+def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
+    overview = _call(air_websocket.ws_get_air, hass, _Connection(admin=False)).result
+    assert "rooms" not in overview["settings"]
+    assert overview["settings"]["enabled"] is True
+    assert overview["available"] is True
+    assert overview["outdoor"] == {"temperature": 6.0, "heating": True}
+
+    bathroom, bedroom = overview["rooms"]
+    assert bedroom["room_name"] == "Bedroom"
+    assert bedroom["advice"] == {"state": "air", "minutes": 6}
+    assert bedroom["plan"] == {
+        "area_m2": 16.0,
+        "volume_m3": 39.2,
+        "windows": 1,
+        "opening_area_m2": 1.2,
+        "has_window": True,
+        "via": [],
+        "via_names": [],
+        "route_source": "plan",
+        "area_contacts": ["binary_sensor.bed_window"],
+    }
+    # The bathroom has no window: it is aired through the bedroom.
+    assert bathroom["advice"] is None
+    assert bathroom["plan"]["has_window"] is False
+    assert bathroom["plan"]["via"] == ["bedroom"]
+    assert bathroom["plan"]["via_names"] == ["Bedroom"]
+    assert bathroom["settings"]["enabled"] is True
+
+
+def test_the_overview_lists_what_can_be_chosen(hass):
+    options = _call(air_websocket.ws_get_air, hass, _Connection()).result["options"]
+    assert options["weather_entities"] == [{"entity_id": "weather.home", "name": "Home"}]
+    assert options["detected_weather_entity"] == "weather.home"
+    assert options["notify_services"] == ["mobile_app_phone"]
+    # Windows and doors by name, without motion sensors and our own entities.
+    assert [contact["entity_id"] for contact in options["contacts"]] == [
+        "binary_sensor.balcony_door",
+        "binary_sensor.zolder_window",
+    ]
+    assert options["contacts"][0]["device_class"] == "door"
+
+
+def test_before_the_advice_runs_the_overview_still_answers(hass):
+    del hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    overview = _call(air_websocket.ws_get_air, hass, _Connection()).result
+    assert overview["available"] is False
+    assert overview["outdoor"] == {}
+    assert [room["advice"] for room in overview["rooms"]] == [None, None]
+
+
+def test_saving_the_home_settings_keeps_the_rooms(hass):
+    store = hass.data[DOMAIN]["store"]
+    store.settings = {"rooms": {"bedroom": {"humidity_target": 55}}}
+    connection = _call(
+        air_websocket.ws_set_air_settings,
+        hass,
+        _Connection(),
+        settings={"humidity_target": 50, "rooms": {"bedroom": {"enabled": False}}},
+    )
+    assert connection.error is None
+    assert connection.result["settings"]["humidity_target"] == 50
+    assert store.settings["rooms"]["bedroom"]["humidity_target"] == 55
+    assert store.settings["rooms"]["bedroom"]["enabled"] is True
+    assert hass.sent
+    assert ("refresh",) in hass.data[DOMAIN][AIR_ADVICE_COORDINATOR].calls
+
+
+def test_saving_one_room_cleans_its_settings(hass):
+    connection = _call(
+        air_websocket.ws_set_air_room,
+        hass,
+        _Connection(),
+        room_id="bathroom",
+        settings={"window_mode": "none", "via_room_ids": ["bedroom"], "humidity_target": 99},
+    )
+    saved = hass.data[DOMAIN]["store"].settings["rooms"]["bathroom"]
+    assert saved["window_mode"] == "none"
+    assert saved["via_room_ids"] == ["bedroom"]
+    assert saved["humidity_target"] == 75
+    assert connection.result["rooms"][0]["settings"] == saved
+
+
+def test_a_room_that_does_not_exist_cannot_be_saved(hass):
+    connection = _call(
+        air_websocket.ws_set_air_room, hass, _Connection(), room_id="gone", settings={}
+    )
+    assert connection.error == ("not_found", "Room not found")
+    assert hass.data[DOMAIN]["store"].settings == {}
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        (air_websocket.ws_set_air_settings, {"settings": {"enabled": False}}),
+        (air_websocket.ws_set_air_room, {"room_id": "bedroom", "settings": {"enabled": False}}),
+        (air_websocket.ws_reset_air_learning, {"room_id": "bedroom"}),
+    ],
+)
+def test_only_administrators_change_settings(hass, command, message):
+    connection = _call(command, hass, _Connection(admin=False), **message)
+    assert connection.error == ("unauthorized", "Administrator required")
+    assert connection.result is None
+    assert hass.data[DOMAIN]["store"].settings == {}
+    assert hass.data[DOMAIN][AIR_ADVICE_COORDINATOR].calls == []
+
+
+def test_everyone_at_home_can_mark_a_room_as_aired_or_pause_it(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    visitor = _Connection(admin=False)
+    assert _call(air_websocket.ws_mark_aired, hass, visitor, room_id="bedroom").result
+    assert _call(air_websocket.ws_snooze_air, hass, visitor, room_id="bedroom", hours=2.0).result
+    assert _call(air_websocket.ws_snooze_air, hass, visitor, hours=0.0).result
+    assert coordinator.calls == [
+        ("aired", ["bedroom"]),
+        ("snooze", ["bedroom"], 2.0),
+        ("snooze", None, 0.0),
+    ]
+
+
+def test_marking_an_unknown_room_is_an_error(hass):
+    connection = _call(air_websocket.ws_mark_aired, hass, _Connection(), room_id="gone")
+    assert connection.error == ("not_found", "Room not found")
+
+
+def test_forgetting_what_rooms_learned(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    assert _call(air_websocket.ws_reset_air_learning, hass, _Connection(), room_id="bedroom").result
+    assert _call(air_websocket.ws_reset_air_learning, hass, _Connection()).result
+    assert coordinator.calls == [("reset", ["bedroom"]), ("reset", None)]
+
+
+@pytest.mark.parametrize(
+    ("command", "message", "code"),
+    [
+        (air_websocket.ws_mark_aired, {"room_id": "bedroom"}, "not_found"),
+        (air_websocket.ws_snooze_air, {"hours": 1.0}, "not_ready"),
+        (air_websocket.ws_reset_air_learning, {}, "not_ready"),
+    ],
+)
+def test_commands_answer_with_an_error_while_the_advice_is_not_running(hass, command, message, code):
+    del hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    connection = _call(command, hass, _Connection(), **message)
+    assert connection.error is not None and connection.error[0] == code
+    assert connection.result is None

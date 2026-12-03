@@ -19,6 +19,7 @@ from .const import (
     PRODUCT_WATERP1METERKIT,
 )
 from .energy_runtime import energy_runtime_enabled
+from .air_entities import setup_air_entities
 from .room_entities import claim_room_host, setup_room_binary_entities
 
 # Import shared water binary sensors from base module
@@ -49,6 +50,9 @@ async def async_setup_entry(
     if is_room_host:
         setup_room_binary_entities(
             hass, config_entry, async_add_entities, entities
+        )
+        setup_air_entities(
+            hass, config_entry, async_add_entities, entities, "binary_sensor"
         )
 
     # Water product binary sensors (shared between WaterP1MeterKit, WaterMeterKit)

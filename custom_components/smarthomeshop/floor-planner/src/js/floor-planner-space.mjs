@@ -82,7 +82,7 @@ function paintWallSupport(item, height, project, wallTop) {
 
 export function paintSpace(plan, camera, selected, {
     sensorHeight = sensorMountHeight, decorations = true, interactiveSensors = false, staircase = null, upperStair = false, coverage = null, sceneId, showWallMount = false,
-    draft = false, wallMode, daylight = 'studio',
+    draft = false, wallMode, daylight = 'studio', roomNotes = null,
 } = {}) {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const include = ([x, y]) => {
@@ -130,7 +130,10 @@ export function paintSpace(plan, camera, selected, {
     const labels = plan.rooms.filter(room => Math.min(room.width, room.depth) >= 2).map(room => {
         const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * .68 });
         const [x, y] = project([label.x, label.y]);
-        return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>`;
+        // A host can hang one short line under the name of a room: { text, tone }.
+        const note = roomNotes?.get(room.haRoom ?? room.id);
+        return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}${note?.text
+            ? `<tspan class="fp-space-room-note" data-tone="${escapeText(note.tone ?? '')}" x="${x}" dy="1.3em">${escapeText(note.text)}</tspan>` : ''}</text>`;
     });
     const markers = plan.sensors.map((item, index) => {
         const { mount } = devices[item.model];
@@ -196,14 +199,14 @@ function spaceGrid(camera, view) {
 }
 
 export function paintBuilding(floors, camera, separation = 1, staircase = null, paintCoverage = null, {
-    selected = null, sensorHeight, paintForeground, draft = false, wallMode, daylight = 'studio',
+    selected = null, sensorHeight, paintForeground, draft = false, wallMode, daylight = 'studio', roomNotes = null,
 } = {}) {
     const levels = [...floors].sort((a, b) => a.level - b.level);
     const base = levels[0]?.level ?? 0;
     const scenes = levels.flatMap(floor => {
         const upperStair = staircase?.upper === floor.id;
         const scene = paintSpace(floor.plan, camera, selected, {
-            decorations: false, staircase: upperStair ? staircase : null, upperStair, coverage: paintCoverage?.(floor, camera), sensorHeight, sceneId: floor.id, draft, wallMode, daylight,
+            decorations: false, staircase: upperStair ? staircase : null, upperStair, coverage: paintCoverage?.(floor, camera), sensorHeight, sceneId: floor.id, draft, wallMode, daylight, roomNotes,
         });
         if (!scene) return [];
         const [x, y, width, height] = scene.viewBox.split(' ').map(Number);

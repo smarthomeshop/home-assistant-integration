@@ -156,6 +156,10 @@ button, summary { cursor: pointer; }
 #floor-planner :is(.fp-room.selected > .fp-room-floor, .fp-room-outline, .fp-wall.selected line:last-child) { stroke: var(--ha-ceiling); }
 #floor-planner :is(.fp-room-label, .fp-wall-measure) { fill: var(--ha-ink); stroke: var(--ha-room); }
 #floor-planner .fp-room-size { fill: var(--ha-muted); }
+#floor-planner .fp-room-note { fill: var(--ha-accent); }
+#floor-planner .fp-room-note[data-tone="good"] { fill: var(--ha-wall); }
+#floor-planner .fp-room-note[data-tone="warn"] { fill: var(--ha-warn); }
+#floor-planner .fp-room-note[data-tone="urgent"] { fill: var(--ha-danger); }
 #floor-planner .fp-wall line:not(.fp-wall-hit) { stroke: var(--ha-room-edge); }
 #floor-planner .fp-door-gap { stroke: var(--ha-room); }
 #floor-planner .fp-cursor { stroke: var(--ha-ink); }

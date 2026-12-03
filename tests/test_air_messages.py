@@ -1,0 +1,175 @@
+"""Tests for the texts of the air advice notifications."""
+
+import string
+
+import pytest
+
+from custom_components.smarthomeshop import air_messages as messages
+from custom_components.smarthomeshop.air_messages import (
+    LANGUAGES,
+    action_titles,
+    build_message,
+    message_language,
+)
+
+
+def _room(**overrides):
+    return {
+        "room_name": "Bedroom",
+        "state": "air",
+        "reason": "co2",
+        "co2": 1420.0,
+        "co2_estimated": False,
+        "humidity": 58.0,
+        "surface_humidity": 71.0,
+        "outdoor_temperature": 6.0,
+        "minutes": 7,
+        "limited_by": None,
+        "blocked": [],
+        "via_names": [],
+        "airing": None,
+        **overrides,
+    }
+
+
+def _fields(text: str) -> set[str]:
+    return {name for _literal, name, _spec, _conversion in string.Formatter().parse(text) if name}
+
+
+def test_every_language_has_the_same_sentences_with_the_same_values():
+    english = messages._TEXT["en"]
+    assert set(messages._TEXT) == set(LANGUAGES)
+    for language in LANGUAGES:
+        text = messages._TEXT[language]
+        assert set(text) == set(english), language
+        for key, sentence in text.items():
+            assert sentence.strip(), (language, key)
+            assert _fields(sentence) == _fields(english[key]), (language, key)
+
+
+def test_the_texts_use_plain_punctuation_only():
+    for language in LANGUAGES:
+        for key, sentence in messages._TEXT[language].items():
+            for mark in map(chr, (0x2014, 0x2013, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026)):
+                assert mark not in sentence, (language, key)
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("nl", "nl"), ("nl-BE", "nl"), ("de_AT", "de"), ("EN-gb", "en"), ("pt", "en"), (None, "en"), ("", "en")],
+)
+def test_the_language_follows_home_assistant(language, expected):
+    assert message_language(language) == expected
+
+
+def test_the_buttons_are_translated():
+    assert action_titles("en") == ("Done", "Snooze 1 hour")
+    assert action_titles("nl") == ("Klaar", "1 uur uitstellen")
+    assert action_titles("sv") == ("Done", "Snooze 1 hour")
+
+
+def test_a_measured_co2_value_is_named():
+    title, text = build_message("recommend", _room(), "en")
+    assert title == "Bedroom: time to air"
+    assert text == "CO2 is at 1420 ppm. Open a window for about 7 minutes."
+
+
+def test_an_estimated_co2_value_is_not_presented_as_a_measurement():
+    _title, text = build_message("recommend", _room(co2_estimated=True), "en")
+    assert text == "The air is getting stale. Open a window for about 7 minutes."
+    _title, text = build_message("recommend", _room(co2=None), "en")
+    assert text.startswith("The air is getting stale.")
+
+
+def test_each_reason_has_its_own_sentence():
+    _title, humid = build_message("recommend", _room(reason="humidity", humidity=71.4), "en")
+    assert humid.startswith("Humidity is 71% and the air outside is drier.")
+    _title, mould = build_message("recommend", _room(reason="mould", surface_humidity=86.2), "en")
+    assert mould.startswith("The cold walls are damp enough for mould (86% at the wall).")
+    _title, unknown = build_message("recommend", _room(reason=None), "en")
+    assert unknown.startswith("The air is getting stale.")
+
+
+def test_cooling_has_no_fixed_time():
+    _title, text = build_message(
+        "recommend", _room(reason="cooling", minutes=None, outdoor_temperature=17.6), "en"
+    )
+    assert text == (
+        "It is cooler outside (18°). "
+        "Open the windows for as long as it stays cooler outside."
+    )
+
+
+def test_a_room_without_a_window_is_aired_through_its_neighbours():
+    _title, one = build_message("recommend", _room(via_names=["Hall"]), "en")
+    assert one.endswith("Open the door and air through Hall for about 7 minutes.")
+    _title, more = build_message(
+        "recommend", _room(via_names=["Hall", "Kitchen", "Living room"]), "nl"
+    )
+    assert more.endswith(
+        "Zet de deur open en lucht ongeveer 7 minuten via Hall, Kitchen en Living room."
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "why"),
+    [
+        ({"limited_by": "dry_air"}, "the room is already dry."),
+        ({"limited_by": "temperature"}, "longer would cool the room too far."),
+        ({"blocked": ["cooling"]}, "it is warmer outside."),
+        ({}, "the air outside is more humid."),
+    ],
+)
+def test_a_short_airing_says_why_it_is_short(overrides, why):
+    _title, text = build_message(
+        "recommend", _room(state="air_briefly", minutes=3, **overrides), "en"
+    )
+    assert text == f"CO2 is at 1420 ppm. Open a window for only 3 minutes: {why}"
+
+
+def test_a_short_airing_through_another_room():
+    _title, text = build_message(
+        "recommend",
+        _room(state="air_briefly", minutes=3, limited_by="dry_air", via_names=["Hall"]),
+        "en",
+    )
+    assert text.endswith(
+        "Open the door and air through Hall for only 3 minutes: the room is already dry."
+    )
+
+
+def test_aired_enough_names_the_co2_that_was_the_reason():
+    title, text = build_message(
+        "enough", _room(co2=640.0, airing_reason="co2"), "en"
+    )
+    assert title == "Bedroom: aired enough"
+    assert text == "CO2 is down to 640 ppm. You can close the window."
+    _title, estimated = build_message(
+        "enough", _room(co2=640.0, co2_estimated=True, airing_reason="co2"), "en"
+    )
+    assert estimated == "The air is fresh again. You can close the window."
+    _title, humidity = build_message("enough", _room(airing_reason="humidity"), "en")
+    assert humidity == "The air is fresh again. You can close the window."
+
+
+def test_closing_the_window_says_what_happened():
+    airing = {"cooled": 2.34, "elapsed_minutes": 26.4}
+    title, cooled = build_message(
+        "close", _room(close_reason="cooled", airing=airing), "en"
+    )
+    assert title == "Bedroom: close the window"
+    assert cooled == "The room has cooled by 2.3°. Close the window to keep the warmth in."
+    _title, long = build_message("close", _room(close_reason="long", airing=airing), "en")
+    assert long == "The window has been open for 26 minutes while the heating is on."
+    _title, heat = build_message("close", _room(close_reason="heat", airing=airing), "en")
+    assert heat.startswith("It is warmer outside than inside now.")
+
+
+def test_missing_values_never_break_a_message():
+    title, text = build_message("close", {"close_reason": "cooled"}, "de")
+    assert title == "Room: Fenster schließen"
+    assert "?°" in text
+    for kind in ("recommend", "enough", "close"):
+        for language in LANGUAGES:
+            title, text = build_message(kind, {"room_name": "Bad"}, language)
+            assert title and text

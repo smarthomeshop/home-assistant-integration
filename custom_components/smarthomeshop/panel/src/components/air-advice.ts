@@ -1,0 +1,828 @@
+import { LitElement, html, css, nothing, type TemplateResult } from 'lit';
+import { property, state } from 'lit/decorators.js';
+import type { HomeAssistant } from '../types';
+import { panelText } from '../utils/panel-translations';
+import {
+  airBadge,
+  airEffect,
+  airHeadline,
+  airLimit,
+  airMoment,
+  airReason,
+  airReplacedPercent,
+  airSnoozed,
+  type AirAdvice,
+  type AirPhrase,
+} from '../utils/air-advice-view';
+
+interface AirRoomSettings {
+  enabled: boolean;
+  window_entities: string[];
+  window_mode: 'auto' | 'window' | 'none';
+  via_room_ids: string[];
+  humidity_target: number | null;
+}
+
+interface AirPlan {
+  area_m2: number | null;
+  volume_m3: number | null;
+  windows: number;
+  has_window: boolean;
+  via: string[];
+  via_names: string[];
+  area_contacts: string[];
+}
+
+interface AirRoom {
+  room_id: string;
+  room_name: string;
+  settings: AirRoomSettings;
+  advice: AirAdvice | null;
+  plan: AirPlan;
+}
+
+interface AirHomeSettings {
+  enabled: boolean;
+  outdoor: { weather_entity: string | null; temperature_entity: string | null; humidity_entity: string | null };
+  heating: { mode: 'auto' | 'on' | 'off' | 'entity'; below: number; entity: string | null };
+  humidity_target: number;
+  insulation: 'poor' | 'average' | 'good' | 'new';
+  max_temperature_drop: number;
+  notify: {
+    enabled: boolean;
+    targets: 'home' | 'all' | 'services';
+    services: string[];
+    quiet_start: string;
+    quiet_end: string;
+    cooldown_minutes: number;
+    recommend: boolean;
+    enough: boolean;
+    close: boolean;
+  };
+}
+
+interface AirNamedEntity {
+  entity_id: string;
+  name: string;
+}
+
+interface AirOverview {
+  settings: AirHomeSettings;
+  rooms: AirRoom[];
+  outdoor: { temperature?: number | null; humidity?: number | null; weather_entity?: string | null };
+  options: {
+    weather_entities: AirNamedEntity[];
+    detected_weather_entity: string | null;
+    notify_services: string[];
+    contacts: AirNamedEntity[];
+  };
+}
+
+const REFRESH_MS = 20000;
+const SNOOZE_HOURS = [1, 2, 4, 8];
+const HEATING_DOMAINS = ['climate', 'switch', 'input_boolean', 'binary_sensor'];
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+/**
+ * Air advice per room on the dashboard, with its settings.
+ * Renders nothing until the first answer, so a home without rooms or an
+ * older integration never shows an empty frame.
+ */
+export class AirAdviceSection extends LitElement {
+  @property({ attribute: false }) public hass!: HomeAssistant;
+  @state() private _overview: AirOverview | null = null;
+  @state() private _error = '';
+  @state() private _busy = '';
+  @state() private _snoozeRoom = '';
+  @state() private _now = Date.now();
+  @state() private _dialog = false;
+  @state() private _home: AirHomeSettings | null = null;
+  @state() private _rooms: Record<string, AirRoomSettings> = {};
+  @state() private _saving = false;
+  @state() private _dialogError = '';
+  @state() private _confirmReset = '';
+  @state() private _forgotten: string[] = [];
+  private _changedRooms = new Set<string>();
+  private _timer?: number;
+  private _unsupported = false;
+  private _loading = false;
+
+  static styles = css`
+    :host { display: block; --shs-primary: #4361ee; }
+    .section { margin-bottom: 32px; }
+    .section-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+    .section-title { font-size: 16px; font-weight: 600; color: var(--primary-text-color); margin: 0; }
+    .head-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .outdoor {
+      display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+      padding: 5px 11px; border-radius: 999px; border: 1px solid var(--divider-color);
+      background: var(--card-background-color); color: var(--secondary-text-color);
+      font: inherit; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .outdoor ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; }
+    .outdoor span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .outdoor .narrow { display: none; }
+    button.outdoor { cursor: pointer; }
+    .outdoor.missing { color: #b45309; border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 9%, var(--card-background-color)); }
+    .icon-btn {
+      display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px;
+      border: 1px solid var(--divider-color); border-radius: 10px;
+      background: var(--card-background-color); color: var(--secondary-text-color); cursor: pointer;
+    }
+    .icon-btn:hover { color: var(--shs-primary); border-color: var(--shs-primary); }
+    .icon-btn ha-icon { --mdc-icon-size: 18px; }
+    button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; }
+
+    .note {
+      display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+      border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px);
+      background: var(--card-background-color); color: var(--secondary-text-color); font-size: 13px; line-height: 1.5;
+    }
+    .note ha-icon { --mdc-icon-size: 20px; color: var(--shs-primary); flex: 0 0 auto; }
+    .note span { flex: 1; min-width: 0; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+    .room {
+      display: flex; flex-direction: column; gap: 10px; padding: 16px;
+      border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px);
+      background: var(--card-background-color); min-width: 0;
+    }
+    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .room-name { font-size: 14px; font-weight: 600; color: var(--primary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { flex: 0 0 auto; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+    .badge.good { color: #15803d; background: rgba(34, 197, 94, 0.14); }
+    .badge.warn { color: #b45309; background: rgba(245, 158, 11, 0.16); }
+    .badge.urgent { color: #b91c1c; background: rgba(239, 68, 68, 0.14); }
+    .badge.info { color: #0369a1; background: rgba(14, 165, 233, 0.14); }
+    .badge.active { color: var(--shs-primary); background: color-mix(in srgb, var(--shs-primary) 13%, transparent); }
+    .badge.muted { color: var(--secondary-text-color); background: var(--secondary-background-color); }
+    :host([dark]) .badge.good { color: #4ade80; }
+    :host([dark]) .badge.warn, :host([dark]) .chip.raised, :host([dark]) .outdoor.missing { color: #fbbf24; }
+    :host([dark]) .badge.urgent, :host([dark]) .chip.high { color: #f87171; }
+    :host([dark]) .badge.info { color: #38bdf8; }
+    :host([dark]) .badge.active { color: #93a5fb; }
+    .headline { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--primary-text-color); }
+    .why { margin: 0; font-size: 13px; line-height: 1.5; color: var(--secondary-text-color); }
+    .hint { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--secondary-text-color); }
+    .hint ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; margin-top: 2px; }
+    .hint.dries ha-icon { color: #16a34a; }
+    .hint.moistens ha-icon { color: #d97706; }
+    .progress { height: 6px; border-radius: 999px; background: var(--secondary-background-color); overflow: hidden; }
+    .progress > span { display: block; height: 100%; border-radius: 999px; background: var(--shs-primary); transition: width 0.6s ease; }
+    .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+      background: var(--secondary-background-color); color: var(--primary-text-color); font-size: 12px; white-space: nowrap;
+    }
+    .chip ha-icon { --mdc-icon-size: 14px; color: var(--secondary-text-color); }
+    .chip small { font-size: 11px; color: var(--secondary-text-color); }
+    .chip.raised { color: #b45309; background: rgba(245, 158, 11, 0.14); }
+    .chip.high { color: #b91c1c; background: rgba(239, 68, 68, 0.13); }
+    .chip.raised ha-icon, .chip.high ha-icon { color: inherit; }
+    .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 10px; border-top: 1px solid var(--divider-color); font-size: 12px; color: var(--secondary-text-color); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px;
+      border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color);
+      font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--shs-primary); color: var(--shs-primary); }
+    .btn.primary { border-color: var(--shs-primary); background: var(--shs-primary); color: #fff; }
+    .btn.primary:hover { background: color-mix(in srgb, var(--shs-primary) 88%, black); color: #fff; }
+    .btn.danger:hover { border-color: var(--error-color, #ef4444); color: var(--error-color, #ef4444); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .btn ha-icon { --mdc-icon-size: 15px; }
+    .snooze-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
+    .snooze-row .btn { padding: 5px 10px; }
+    .error { margin: 0 0 12px; color: var(--error-color, #ef4444); font-size: 12.5px; }
+
+    .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, 0.56); }
+    .dialog {
+      display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(820px, 92vh);
+      border: 1px solid var(--divider-color); border-radius: 16px; background: var(--card-background-color);
+      color: var(--primary-text-color); box-shadow: 0 22px 64px rgba(0, 0, 0, 0.34);
+    }
+    .dialog-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 15px; border-bottom: 1px solid var(--divider-color); }
+    .dialog-head h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.3; }
+    .dialog-head p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--secondary-text-color); }
+    .dialog-head div { flex: 1; min-width: 0; }
+    .dialog-close { display: grid; place-items: center; padding: 4px; border: 0; background: transparent; color: var(--secondary-text-color); cursor: pointer; }
+    .dialog-body { flex: 1; overflow-y: auto; padding: 4px 20px 18px; }
+    .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--divider-color); }
+    .dialog-foot .error { flex: 1; margin: 0; }
+    .group { padding: 16px 0; border-bottom: 1px solid var(--divider-color); }
+    .group:last-child { border-bottom: 0; padding-bottom: 0; }
+    .group h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 700; }
+    .group > p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--secondary-text-color); }
+    .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: center; gap: 8px 14px; margin-top: 10px; }
+    .field > label, .field > span.label { font-size: 13px; color: var(--primary-text-color); }
+    .field small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--secondary-text-color); }
+    .field select, .field input[type="number"], .field input[type="time"] {
+      width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px;
+      background: var(--secondary-background-color); color: var(--primary-text-color); font: inherit; font-size: 13px;
+    }
+    .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; font-size: 13px; }
+    .switch-row small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--secondary-text-color); }
+    .checks { display: grid; gap: 6px; margin-top: 10px; }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+    .check input { accent-color: var(--shs-primary); margin: 0; }
+    .check span { min-width: 0; overflow-wrap: anywhere; }
+    .sub { margin: 12px 0 0; font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
+    .muted { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); }
+    details.room-settings { margin-top: 8px; border: 1px solid var(--divider-color); border-radius: 10px; }
+    details.room-settings summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; cursor: pointer; list-style: none; }
+    details.room-settings summary::-webkit-details-marker { display: none; }
+    details.room-settings summary .muted { margin-left: auto; font-weight: 400; }
+    details.room-settings[open] summary { border-bottom: 1px solid var(--divider-color); }
+    details.room-settings summary ha-icon { --mdc-icon-size: 18px; transition: transform 0.15s ease; }
+    details.room-settings[open] summary ha-icon { transform: rotate(90deg); }
+    .room-body { padding: 4px 12px 14px; }
+
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: 1fr; }
+      .field { grid-template-columns: 1fr; gap: 6px; }
+      .outdoor .wide { display: none; }
+      .outdoor .narrow { display: inline; }
+    }
+    @media (prefers-reduced-motion: reduce) { .progress > span { transition: none; } }
+  `;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    void this._load();
+    this._timer = window.setInterval(() => {
+      this._now = Date.now();
+      if (!document.hidden && !this._dialog) void this._load();
+    }, REFRESH_MS);
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._timer) window.clearInterval(this._timer);
+    this._timer = undefined;
+  }
+
+  protected willUpdate(): void {
+    this.toggleAttribute('dark', Boolean(this.hass?.themes?.darkMode));
+  }
+
+  private _t(source: string, variables: Record<string, string | number> = {}): string {
+    return panelText(this.hass, source, variables);
+  }
+
+  private _p(phrase: AirPhrase | null): string {
+    return phrase ? this._t(phrase[0], phrase[1]) : '';
+  }
+
+  private _number = (value: number, digits: number): string =>
+    value.toLocaleString(this.hass?.language || 'en', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+
+  private async _load(): Promise<void> {
+    if (this._unsupported || this._loading || !this.hass) return;
+    this._loading = true;
+    try {
+      this._overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
+      this._now = Date.now();
+      this._error = '';
+    } catch (error: any) {
+      if (error?.code === 'unknown_command') this._unsupported = true;
+      else if (this._overview) this._error = this._t('Could not refresh the air advice.');
+    } finally {
+      this._loading = false;
+    }
+  }
+
+  private async _act(key: string, message: Record<string, unknown>): Promise<void> {
+    if (this._busy) return;
+    this._busy = key;
+    try {
+      this._overview = await this.hass.callWS<AirOverview>(message);
+      this._now = Date.now();
+      this._error = '';
+    } catch {
+      this._error = this._t('That did not work. Try again in a moment.');
+    } finally {
+      this._busy = '';
+      this._snoozeRoom = '';
+    }
+  }
+
+  private _openSettings(): void {
+    if (!this._overview) return;
+    this._home = clone(this._overview.settings);
+    this._rooms = Object.fromEntries(this._overview.rooms.map(room => [room.room_id, clone(room.settings)]));
+    this._changedRooms = new Set();
+    this._dialogError = '';
+    this._confirmReset = '';
+    this._forgotten = [];
+    this._dialog = true;
+  }
+
+  private _closeSettings(): void {
+    if (this._saving) return;
+    this._dialog = false;
+    void this._load();
+  }
+
+  private _setHome(patch: Partial<AirHomeSettings>): void {
+    if (this._home) this._home = { ...this._home, ...patch };
+  }
+
+  private _setRoom(roomId: string, patch: Partial<AirRoomSettings>): void {
+    this._rooms = { ...this._rooms, [roomId]: { ...this._rooms[roomId], ...patch } };
+    this._changedRooms.add(roomId);
+  }
+
+  private async _save(): Promise<void> {
+    if (!this._home || this._saving) return;
+    this._saving = true;
+    this._dialogError = '';
+    try {
+      let overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air/settings', settings: this._home });
+      for (const roomId of this._changedRooms) {
+        overview = await this.hass.callWS<AirOverview>({
+          type: 'smarthomeshop/air/room',
+          room_id: roomId,
+          settings: this._rooms[roomId],
+        });
+      }
+      this._overview = overview;
+      this._dialog = false;
+    } catch {
+      this._dialogError = this._t('Could not save the air advice settings.');
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  private async _turnOn(): Promise<void> {
+    if (!this._overview) return;
+    await this._act('enable', {
+      type: 'smarthomeshop/air/settings',
+      settings: { ...this._overview.settings, enabled: true },
+    });
+  }
+
+  private async _forget(roomId: string): Promise<void> {
+    try {
+      await this.hass.callWS({ type: 'smarthomeshop/air/reset_learning', room_id: roomId });
+      this._forgotten = [...this._forgotten, roomId];
+    } catch {
+      this._dialogError = this._t('That did not work. Try again in a moment.');
+    } finally {
+      this._confirmReset = '';
+    }
+  }
+
+  private _entityOptions(domains: string[], deviceClass?: string): { entity_id: string; name: string }[] {
+    return Object.values(this.hass.states)
+      .filter(entity => domains.includes(entity.entity_id.split('.')[0])
+        && (!deviceClass || entity.attributes.device_class === deviceClass))
+      .map(entity => ({
+        entity_id: entity.entity_id,
+        name: String(entity.attributes.friendly_name || entity.entity_id),
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  private _time(iso: string): string {
+    return new Date(iso).toLocaleTimeString(this.hass?.language || 'en', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  protected render() {
+    const overview = this._overview;
+    if (!overview) return nothing;
+    const admin = Boolean(this.hass.user?.is_admin);
+    const rooms = overview.rooms.filter(room => room.settings.enabled);
+    return html`
+      <section class="section" aria-label=${this._t('Air advice')}>
+        <div class="section-header">
+          <h2 class="section-title">${this._t('Air advice')}</h2>
+          <div class="head-side">
+            ${overview.settings.enabled && overview.rooms.length ? this._renderOutdoor(overview, admin) : nothing}
+            ${admin ? html`
+              <button class="icon-btn" type="button" aria-label=${this._t('Air advice settings')} title=${this._t('Air advice settings')} @click=${() => this._openSettings()}>
+                <ha-icon icon="mdi:cog-outline"></ha-icon>
+              </button>
+            ` : nothing}
+          </div>
+        </div>
+        ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+        ${!overview.settings.enabled ? html`
+          <div class="note">
+            <ha-icon icon="mdi:window-open-variant"></ha-icon>
+            <span>${this._t('Air advice is turned off.')}</span>
+            ${admin ? html`<button class="btn" type="button" ?disabled=${this._busy === 'enable'} @click=${() => this._turnOn()}>${this._t('Turn on')}</button>` : nothing}
+          </div>
+        ` : !overview.rooms.length ? html`
+          <div class="note">
+            <ha-icon icon="mdi:window-open-variant"></ha-icon>
+            <span>${this._t('Draw your rooms in the floor plan and link a sensor to get air advice for every room.')}</span>
+            <button class="btn" type="button" @click=${() => this.dispatchEvent(new CustomEvent('navigate', { detail: { page: 'zones' }, bubbles: true, composed: true }))}>${this._t('Open floor plan')}</button>
+          </div>
+        ` : !rooms.length ? html`
+          <div class="note">
+            <ha-icon icon="mdi:window-open-variant"></ha-icon>
+            <span>${this._t('Air advice is turned off for every room.')}</span>
+          </div>
+        ` : html`<div class="grid">${rooms.map(room => this._renderRoom(room, overview))}</div>`}
+      </section>
+      ${this._dialog ? this._renderDialog(overview) : nothing}
+    `;
+  }
+
+  private _renderOutdoor(overview: AirOverview, admin: boolean): TemplateResult {
+    const { temperature, humidity } = overview.outdoor;
+    if (temperature == null) {
+      const label = this._t('No outdoor weather found');
+      return admin
+        ? html`<button class="outdoor missing" type="button" title=${this._t('Choose a weather source so the advice knows the outdoor air.')} @click=${() => this._openSettings()}><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></button>`
+        : html`<span class="outdoor missing"><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></span>`;
+    }
+    const degrees = this._number(temperature, 1);
+    const text = humidity == null
+      ? this._t('Outside {temperature} °C', { temperature: degrees })
+      : this._t('Outside {temperature} °C, {humidity}% humidity', {
+        temperature: degrees,
+        humidity: Math.round(humidity),
+      });
+    // A phone has no room for the words, the numbers say enough next to the icon.
+    const short = humidity == null ? `${degrees} °C` : `${degrees} °C, ${Math.round(humidity)}%`;
+    return html`<span class="outdoor" title=${text}><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span class="wide">${text}</span><span class="narrow" data-i18n-ignore>${short}</span></span>`;
+  }
+
+  private _renderRoom(room: AirRoom, overview: AirOverview): TemplateResult {
+    const advice = room.advice;
+    const badge = airBadge(advice, this._now);
+    const snoozed = Boolean(advice && airSnoozed(advice, this._now));
+    const airing = advice?.airing || null;
+    const percent = airReplacedPercent(advice);
+    const reason = this._p(airReason(advice, this._number));
+    const effect = advice?.available && (advice.scores.humidity || advice.scores.mould || advice.effect === 'moistens')
+      ? airEffect(advice)
+      : null;
+    const limit = this._p(airLimit(advice, overview.settings.max_temperature_drop, this._number));
+    const lastAired = airMoment(advice?.last_aired, this._now);
+    const next = !airing && advice?.next_airing && Date.parse(advice.next_airing) - this._now > 60000
+      ? airMoment(advice.next_airing, this._now)
+      : null;
+    const samples = Number(advice?.model?.exchange_samples) || 0;
+    const through = !room.plan.has_window && room.plan.via_names.length ? room.plan.via_names.join(', ') : '';
+    return html`
+      <article class="room">
+        <div class="room-head">
+          <span class="room-name" data-i18n-ignore>${room.room_name}</span>
+          <span class="badge ${badge.tone}">${this._t(badge.label)}</span>
+        </div>
+        <p class="headline">${snoozed && advice?.snoozed_until
+          ? this._t('Advice is paused until {time}.', { time: this._time(advice.snoozed_until) })
+          : this._p(airHeadline(advice, room.plan))}</p>
+        ${airing && percent != null ? html`
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent}><span style="width: ${percent}%"></span></div>
+          <p class="progress-label">${this._t('About {percent}% of the air is replaced.', { percent })}</p>
+        ` : nothing}
+        ${reason ? html`<p class="why">${reason}</p>` : nothing}
+        ${effect ? html`
+          <p class="hint ${advice?.effect || ''}">
+            <ha-icon icon=${advice?.effect === 'dries' ? 'mdi:water-minus-outline' : advice?.effect === 'moistens' ? 'mdi:water-plus-outline' : 'mdi:water-outline'}></ha-icon>
+            <span>${this._p(effect)}${advice?.outdoor_humidity_assumed ? ` ${this._t('Outdoor humidity is unknown, so this is an estimate.')}` : ''}</span>
+          </p>
+        ` : nothing}
+        ${limit ? html`<p class="hint"><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><span>${limit}</span></p>` : nothing}
+        ${advice?.available ? html`
+          <div class="chips">
+            ${advice.co2 != null ? html`<span class="chip"><ha-icon icon="mdi:molecule-co2"></ha-icon>${advice.co2} ppm${advice.co2_estimated ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
+            ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer"></ha-icon>${this._number(advice.temperature, 1)} °C</span>` : nothing}
+            ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent"></ha-icon>${Math.round(advice.humidity)}%</span>` : nothing}
+            ${advice.mould_level === 'high' || advice.mould_level === 'raised' ? html`<span class="chip ${advice.mould_level}"><ha-icon icon="mdi:wall"></ha-icon>${this._t(advice.mould_level === 'high' ? 'Mould risk high' : 'Mould risk raised')}</span>` : nothing}
+          </div>
+        ` : nothing}
+        <div class="facts">
+          <span>${lastAired ? this._t('Last aired {when}', { when: this._p(lastAired) }) : this._t('Not aired yet')}</span>
+          ${next ? html`<span>${this._t('Next airing {when}', { when: this._p(next) })}</span>` : nothing}
+          ${advice && advice.airings_today > 0 ? html`<span>${this._t(advice.airings_today === 1 ? 'Aired once today, {minutes} min' : 'Aired {count} times today, {minutes} min', { count: advice.airings_today, minutes: advice.minutes_today })}</span>` : nothing}
+          ${through ? html`<span>${this._t('Aired through')}: <span data-i18n-ignore>${through}</span></span>` : nothing}
+          <span>${advice?.learned ? this._t('Learned from {count} airings', { count: samples }) : this._t('Still learning this room')}</span>
+        </div>
+        ${advice ? this._renderActions(room, advice, snoozed) : nothing}
+      </article>
+    `;
+  }
+
+  private _renderActions(room: AirRoom, advice: AirAdvice, snoozed: boolean): TemplateResult {
+    const id = room.room_id;
+    if (this._snoozeRoom === id) {
+      return html`
+        <div class="snooze-row">
+          <span>${this._t('Pause advice for')}</span>
+          ${SNOOZE_HOURS.map(hours => html`
+            <button class="btn" type="button" ?disabled=${Boolean(this._busy)} @click=${() => this._act(`snooze:${id}`, { type: 'smarthomeshop/air/snooze', room_id: id, hours })}>${this._t('{count} h', { count: hours })}</button>
+          `)}
+          <button class="btn" type="button" @click=${() => { this._snoozeRoom = ''; }}>${this._t('Cancel')}</button>
+        </div>
+      `;
+    }
+    return html`
+      <div class="actions">
+        ${advice.airing ? nothing : html`
+          <button class="btn" type="button" ?disabled=${this._busy === `aired:${id}`} @click=${() => this._act(`aired:${id}`, { type: 'smarthomeshop/air/mark_aired', room_id: id })}>
+            <ha-icon icon="mdi:check"></ha-icon>${this._t('Mark as aired')}
+          </button>
+        `}
+        ${snoozed ? html`
+          <button class="btn" type="button" ?disabled=${Boolean(this._busy)} @click=${() => this._act(`snooze:${id}`, { type: 'smarthomeshop/air/snooze', room_id: id, hours: 0 })}>
+            <ha-icon icon="mdi:play"></ha-icon>${this._t('Resume')}
+          </button>
+        ` : advice.recommended ? html`
+          <button class="btn" type="button" @click=${() => { this._snoozeRoom = id; }}>
+            <ha-icon icon="mdi:bell-sleep-outline"></ha-icon>${this._t('Snooze')}
+          </button>
+        ` : nothing}
+      </div>
+    `;
+  }
+
+  private _renderDialog(overview: AirOverview): TemplateResult | typeof nothing {
+    const home = this._home;
+    if (!home) return nothing;
+    const options = overview.options;
+    const detected = options.weather_entities.find(entity => entity.entity_id === options.detected_weather_entity);
+    const temperatures = this._entityOptions(['sensor'], 'temperature');
+    const humidities = this._entityOptions(['sensor'], 'humidity');
+    const heatingEntities = this._entityOptions(HEATING_DOMAINS);
+    const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
+    const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
+    const number = (event: Event, fallback: number): number => {
+      const parsed = Number(value(event));
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const entitySelect = (
+      label: string,
+      current: string | null,
+      choices: { entity_id: string; name: string }[],
+      empty: string,
+      change: (entityId: string | null) => void,
+      help = '',
+    ): TemplateResult => html`
+      <div class="field">
+        <span class="label">${label}${help ? html`<small>${help}</small>` : nothing}</span>
+        <select aria-label=${label} @change=${(event: Event) => change(value(event) || null)}>
+          <option value="" ?selected=${!current}>${empty}</option>
+          ${current && !choices.some(choice => choice.entity_id === current) ? html`<option value=${current} selected data-i18n-ignore>${current}</option>` : nothing}
+          ${choices.map(choice => html`<option value=${choice.entity_id} ?selected=${choice.entity_id === current} data-i18n-ignore>${choice.name}</option>`)}
+        </select>
+      </div>
+    `;
+    return html`
+      <div class="backdrop" @click=${() => this._closeSettings()}>
+        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="air-settings-title" @click=${(event: Event) => event.stopPropagation()}>
+          <div class="dialog-head">
+            <div>
+              <h2 id="air-settings-title">${this._t('Air advice settings')}</h2>
+              <p>${this._t('Advice on when and how long to air each room, from the sensors in the room and the air outside.')}</p>
+            </div>
+            <button class="dialog-close" type="button" aria-label=${this._t('Close')} @click=${() => this._closeSettings()}><ha-icon icon="mdi:close"></ha-icon></button>
+          </div>
+          <div class="dialog-body">
+            <div class="group">
+              <div class="switch-row">
+                <span>${this._t('Give air advice')}</span>
+                <ha-switch aria-label=${this._t('Give air advice')} .checked=${home.enabled} @change=${(event: Event) => this._setHome({ enabled: checked(event) })}></ha-switch>
+              </div>
+            </div>
+
+            <div class="group">
+              <h3>${this._t('Outdoor air')}</h3>
+              <p>${this._t('The advice compares the air in the room with the air outside.')}</p>
+              ${entitySelect(
+                this._t('Weather'),
+                home.outdoor.weather_entity,
+                options.weather_entities,
+                detected ? `${this._t('Automatic')} (${detected.name})` : this._t('Automatic'),
+                entityId => this._setHome({ outdoor: { ...home.outdoor, weather_entity: entityId } }),
+              )}
+              ${entitySelect(
+                this._t('Outdoor temperature sensor'),
+                home.outdoor.temperature_entity,
+                temperatures,
+                this._t('From the weather'),
+                entityId => this._setHome({ outdoor: { ...home.outdoor, temperature_entity: entityId } }),
+                this._t('Your own outdoor sensor is more accurate than the weather.'),
+              )}
+              ${entitySelect(
+                this._t('Outdoor humidity sensor'),
+                home.outdoor.humidity_entity,
+                humidities,
+                this._t('From the weather'),
+                entityId => this._setHome({ outdoor: { ...home.outdoor, humidity_entity: entityId } }),
+              )}
+            </div>
+
+            <div class="group">
+              <h3>${this._t('Heating season')}</h3>
+              <p>${this._t('While you heat, airing is kept short so the room does not cool down.')}</p>
+              <div class="field">
+                <span class="label">${this._t('Heating')}</span>
+                <select aria-label=${this._t('Heating')} @change=${(event: Event) => this._setHome({ heating: { ...home.heating, mode: value(event) as AirHomeSettings['heating']['mode'] } })}>
+                  <option value="auto" ?selected=${home.heating.mode === 'auto'}>${this._t('Automatic, by outdoor temperature')}</option>
+                  <option value="entity" ?selected=${home.heating.mode === 'entity'}>${this._t('Follow a thermostat or switch')}</option>
+                  <option value="on" ?selected=${home.heating.mode === 'on'}>${this._t('Always heating')}</option>
+                  <option value="off" ?selected=${home.heating.mode === 'off'}>${this._t('Never heating')}</option>
+                </select>
+              </div>
+              ${home.heating.mode === 'entity' ? entitySelect(
+                this._t('Thermostat or switch'),
+                home.heating.entity,
+                heatingEntities,
+                this._t('Choose'),
+                entityId => this._setHome({ heating: { ...home.heating, entity: entityId } }),
+              ) : nothing}
+              ${home.heating.mode === 'auto' || home.heating.mode === 'entity' ? html`
+                <div class="field">
+                  <label for="air-heating-below">${this._t('Heating when colder than (°C)')}<small>${this._t('Average outdoor temperature of the past day.')}</small></label>
+                  <input id="air-heating-below" type="number" min="5" max="25" step="0.5" .value=${String(home.heating.below)} @change=${(event: Event) => this._setHome({ heating: { ...home.heating, below: number(event, home.heating.below) } })}>
+                </div>
+              ` : nothing}
+            </div>
+
+            <div class="group">
+              <h3>${this._t('Comfort')}</h3>
+              <div class="field">
+                <label for="air-humidity-target">${this._t('Highest comfortable humidity (%)')}</label>
+                <input id="air-humidity-target" type="number" min="40" max="75" step="1" .value=${String(home.humidity_target)} @change=${(event: Event) => this._setHome({ humidity_target: number(event, home.humidity_target) })}>
+              </div>
+              <div class="field">
+                <span class="label">${this._t('Insulation of the home')}<small>${this._t('Tells how cold the walls get, for the mould risk.')}</small></span>
+                <select aria-label=${this._t('Insulation of the home')} @change=${(event: Event) => this._setHome({ insulation: value(event) as AirHomeSettings['insulation'] })}>
+                  <option value="poor" ?selected=${home.insulation === 'poor'}>${this._t('Poor, older home')}</option>
+                  <option value="average" ?selected=${home.insulation === 'average'}>${this._t('Average')}</option>
+                  <option value="good" ?selected=${home.insulation === 'good'}>${this._t('Well insulated')}</option>
+                  <option value="new" ?selected=${home.insulation === 'new'}>${this._t('New build')}</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="air-max-drop">${this._t('Room may cool down while airing (°C)')}</label>
+                <input id="air-max-drop" type="number" min="0.5" max="6" step="0.5" .value=${String(home.max_temperature_drop)} @change=${(event: Event) => this._setHome({ max_temperature_drop: number(event, home.max_temperature_drop) })}>
+              </div>
+            </div>
+
+            <div class="group">
+              <h3>${this._t('Notifications')}</h3>
+              <p>${this._t('A message on your phone when a room needs air, when it is aired enough and when the window should close.')}</p>
+              <div class="switch-row">
+                <span>${this._t('Send notifications')}</span>
+                <ha-switch aria-label=${this._t('Send notifications')} .checked=${home.notify.enabled} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enabled: checked(event) } })}></ha-switch>
+              </div>
+              ${home.notify.enabled ? html`
+                ${options.notify_services.length ? nothing : html`<p class="muted">${this._t('No phones with the Home Assistant app were found yet.')}</p>`}
+                <div class="field">
+                  <span class="label">${this._t('Send to')}</span>
+                  <select aria-label=${this._t('Send to')} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, targets: value(event) as AirHomeSettings['notify']['targets'] } })}>
+                    <option value="home" ?selected=${home.notify.targets === 'home'}>${this._t('People who are at home')}</option>
+                    <option value="all" ?selected=${home.notify.targets === 'all'}>${this._t('Every phone')}</option>
+                    <option value="services" ?selected=${home.notify.targets === 'services'}>${this._t('Chosen phones')}</option>
+                  </select>
+                </div>
+                ${home.notify.targets === 'services' ? html`
+                  <div class="checks">
+                    ${options.notify_services.map(service => html`
+                      <label class="check">
+                        <input type="checkbox" .checked=${home.notify.services.includes(service)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, services: checked(event) ? [...home.notify.services, service] : home.notify.services.filter(item => item !== service) } })}>
+                        <span data-i18n-ignore>${service.replace(/^mobile_app_/, '').replace(/_/g, ' ')}</span>
+                      </label>
+                    `)}
+                  </div>
+                ` : nothing}
+                <div class="checks">
+                  <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
+                  <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
+                  <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
+                </div>
+                <div class="field">
+                  <label for="air-quiet-start">${this._t('Quiet from')}</label>
+                  <input id="air-quiet-start" type="time" .value=${home.notify.quiet_start} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_start: value(event) || home.notify.quiet_start } })}>
+                </div>
+                <div class="field">
+                  <label for="air-quiet-end">${this._t('Quiet until')}</label>
+                  <input id="air-quiet-end" type="time" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
+                </div>
+                <div class="field">
+                  <label for="air-cooldown">${this._t('Minutes between reminders for a room')}</label>
+                  <input id="air-cooldown" type="number" min="15" max="720" step="15" .value=${String(home.notify.cooldown_minutes)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, cooldown_minutes: number(event, home.notify.cooldown_minutes) } })}>
+                </div>
+              ` : nothing}
+            </div>
+
+            ${overview.rooms.length ? html`
+              <div class="group">
+                <h3>${this._t('Per room')}</h3>
+                <p>${this._t('Windows and doors come from the floor plan. Change a room here when the plan does not tell the whole story.')}</p>
+                ${overview.rooms.map(room => this._renderRoomSettings(room, overview, value, checked))}
+              </div>
+            ` : nothing}
+          </div>
+          <div class="dialog-foot">
+            ${this._dialogError ? html`<p class="error" role="alert">${this._dialogError}</p>` : nothing}
+            <button class="btn" type="button" ?disabled=${this._saving} @click=${() => this._closeSettings()}>${this._t('Cancel')}</button>
+            <button class="btn primary" type="button" ?disabled=${this._saving} @click=${() => this._save()}>${this._saving ? this._t('Saving...') : this._t('Save')}</button>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  private _renderRoomSettings(
+    room: AirRoom,
+    overview: AirOverview,
+    value: (event: Event) => string,
+    checked: (event: Event) => boolean,
+  ): TemplateResult {
+    const id = room.room_id;
+    const settings = this._rooms[id];
+    if (!settings) return html``;
+    const others = overview.rooms.filter(other => other.room_id !== id);
+    const contacts = overview.options.contacts;
+    const windowless = settings.window_mode === 'none' || (settings.window_mode === 'auto' && !room.plan.has_window);
+    const facts = [
+      room.plan.area_m2 != null ? `${this._number(room.plan.area_m2, Number.isInteger(room.plan.area_m2) ? 0 : 1)} m\u00b2` : '',
+      room.plan.volume_m3 != null ? `${this._number(room.plan.volume_m3, 0)} m\u00b3` : '',
+    ].filter(Boolean).join(', ');
+    const toggle = (list: string[], item: string, on: boolean): string[] =>
+      on ? [...list.filter(entry => entry !== item), item] : list.filter(entry => entry !== item);
+    return html`
+      <details class="room-settings">
+        <summary>
+          <ha-icon icon="mdi:chevron-right"></ha-icon>
+          <span data-i18n-ignore>${room.room_name}</span>
+          <span class="muted">${settings.enabled ? facts : this._t('Off')}</span>
+        </summary>
+        <div class="room-body">
+          <div class="switch-row">
+            <span>${this._t('Give advice for this room')}</span>
+            <ha-switch aria-label=${this._t('Give advice for this room')} .checked=${settings.enabled} @change=${(event: Event) => this._setRoom(id, { enabled: checked(event) })}></ha-switch>
+          </div>
+          <div class="field">
+            <span class="label">${this._t('Window')}<small>${this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small></span>
+            <select aria-label=${this._t('Window')} @change=${(event: Event) => this._setRoom(id, { window_mode: value(event) as AirRoomSettings['window_mode'] })}>
+              <option value="auto" ?selected=${settings.window_mode === 'auto'}>${this._t('Automatic, from the floor plan')}</option>
+              <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('Has a window that opens')}</option>
+              <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
+            </select>
+          </div>
+          ${windowless && others.length ? html`
+            <p class="sub">${this._t('Aired through')}</p>
+            <p class="muted">${this._t('Leave empty to follow the doors in the floor plan.')}</p>
+            <div class="checks">
+              ${others.map(other => html`
+                <label class="check">
+                  <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
+                  <span data-i18n-ignore>${other.room_name}</span>
+                </label>
+              `)}
+            </div>
+          ` : nothing}
+          <p class="sub">${this._t('Window contacts')}</p>
+          <p class="muted">${room.plan.area_contacts.length && !settings.window_entities.length
+            ? this._t('Used automatically from the Home Assistant area: {count}', { count: room.plan.area_contacts.length })
+            : this._t('Without a contact the airing is recognised from the measurements.')}</p>
+          ${contacts.length ? html`
+            <div class="checks">
+              ${contacts.map(contact => html`
+                <label class="check">
+                  <input type="checkbox" .checked=${settings.window_entities.includes(contact.entity_id)} @change=${(event: Event) => this._setRoom(id, { window_entities: toggle(settings.window_entities, contact.entity_id, checked(event)) })}>
+                  <span data-i18n-ignore>${contact.name}</span>
+                </label>
+              `)}
+            </div>
+          ` : nothing}
+          <div class="field">
+            <label for="air-room-target-${id}">${this._t('Highest comfortable humidity (%)')}<small>${this._t('Empty follows the home.')}</small></label>
+            <input id="air-room-target-${id}" type="number" min="40" max="75" step="1" placeholder=${String(this._home?.humidity_target ?? '')} .value=${settings.humidity_target == null ? '' : String(settings.humidity_target)} @change=${(event: Event) => {
+              const raw = value(event).trim();
+              const parsed = Number(raw);
+              this._setRoom(id, { humidity_target: raw && Number.isFinite(parsed) ? parsed : null });
+            }}>
+          </div>
+          <div class="actions" style="margin-top: 14px">
+            ${this._forgotten.includes(id) ? html`<span class="muted">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
+              <span class="muted">${this._t('Forget how fast this room airs and cools down?')}</span>
+              <button class="btn danger" type="button" @click=${() => this._forget(id)}>${this._t('Forget')}</button>
+              <button class="btn" type="button" @click=${() => { this._confirmReset = ''; }}>${this._t('Cancel')}</button>
+            ` : html`
+              <button class="btn" type="button" @click=${() => { this._confirmReset = id; }}>${this._t('Forget what this room learned')}</button>
+            `}
+          </div>
+        </div>
+      </details>
+    `;
+  }
+}
+
+if (!customElements.get('shs-air-advice')) {
+  customElements.define('shs-air-advice', AirAdviceSection);
+}

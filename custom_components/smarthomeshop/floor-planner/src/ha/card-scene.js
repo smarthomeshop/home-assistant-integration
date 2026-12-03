@@ -3,7 +3,8 @@
 // element draws the home in 2D or 3D and keeps the people on it up to date.
 //
 //   scene    { plan, rooms, focus, scope, view, spacing, locale, labels,
-//              floorNames, roomNames, dark }
+//              floorNames, roomNames, dark, notes? }
+//            notes: by room id one short line under the room name, { text, tone }
 //   presence { people, rooms, houses, trails? }
 //   control('rotate' | 'fit' | 'zoom-in' | 'zoom-out')
 import plannerCss from '../css/floor-planner.css?inline';
@@ -17,6 +18,9 @@ import { fadeLabelsNear, liveFloorFigures, screenOffset } from '../js/floor-plan
 import { paintPerson } from '../js/floor-planner-person.mjs';
 import { daylightAt } from '../js/floor-planner-daylight.mjs';
 import { findPlannerDevice, plannerDevices, projectFromRooms, withoutHiddenRooms } from './ha-rooms.js';
+
+// The card turns the air advice into room notes with the same wording as the editor.
+export { airRoomNotes } from './ha-air.js';
 
 // The saved project when there is one, otherwise the Room Designer rooms, with
 // hidden rooms left out and only sensors that still exist in Home Assistant.
@@ -45,7 +49,7 @@ styles.replaceSync(plannerCss + haCss.replace(/:root(\[[^\]]+\])/g, ':host($1)')
     svg { display:block; width:100%; height:100%; min-height:0; }
     .map-3d { cursor:grab; touch-action:pan-y; }
     .map-3d[data-dragging] { cursor:grabbing; }
-    [data-hide-names] :is(.fp-room-label,.fp-space-room-label) { display:none; }
+    [data-hide-names] :is(.fp-room-label,.fp-space-room-label,.fp-room-note) { display:none; }
     .live-room { fill:light-dark(#eb950d35,#ffb95232); stroke:light-dark(#9c5808,#ffcc83); stroke-width:1.6px;
         stroke-dasharray:5 3; vector-effect:non-scaling-stroke; }
     .live-trail { fill:none; stroke-width:2px; stroke-linecap:round; stroke-linejoin:round; opacity:.58;
@@ -157,7 +161,7 @@ class FloorCardScene extends HTMLElement {
 
     set scene(scene) {
         const scopeChanged = this.#scene?.scope !== scene.scope || this.#scene?.view !== scene.view;
-        const key = JSON.stringify([scene.rooms, scene.focus, scene.spacing, scene.view, scene.locale, scene.labels, scene.floorNames]);
+        const key = JSON.stringify([scene.rooms, scene.focus, scene.spacing, scene.view, scene.locale, scene.labels, scene.floorNames, scene.notes]);
         const changed = this.#scene?.plan !== scene.plan || this.#sceneKey !== key;
         this.#scene = scene;
         this.dataset.haTheme = scene.dark ? 'dark' : 'light';
@@ -258,8 +262,9 @@ class FloorCardScene extends HTMLElement {
     }
 
     #render() {
-        const { view, labels, locale, focus, spacing, scope, plan } = this.#scene;
+        const { view, labels, locale, focus, spacing, scope, plan, notes } = this.#scene;
         const floors = this.#floors;
+        const roomNotes = notes ? new Map(Object.entries(notes)) : null;
         if (!floors.length) {
             this.#root.innerHTML = `<p class="empty-map">${escapeText(labels.empty)}</p>`;
             return;
@@ -275,7 +280,7 @@ class FloorCardScene extends HTMLElement {
                 const lower = staircase?.lower === floor.id;
                 const stair = staircase && (lower || staircase.upper === floor.id) ? paintStairPlan(staircase, labels.stairs, lower) : '';
                 // Every figure needs its own pattern ids.
-                const drawing = paintPlan(floor.plan, false, selected, number).replaceAll('fp-slope-clearance', `fp-slope-clearance-${index}`);
+                const drawing = paintPlan(floor.plan, false, selected, number, null, { roomNotes }).replaceAll('fp-slope-clearance', `fp-slope-clearance-${index}`);
                 return `<figure data-floor="${floor.level}"><figcaption>${escapeText(floor.label)}</figcaption>
                     <svg viewBox="${zoomedViewBox(view, this.#zoom)}" data-view="${view.join(' ')}" role="img" aria-label="${escapeText(floor.label)} · 2D">
                         <defs><pattern id="card-grid-${index}" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 1V0H1" fill="none" stroke="var(--ha-grid-major)" stroke-width=".7" vector-effect="non-scaling-stroke"/></pattern></defs>
@@ -290,8 +295,8 @@ class FloorCardScene extends HTMLElement {
             // Live Home shows the home in the light of the current time of day.
             const daylight = this.#daylight = daylightAt();
             const space = stacked
-                ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight })
-                : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight });
+                ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight, roomNotes })
+                : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes });
             if (!space) return;
             this.#root.innerHTML = `<svg class="map-3d" ${this.#drag ? 'data-dragging' : ''} viewBox="${zoomedViewBox(space.viewBox.split(' ').map(Number), this.#zoom)}"
                 data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? '' : liveLayer(first)}</svg>`;
