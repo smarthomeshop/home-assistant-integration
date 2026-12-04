@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
@@ -18,6 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
+from .device_linking import product_for_registry_device, resolve_source_device
 from .radar_profiles import RadarDeviceProfile, discover_radar_device_profiles
 from .room_config import CLIMATE_METRICS, normalize_room_config
 
@@ -704,10 +706,21 @@ _CLIMATE_NAMES = {
 }
 
 
+def _is_shop_device(hass: HomeAssistant, device_id: str) -> bool:
+    """Tell whether a device linked to a room is a SmartHomeShop product."""
+    device = resolve_source_device(hass, device_id) or dr.async_get(hass).async_get(device_id)
+    return device is not None and product_for_registry_device(hass, device) is not None
+
+
 def _resolve_climate_entities(
     hass: HomeAssistant, device_id: str | None
 ) -> dict[str, str]:
-    if not device_id:
+    """Return the temperature, humidity and CO2 sensors of a room's device.
+
+    Only a SmartHomeShop product measures a room: a device of another brand
+    linked to a room gives no readings, even when it has such sensors.
+    """
+    if not device_id or not _is_shop_device(hass, device_id):
         return {}
     registry = er.async_get(hass)
     matches: dict[str, tuple[int, str]] = {}

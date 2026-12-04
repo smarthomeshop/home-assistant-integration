@@ -322,11 +322,11 @@
     },
     "mark_room_aired": {
       "name": "Marquer la pièce comme aérée",
-      "description": "Enregistre qu'une pièce a été aérée et termine une aération en cours. Tant qu'un contact de fenêtre indique la fenêtre ouverte, rien n'est enregistré : cette aération compte d'elle-même dès que la fenêtre est fermée.",
+      "description": "Enregistre qu'une ou plusieurs pièces ont été aérées et termine l'aération en cours dans ces pièces. Une pièce dont un contact de fenêtre indique encore la fenêtre ouverte reste inchangée : cette aération compte d'elle-même dès que la fenêtre est fermée.",
       "fields": {
         "device_id": {
-          "name": "Pièce",
-          "description": "La pièce SmartHomeShop qui a été aérée."
+          "name": "Pièces",
+          "description": "Les pièces SmartHomeShop qui ont été aérées. Choisissez-en une ou plusieurs."
         },
         "room_id": {
           "name": "ID de la pièce",

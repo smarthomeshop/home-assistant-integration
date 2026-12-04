@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { airRoomNotes, airText } from '../../src/ha/ha-air.js';
+import { airNotesSpoken, airRoomNotes as roomNotesWithShort, airText } from '../../src/ha/ha-air.js';
 
+// The lines as shown; their short forms are checked on their own.
+const airRoomNotes = (...args) => Object.fromEntries(Object.entries(roomNotesWithShort(...args)).map(([id, { text, tone }]) => [id, { text, tone }]));
 const NOW = Date.parse('2026-01-10T12:00:00Z');
 // Dashes, curly quotes and the ellipsis sign, which the texts must not contain.
 const typographic = new RegExp(`[${String.fromCodePoint(0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2026)}]`);
@@ -150,13 +152,17 @@ test('the plan never claims fresh air that was not measured', () => {
     const notes = airRoomNotes(planned({
         clock: advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } }),
         hall: advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } }),
+        // Without the outdoor humidity, a humid room is not known to be dry either.
+        damp: advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, timed: true } }),
     }, {
         clock: { has_window: true, via_names: [], route_windows: 1 },
         hall: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+        damp: { has_window: true, via_names: [], route_windows: 1 },
     }), 'en', NOW);
     assert.deepEqual(notes, {
         clock: { text: 'Time is up', tone: 'info' },
         hall: { text: 'Time is up, close the windows in Kitchen', tone: 'info' },
+        damp: { text: 'Time is up', tone: 'info' },
     });
 });
 
@@ -229,8 +235,10 @@ test('cooling while the outdoor temperature is unknown is not an air now', () =>
     // The hint is no request: the advice says so, and the plan still shows it.
     const hint = advice({ state: 'air', recommended: false, reason: 'cooling', minutes: null, outdoor_temperature: null });
     assert.deepEqual(airRoomNotes(overview({ a: hint }), 'nl', NOW), { a: { text: 'Luchten zodra het buiten koeler is', tone: 'info' } });
-    // Paused stays paused.
-    assert.deepEqual(airRoomNotes(overview({ a: { ...hint, snoozed_until: '2026-01-10T13:00:00Z' } }), 'nl', NOW), {});
+    // A hint sends no reminders, so a pause does not hide it; a paused request stays hidden.
+    const paused = '2026-01-10T13:00:00Z';
+    assert.deepEqual(airRoomNotes(overview({ a: { ...hint, snoozed_until: paused } }), 'nl', NOW), { a: { text: 'Luchten zodra het buiten koeler is', tone: 'info' } });
+    assert.deepEqual(airRoomNotes(overview({ a: advice({ state: 'air', recommended: true, reason: 'co2', minutes: 6, snoozed_until: paused }) }), 'nl', NOW), {});
 });
 
 test('an airing the outdoor air no longer dries is closed without alarm', () => {
@@ -253,9 +261,11 @@ test('a held room says only what is known about its own air', () => {
     const notes = airRoomNotes(overview({
         clock: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, unmeasured: true, waiting_for: ['Bathroom'] } }),
         cool: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 30, waiting_for: ['Bathroom'] } }),
+        timed: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, timed: true, waiting_for: ['Bathroom'] } }),
     }), 'es', NOW);
     assert.deepEqual(notes, {
         clock: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
+        timed: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
         cool: { text: 'Ya hace fresco, déjala abierta para Bathroom', tone: 'active' },
     });
 });
@@ -272,4 +282,39 @@ test('a cooling airing ends cool enough', () => {
         via: { text: 'Koel genoeg, raam in Kitchen dichtdoen', tone: 'good' },
         many: { text: 'Koel genoeg, ramen in Kitchen dichtdoen', tone: 'good' },
     });
+});
+
+test('the notes drawn on the map are also there as text', () => {
+    const rooms = [
+        { id: 'r1', haRoom: 'bath', name: 'Bathroom' },
+        { id: 'r2', name: 'Hall' },
+        { id: 'r3', haRoom: 'quiet', name: 'Study' },
+    ];
+    const notes = { bath: { text: 'Air now, 6 min', tone: 'urgent' }, r2: { text: 'Time is up', tone: 'info' } };
+    assert.deepEqual(airNotesSpoken(rooms, notes), ['Bathroom: Air now, 6 min', 'Hall: Time is up']);
+    assert.deepEqual(airNotesSpoken(rooms, null), []);
+});
+
+test('a long line has a short form that keeps what to do', () => {
+    const notes = roomNotesWithShort(planned({
+        via: advice({ state: 'air', need: 70, recommended: true, minutes: 6 }),
+        humid: advice({ state: 'close_window', close_reason: 'humid' }),
+        held: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, waiting_for: ['Bathroom'] } }),
+        plain: advice({ state: 'keep_closed' }),
+    }, {
+        via: { has_window: false, via_names: ['Kitchen', 'Hall'], route_windows: 1 },
+        humid: { has_window: true, via_names: [], route_windows: 1 },
+        held: { has_window: true, via_names: [], route_windows: 1 },
+        plain: { has_window: true, via_names: [], route_windows: 1 },
+    }), 'fr', NOW);
+    // The rooms stay whole, even though their names are joined with a comma.
+    assert.equal(notes.via.short, 'Aérez par Kitchen, Hall');
+    assert.equal(notes.humid.short, "N'assèche plus");
+    assert.ok(notes.held.text.startsWith(notes.held.short));
+    assert.equal(notes.plain.short, undefined);
+    for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
+        for (const note of Object.values(roomNotesWithShort(planned({ a: advice({ state: 'air', need: 70, recommended: true, minutes: 6 }) }, { a: { has_window: false, via_names: ['Kitchen'], route_windows: 1 } }), language, NOW))) {
+            assert.ok(note.short && note.text.startsWith(note.short) && note.short.length < note.text.length, `${language}: ${note.text}`);
+        }
+    }
 });

@@ -42,16 +42,17 @@ from .const import (
     DOMAIN,
     LOGGER,
     PRODUCT_NAMES,
-    PRODUCT_PATTERNS,
     SIGNAL_ROOMS_CHANGED,
     VERSION,
     product_for_device,
     resolve_api_base_url,
 )
 from .device_linking import (
+    PATTERNS_MOST_SPECIFIC_FIRST,
     config_entries_for_device_domain,
     entry_matches_source_device,
     iter_esphome_source_devices,
+    product_for_registry_device,
     resolve_source_device,
     source_device_storage_key,
 )
@@ -81,18 +82,7 @@ _WATER_PRODUCTS = ("waterp1meterkit", "watermeterkit", "waterflowkit")
 # WaterFlowKit has no cost path at all (no water sensors, no cost entities and
 # no reader of the water price), so only these products get the price field.
 _WATER_COST_PRODUCTS = ("waterp1meterkit", "watermeterkit")
-# Entity-id pattern fallback ordered longest-first, so a specific pattern
-# ("ultimatesensor_mini") wins from a product whose pattern is its substring
-# ("ultimatesensor"). Mirrors the ordering rule of PRODUCT_MODEL_PREFIXES.
-_PATTERNS_MOST_SPECIFIC_FIRST = sorted(
-    (
-        (pattern, product)
-        for product, patterns in PRODUCT_PATTERNS.items()
-        for pattern in patterns
-    ),
-    key=lambda item: len(item[0]),
-    reverse=True,
-)
+_PATTERNS_MOST_SPECIFIC_FIRST = PATTERNS_MOST_SPECIFIC_FIRST
 _ENERGY_PRODUCTS = ("waterp1meterkit", "p1meterkit")
 _ACCOUNT_REFRESH_TIMEOUT = 35
 _ACCOUNT_REFRESH_TASK = "account_price_refresh_task"
@@ -1142,20 +1132,7 @@ def _entry_for_device(hass: HomeAssistant, device_id: str):
 
 def _product_for_registry_device(hass: HomeAssistant, device) -> str | None:
     """Resolve a supported product from metadata or its registered entities."""
-    device = resolve_source_device(hass, device.id) or device
-    product_type = product_for_device(device.manufacturer, device.model)
-    if product_type is not None:
-        return product_type
-
-    entity_registry = er.async_get(hass)
-    for entity in er.async_entries_for_device(
-        entity_registry, device.id, include_disabled_entities=True
-    ):
-        entity_id_lower = entity.entity_id.lower()
-        for pattern, product in _PATTERNS_MOST_SPECIFIC_FIRST:
-            if pattern in entity_id_lower:
-                return product
-    return None
+    return product_for_registry_device(hass, device)
 
 
 # Accepted clock values for a "time" field: HH:MM as the panel input sends it,

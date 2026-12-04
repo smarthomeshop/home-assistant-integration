@@ -377,23 +377,29 @@ def evaluate(
     advice.scores = scores
     advice.time_constant = exchange_minutes(model, conditions)
 
+    # The mould risk follows the day average and stays up for a while after
+    # the room has dried. It only asks for airing, or for waiting, while the
+    # room is damper now than the coldest wall can take, with a margin so it
+    # does not ask right after an airing that reached it. The level stays.
+    dry_now = False
+    if scores.get("mould") and temperature is not None and advice.absolute_humidity is not None:
+        goal = _humidity_goal(conditions, settings, {"mould": scores["mould"]})
+        dry_now = goal is not None and advice.absolute_humidity <= goal + 2 * HUMIDITY_MARGIN_G_M3
     # A reason only counts when opening a window does something about it.
     blocked: list[str] = []
     for reason in ("humidity", "mould"):
+        if reason == "mould" and dry_now:
+            continue
         if scores.get(reason) and advice.effect in ("moistens", "neutral"):
             blocked.append(reason)
     if scores.get("cooling") and not cooling_possible:
         blocked.append("cooling")
     advice.blocked = blocked
-    helped = {reason: score for reason, score in scores.items() if reason not in blocked}
-    # The mould risk follows the day average and stays up for a while after
-    # the room has dried. Airing only helps while the room is damper now than
-    # the coldest wall can take, with a margin so it does not ask right after
-    # an airing that reached it.
-    if "mould" in helped and temperature is not None and advice.absolute_humidity is not None:
-        goal = _humidity_goal(conditions, settings, {"mould": helped["mould"]})
-        if goal is not None and advice.absolute_humidity <= goal + 2 * HUMIDITY_MARGIN_G_M3:
-            del helped["mould"]
+    helped = {
+        reason: score
+        for reason, score in scores.items()
+        if reason not in blocked and not (reason == "mould" and dry_now)
+    }
     # Cooling while the outdoor temperature is unknown is a hint to open the
     # windows once it is cooler, not a request: nothing tells when that is.
     cool_later = helped.pop("cooling", 0) if outdoor is None and "cooling" in helped else 0
@@ -414,7 +420,7 @@ def evaluate(
     if top_helped >= threshold:
         advice.recommended = True
         advice.minutes, advice.limited_by = _duration(
-            conditions, model, settings, advice, helped
+            conditions, model, settings, advice, helped, threshold
         )
         # Fresh air is needed, but the open window also makes something worse.
         worsens = (
@@ -473,8 +479,13 @@ def _duration(
     settings: AirSettings,
     advice: Advice,
     helped: dict[str, int],
+    threshold: int = ACTION_NEED,
 ) -> tuple[int | None, str | None]:
-    """Return the minutes to air and what, if anything, cut them short."""
+    """Return the minutes to air and what, if anything, cut them short.
+
+    `threshold` is the need at which this room asks for air right now: lower
+    while it already asks, so a request keeps the same kind of airing.
+    """
     time_constant = advice.time_constant
     if time_constant is None:
         return None, None
@@ -507,12 +518,24 @@ def _duration(
             fraction = fraction_to_reach(
                 advice.absolute_humidity, goal, advice.outdoor_absolute_humidity
             )
-            if fraction is not None:
-                # Only a goal the outdoor air can reach is worth checking.
-                targets["absolute_humidity"] = round(goal, 2)
+            # Checked during the airing also when the outdoor air cannot reach
+            # it: the airing then goes on while it still dries the room.
+            targets["absolute_humidity"] = round(goal, 2)
             fractions.append(BEST_EFFORT_FRACTION if fraction is None else fraction)
+    elif (
+        (helped.get("humidity") or helped.get("mould"))
+        and advice.effect is None
+        and temperature is not None
+        and advice.absolute_humidity is not None
+    ):
+        # The outdoor air is unknown: the room still checks its humidity, and
+        # without reaching it the planned time ends the airing, not a claim
+        # that the air is dry again.
+        goal = _humidity_goal(conditions, settings, helped)
+        if goal is not None:
+            targets["absolute_humidity"] = round(goal, 2)
 
-    if helped.get("cooling", 0) >= ACTION_NEED:
+    if helped.get("cooling", 0) >= threshold:
         # Cooling works for as long as it is cooler outside: no fixed time.
         # Fresh air comes along with it, so the window does not close early
         # for a CO2 or humidity goal that is reached on the way.
@@ -522,7 +545,7 @@ def _duration(
 
     fraction = max(fractions, default=0.0)
     if fraction < ROUTINE_FRACTION and not any(
-        score >= ACTION_NEED for score in helped.values()
+        score >= threshold for score in helped.values()
     ):
         fraction = ROUTINE_FRACTION
     minutes = minutes_to_replace(min(fraction, 0.98), time_constant)
@@ -639,24 +662,32 @@ def airing_progress(
         # Never measured, only estimated from presence: the time decides, as
         # planned, and no sensor stopped reporting.
         checks.append((planned_minutes is not None and elapsed_minutes >= planned_minutes, None))
+    time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
     humidity_target = targets.get("absolute_humidity")
-    # The outdoor air got too humid to bring the room to its target.
+    # The room is about as humid as the outdoor air: airing longer does not
+    # dry it any more.
     humid = False
+    # The humidity could not be judged, so the planned time ended the airing.
+    timed = False
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
         reached = current <= humidity_target + HUMIDITY_MARGIN_G_M3
-        humid = (
-            not reached
-            and outdoor_absolute is not None
-            and outdoor_absolute > humidity_target + HUMIDITY_MARGIN_G_M3
-        )
-        if not humid:
-            to_go = (
-                _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant)
-                if outdoor_absolute is not None
-                else None
+        if reached:
+            checks.append((True, None))
+        elif outdoor_absolute is None:
+            # Nothing says how far the outdoor air can dry the room.
+            timed = time_done
+            checks.append((time_done, None))
+        elif outdoor_absolute > humidity_target + HUMIDITY_MARGIN_G_M3:
+            # Too humid outside for the target: dry as far as it can.
+            floor = outdoor_absolute + HUMIDITY_MARGIN_G_M3
+            humid = current <= floor
+            if not humid:
+                checks.append((False, _minutes_to_go(current, floor, outdoor_absolute, time_constant)))
+        else:
+            checks.append(
+                (False, _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant))
             )
-            checks.append((reached, to_go))
     elif humidity_target is not None:
         unmeasured = True
     if cooling:
@@ -665,12 +696,12 @@ def airing_progress(
         else:
             unmeasured = True
 
-    time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
     if unmeasured:
         # Without its reading a target can only be judged by the planned time,
         # and never before it: no airing ends early on a sensor that went away.
         checks.append((time_done, None))
-    enough = all(reached for reached, _ in checks) if checks else time_done
+    # Nothing left to wait for when the room no longer dries.
+    enough = all(reached for reached, _ in checks) if checks else (humid or time_done)
     extended = time_done and not enough
 
     close_reason: str | None = None
@@ -717,6 +748,7 @@ def airing_progress(
         "extended": extended and not close_reason,
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
+        "timed": timed and enough and not close_reason,
     }
 
 

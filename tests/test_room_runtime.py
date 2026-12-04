@@ -17,11 +17,20 @@ from custom_components.smarthomeshop.room_runtime import (
     _fresh_age,
     _normalise_climate_value,
     _presence_state_status,
+    _is_shop_device,
     _resolve_climate_entities,
     _safe_room_polygon,
     _target_suppression,
     evaluate_room_presence,
 )
+
+
+@pytest.fixture(autouse=True)
+def _linked_devices_are_smarthomeshop_products(monkeypatch):
+    """The rooms in these tests are measured by SmartHomeShop products."""
+    from custom_components.smarthomeshop import room_runtime
+
+    monkeypatch.setattr(room_runtime, "_is_shop_device", lambda _hass, _device_id: True)
 
 
 def _signal(source_id: str, status: str) -> SourceSignal:
@@ -260,6 +269,49 @@ def test_climate_discovery_prefers_room_sensor_and_skips_disabled_diagnostics(
     assert _resolve_climate_entities(hass, "device-a")["temperature"] == (
         "sensor.room_temperature"
     )
+
+
+def test_a_device_of_another_brand_gives_a_room_no_readings(monkeypatch) -> None:
+    from custom_components.smarthomeshop import device_linking, room_runtime
+
+    entries = [
+        SimpleNamespace(
+            platform="esphome",
+            domain="sensor",
+            disabled_by=None,
+            entity_id="sensor.desk_temperature",
+            original_name="Temperature",
+            unique_id="desk_temperature",
+            original_device_class="temperature",
+        )
+    ]
+    monkeypatch.setattr(room_runtime.er, "async_get", lambda _hass: object())
+    monkeypatch.setattr(
+        room_runtime.er, "async_entries_for_device", lambda _registry, _device_id: entries
+    )
+    # The real check: a SmartHomeShop device by its ESPHome project info,
+    # another ESPHome device with the same kind of sensors is not one.
+    devices = {
+        "ours": SimpleNamespace(id="ours", manufacturer="SmartHomeShop", model="UltimateSensor"),
+        "desk": SimpleNamespace(id="desk", manufacturer="Espressif", model="ESP32 desk sensor"),
+    }
+    monkeypatch.setattr(room_runtime, "_is_shop_device", _is_shop_device)
+    monkeypatch.setattr(
+        room_runtime, "resolve_source_device", lambda _hass, device_id: devices.get(device_id)
+    )
+    monkeypatch.setattr(
+        device_linking, "resolve_source_device", lambda _hass, device_id: devices.get(device_id)
+    )
+    monkeypatch.setattr(device_linking.er, "async_get", lambda _hass: object())
+    monkeypatch.setattr(
+        device_linking.er,
+        "async_entries_for_device",
+        lambda _registry, _device_id, **_kwargs: entries,
+    )
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda _entity_id: None))
+
+    assert _resolve_climate_entities(hass, "ours") == {"temperature": "sensor.desk_temperature"}
+    assert _resolve_climate_entities(hass, "desk") == {}
 
 
 def test_unlinked_room_placeholder_does_not_block_a_linked_clear_sensor(

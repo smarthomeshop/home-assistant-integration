@@ -36,12 +36,14 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     assert.match(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: new Map([['ha-room', { text: 'Airing' }]]) }).markup,
         /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*>Airing<\/text>/);
     assert.doesNotMatch(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: notes }).markup, /fp-space-room-note/);
-    // A room too narrow for its name still shows the note, in its middle, on as many lines as it needs.
+    // A room too narrow for its name still shows the note, in its middle.
     const narrow = plan({ furniture: [], rooms: [{ ...room, width: 1.4 }] });
     const small = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: notes }).markup;
-    // It has no name label, so the note names the room on its first line.
     assert.doesNotMatch(small, /<text class="fp-space-room-label"[^>]*>Living</);
-    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-1.16em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Air now, 5 min<\/tspan><tspan [^>]*dy="1.15em">&lt;b&gt;<\/tspan><\/text>/);
+    // Too narrow for the name and this note together, it shows the note alone, centred on its letters,
+    // the way it shows no name without a note.
+    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-0.23em">Air now,<\/tspan><tspan [^>]*dy="1.15em">5 min &lt;b&gt;<\/tspan><\/text>/);
+    // A shorter note names the room on its first line.
     const short = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: new Map([['room', { text: 'Airing' }]]) }).markup;
     assert.match(short, /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*><tspan [^>]*dy="-0.58em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Airing<\/tspan><\/text>/);
 
@@ -61,32 +63,92 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     assert.ok(lines(larger) > lines(normal));
     const height = markup => Number(markup.match(/<svg class="fp-room-label"[^>]*height="([.\d]+)"/)[1]);
     assert.ok(height(larger) > height(normal));
+    // A note that would be cut off at the foot of a small room shows its short form instead.
+    const long = { text: "N'assèche plus, fermez la fenêtre dans Slaapkamer", short: "N'assèche plus", tone: 'warn' };
+    const cut = paintPlan(plan({ furniture: [], rooms: [{ ...room, name: 'Badkamer', width: 1.8, depth: 2.6 }] }), false, null, number, null, { roomNotes: new Map([['room', long]]), noteSize: .4 });
+    assert.deepEqual([...cut.matchAll(/<tspan x="0"[^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line.replace(/&#39;/g, "'")), ["N'assèche", 'plus']);
+    // With room enough, the whole line is kept.
+    const roomy = paintPlan(plan({ furniture: [], rooms: [{ ...room, name: 'Werkkamer', width: 3.4, depth: 4 }] }), false, null, number, null, { roomNotes: new Map([['room', long]]) });
+    assert.match(roomy, /fermez/);
 });
 
-test('a note in a small room wraps as wide as the floor is on screen, not at its narrowest wall', () => {
+test('every line of a note in a small room stays on the floor where it sits', () => {
     const bathroom = { ...room, name: 'Badkamer', width: 1.8, depth: 2.6 };
     const text = "N'assèche plus, fermez la fenêtre";
-    const notes = new Map([['room', { text, tone: 'warn' }]]);
-    const rows = size => [...paintSpace(plan({ furniture: [], rooms: [bathroom] }), defaultSpaceCamera, null, { roomNotes: notes, noteSize: size })
-        .markup.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line.replace(/&#39;/g, "'"));
-    assert.deepEqual(rows(.243), ['Badkamer', "N'assèche plus,", 'fermez la fenêtre']);
-    // Shown larger on a small card it takes more lines, but fewer than at the width of its narrowest wall.
-    assert.deepEqual(rows(.4), ['Badkamer', "N'assèche", 'plus, fermez', 'la fenêtre']);
-    assert.equal(noteLines(text, 1.8 * 1.1, .4).length, 5);
-    // Turned any way, every line stays on the floor around the middle of the room.
-    for (const yaw of [0, .4, .8, 1.2, 1.6, 2.4]) {
-        const camera = { ...defaultSpaceCamera, yaw };
+    // How wide the floor is on screen along the line through a point, as twice the distance to its nearest side.
+    const floorWidth = (camera, x, y) => {
         const corners = [[0, 0], [1.8, 0], [1.8, 2.6], [0, 2.6]].map(point => projectSpace(point, 0, camera));
-        const [x, y] = projectSpace([.9, 1.3], 0, camera);
         const crossings = corners.map((a, index) => [a, corners[(index + 1) % 4]])
             .filter(([a, b]) => a[1] !== b[1] && (a[1] - y) * (b[1] - y) <= 0)
             .map(([a, b]) => a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
-        const floor = 2 * Math.min(x - Math.max(...crossings.filter(c => c <= x)), Math.min(...crossings.filter(c => c > x)) - x);
-        const lines = [...paintSpace(plan({ furniture: [], rooms: [bathroom] }), camera, null, { roomNotes: notes, noteSize: .4 })
-            .markup.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].slice(1).map(([, line]) => line.replace(/&#39;/g, "'"));
-        assert.ok(lines.length <= 5, `${yaw}: ${lines}`);
-        assert.ok(lines.every(line => line.length * .4 * .56 <= Math.max(floor, 1.8 * 1.1)), `${yaw}: ${lines} on ${floor}`);
+        const left = crossings.filter(c => c <= x), right = crossings.filter(c => c > x);
+        return left.length && right.length ? 2 * Math.min(x - Math.max(...left), Math.min(...right) - x) : 0;
+    };
+    // The lines of the note with where each one sits: the baseline follows the dy of every line.
+    const layout = (size, camera, note) => {
+        const markup = paintSpace(plan({ furniture: [], rooms: [bathroom] }), camera, null, { roomNotes: new Map([['room', { tone: 'warn', ...note }]]), noteSize: size }).markup;
+        const [, x, y, dy, body] = markup.match(/<text class="fp-space-room-label fp-space-room-note"[^>]*x="([-.\d]+)" y="([-.\d]+)"(?: dy="([-.\d]+)em")?>(.*?)<\/text>/);
+        // One line alone carries its offset on the text itself.
+        if (dy) return { x: Number(x), rows: [{ line: body.replace(/&#39;/g, "'"), baseline: Number(y) + Number(dy) * size, name: false }] };
+        let baseline = Number(y);
+        const rows = [...body.matchAll(/<tspan [^>]*dy="([-.\d]+)em"( class="fp-space-note-name")?>([^<]*)<\/tspan>/g)].map(([, dy, name, line]) => {
+            baseline += Number(dy) * size;
+            return { line: line.replace(/&#39;/g, "'"), baseline, name: Boolean(name) };
+        });
+        return { x: Number(x), rows };
+    };
+    // The usual size, seen from the front: the name, then the whole line on two lines.
+    assert.deepEqual(layout(.243, { ...defaultSpaceCamera, yaw: .4 }, { text }).rows.map(row => row.line), ['Badkamer', "N'assèche plus,", 'fermez la fenêtre']);
+    for (const size of [.243, .4]) {
+        for (const yaw of [0, .4, .8, 1.2, 1.6, 2.4]) {
+            const camera = { ...defaultSpaceCamera, yaw };
+            for (const note of [{ text }, { text, short: "N'assèche plus" }]) {
+                const { x, rows } = layout(size, camera, note);
+                // Named on its first line, or, when the name and the note do not fit together, the note alone.
+                const alone = !rows[0].name;
+                if (!alone) assert.equal(rows[0].line, 'Badkamer');
+                const lines = rows.filter(row => !row.name);
+                // Without a short form it wraps, but never into a word a line.
+                if (!note.short && !alone) {
+                    assert.ok(lines.length <= 4, `${size} ${yaw}: ${lines.map(row => row.line)}`);
+                    continue;
+                }
+                // Every line fits the floor at the top of its letters and at its baseline (only a
+                // single word under the name may not), on three lines at most. A note alone runs
+                // past it by about a letter on each side at most, on two lines at most.
+                for (const { line, baseline } of lines) {
+                    const room = .9 * Math.min(floorWidth(camera, x, baseline), floorWidth(camera, x, baseline - .7 * size));
+                    assert.ok(line.length * size * .56 <= room + (alone ? 1.12 * size : 0) + 1e-9 || (!alone && !line.includes(' ')), `${size} ${yaw}: ${line} on ${room}`);
+                }
+                if (alone) assert.ok(lines.length <= 2, `${size} ${yaw}: ${lines.map(row => row.line)}`);
+                assert.ok(lines.length <= 3, `${size} ${yaw}: ${lines.map(row => row.line)}`);
+            }
+        }
     }
+    // Shown larger on a small card it says only what to do, and keeps the rest for the card and the dashboard.
+    assert.deepEqual(layout(.4, defaultSpaceCamera, { text, short: "N'assèche plus" }).rows.map(row => row.line), ['Badkamer', "N'assèche", 'plus']);
+    assert.equal(noteLines(text, 1.8 * 1.1, .4).length, 5);
+});
+
+test('a note that does not fit under the name of a big room moves to its middle, named on its first line', () => {
+    const bedroom = { ...room, name: 'Slaapkamer', width: 4.5, depth: 4 };
+    const note = { text: 'Aérez quand il fera plus frais', tone: 'info' };
+    const rows = size => {
+        const markup = paintSpace(plan({ furniture: [], rooms: [bedroom] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', note]]), noteSize: size }).markup;
+        // The name is no longer a label of its own: it is the first line of the note.
+        assert.doesNotMatch(markup, /<text class="fp-space-room-label" [^>]*>Slaapkamer<\/text>/);
+        return [...markup.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line);
+    };
+    // Under the name the floor narrows toward the front corner; in the middle the line fits whole.
+    assert.deepEqual(rows(.243), ['Slaapkamer', 'Aérez quand il fera plus frais']);
+    // Shown larger, two lines instead of a narrow column of one word a line.
+    assert.deepEqual(rows(.4), ['Slaapkamer', 'Aérez quand il fera', 'plus frais']);
+    // The short form is only for a note that fits nowhere whole: this one fits whole in the middle.
+    Object.assign(note, { short: 'Aérez' });
+    assert.deepEqual(rows(.243), ['Slaapkamer', 'Aérez quand il fera plus frais']);
+    // A short note keeps its place under the name.
+    assert.match(paintSpace(plan({ furniture: [], rooms: [bedroom] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', { text: 'Time is up' }]]), noteSize: .243 }).markup,
+        /<text class="fp-space-room-label" [^>]*>Slaapkamer<\/text><text class="fp-space-room-label fp-space-room-note" [^>]*dy="1.6em">Time is up<\/text>/);
 });
 
 test('a room note wraps on words and keeps a number with its unit', () => {

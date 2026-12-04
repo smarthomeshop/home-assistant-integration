@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from .air_advice import (
+    ACTION_HYSTERESIS,
     ACTION_NEED,
     AirSettings,
     Conditions,
@@ -60,6 +61,9 @@ WARM_UP_MARGIN = 0.5
 WARM_UP_MEMORY_MINUTES = 180.0
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
+# Readings further apart than this count as a gap: the time in between is not
+# a time the room was measured, for the day average and for its hours.
+DAY_HUMIDITY_GAP_MINUTES = 15.0
 # A CO2 sensor that misses a reading or two: its last value stands this long.
 CO2_HOLD_MINUTES = 10.0
 # Build-up is learned over stretches of about an hour.
@@ -164,7 +168,7 @@ def end_airing(
         events.append(
             {
                 "type": "airing_finished",
-                "minutes": 0,
+                "aired_minutes": 0,
                 "source": "manual",
                 "counted": False,
                 "learned": False,
@@ -273,6 +277,7 @@ def step_room(
     seen = state["co2_seen"] or {}
     seen_at = _parse(seen.get("at"))
     held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
+    co2_held = False
     if co2 is not None:
         state["estimated_co2"] = None
         state["co2_seen"] = {"value": co2, "at": now.isoformat()}
@@ -281,6 +286,7 @@ def step_room(
         # The sensor missed a reading or two: the last one still stands, so a
         # stuffy room does not look fresh for a moment.
         effective_co2 = held
+        co2_held = True
     elif occupied is None and state["estimated_co2"] is None:
         effective_co2 = None
     else:
@@ -377,7 +383,9 @@ def step_room(
             "heating": heating,
             "max_drop": limits.max_temperature_drop,
             # Aired to cool the room: done once it is cool, not on fresh air.
-            "cooling": basis.scores.get("cooling", 0) >= ACTION_NEED
+            # A room that already asked keeps asking a little below the
+            # action level, and so does its cooling.
+            "cooling": basis.scores.get("cooling", 0) >= ACTION_NEED - ACTION_HYSTERESIS
             and "cooling" not in basis.blocked
             and basis.minutes is None,
             "enough_sent": False,
@@ -480,6 +488,7 @@ def step_room(
             "replaced": progress["replaced"],
             "cooled": progress["cooled"],
             "unmeasured": progress["unmeasured"],
+            "timed": progress["timed"],
         }
 
     snoozed_until = _parse(state["snoozed_until"])
@@ -543,6 +552,8 @@ def step_room(
             "humidity": humidity,
             "co2": None if effective_co2 is None else round(effective_co2),
             "co2_estimated": conditions.co2_estimated,
+            # The last reading, standing in for a few missed ones.
+            "co2_held": co2_held,
             "occupied": occupied,
             "window_open": window_open,
             "heating": heating,
@@ -591,7 +602,7 @@ def _finish(
         events.append(
             {
                 "type": "airing_finished",
-                "minutes": round(elapsed),
+                "aired_minutes": round(elapsed),
                 "source": session.get("source"),
                 "counted": False,
                 "learned": False,
@@ -657,7 +668,7 @@ def _finish(
     events.append(
         {
             "type": "airing_finished",
-            "minutes": round(elapsed),
+            "aired_minutes": round(elapsed),
             "source": session.get("source"),
             "counted": True,
             "learned": seen,
@@ -698,32 +709,41 @@ def _day_humidity(
     """Return the indoor absolute humidity averaged over about a day.
 
     The second value is the hours of readings behind it. In the first day the
-    average covers only the hours there are, each counting the same.
+    average covers only the hours there are, each counting the same. A gap
+    without readings, such as a restart or a sensor that went quiet, counts
+    for no more than a short while: the reading after it does not stand for
+    the whole gap, and the hours only grow with time that was measured.
     """
     record = state.get("day_humidity")
     record = record if isinstance(record, dict) else {}
     value = record.get("value")
     previous = _parse(record.get("at"))
-    # A record from before the start was kept counts as a full day.
-    since = _parse(record.get("since")) or (
-        previous - timedelta(minutes=DAY_HUMIDITY_MINUTES) if previous else None
-    )
-    hours = (now - since).total_seconds() / 3600 if since is not None else None
+    observed = record.get("observed")
+    if not _is_number(observed):
+        # An older record: the time since it began, or a full day when it
+        # is from before that was kept.
+        since = _parse(record.get("since"))
+        observed = (
+            max(0.0, (previous - since).total_seconds() / 60)
+            if previous is not None and since is not None
+            else DAY_HUMIDITY_MINUTES
+        )
+    observed = float(observed)
     if absolute is None:
-        return (value, hours) if _is_number(value) else (None, None)
-    if not _is_number(value) or previous is None or since is None:
-        value, since, hours = absolute, now, 0.0
+        return (value, observed / 60) if _is_number(value) else (None, None)
+    if not _is_number(value) or previous is None:
+        value, observed = absolute, 0.0
     else:
-        minutes = max(0.0, (now - previous).total_seconds() / 60)
-        elapsed = (now - since).total_seconds() / 60
-        if elapsed < DAY_HUMIDITY_MINUTES:
+        step = min(max(0.0, (now - previous).total_seconds() / 60), DAY_HUMIDITY_GAP_MINUTES)
+        if observed + step < DAY_HUMIDITY_MINUTES:
             # Until there is a day of readings: the plain mean of what there is.
-            weight = min(1.0, minutes / elapsed) if elapsed > 0 else 1.0
+            weight = step / (observed + step) if observed + step > 0 else 1.0
         else:
-            weight = 1 - math.exp(-min(minutes, DAY_HUMIDITY_MINUTES) / DAY_HUMIDITY_MINUTES)
+            weight = 1 - math.exp(-step / DAY_HUMIDITY_MINUTES)
         value += (absolute - value) * weight
-    state["day_humidity"] = {"value": value, "at": now.isoformat(), "since": since.isoformat()}
-    return value, hours
+        observed = min(DAY_HUMIDITY_MINUTES, observed + step)
+    state["day_humidity"] = {"value": value, "at": now.isoformat(), "observed": round(observed, 2)}
+    return value, observed / 60
 
 
 def _detection_paused(state: dict[str, Any], now: datetime) -> bool:

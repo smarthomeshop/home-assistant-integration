@@ -9,7 +9,7 @@
 //   control('rotate' | 'fit' | 'zoom-in' | 'zoom-out')
 import plannerCss from '../css/floor-planner.css?inline';
 import haCss from './editor-ha.css?inline';
-import { escapeText, paintPlan, paintRoomSurface } from '../js/floor-planner-drawing.mjs';
+import { escapeText, MIN_TEXT_PX, paintPlan, paintRoomSurface } from '../js/floor-planner-drawing.mjs';
 import { roomCorners } from '../js/floor-planner-geometry.mjs';
 import { roomContents, validProject } from '../js/floor-planner-building.mjs';
 import { defaultSpaceCamera, orbitSpaceCamera, paintBuilding, paintSpace, projectSpace } from '../js/floor-planner-space.mjs';
@@ -18,9 +18,7 @@ import { fadeLabelsNear, liveFloorFigures, screenOffset } from '../js/floor-plan
 import { paintPerson } from '../js/floor-planner-person.mjs';
 import { daylightAt } from '../js/floor-planner-daylight.mjs';
 import { findPlannerDevice, plannerDevices, projectFromRooms, withoutHiddenRooms } from './ha-rooms.js';
-
-// The smallest a room name or note is shown on screen, in pixels.
-const MIN_TEXT_PX = 11;
+import { airNotesSpoken } from './ha-air.js';
 
 // The card turns the air advice into room notes with the same wording as the editor.
 export { airRoomNotes } from './ha-air.js';
@@ -321,6 +319,9 @@ class FloorCardScene extends HTMLElement {
         }
         // Live people are drawn into these layers by #paintLive.
         const liveLayer = floor => `<g data-live-floor="${escapeText(floor.id)}"></g>`;
+        // The notes as text next to the picture, for whoever cannot see it.
+        const spoken = airNotesSpoken(floors.flatMap(floor => floor.plan.rooms), notes);
+        const notesList = spoken.length ? `<ul class="fp-visually-hidden">${spoken.map(line => `<li>${escapeText(line)}</li>`).join('')}</ul>` : '';
         const selected = floors.flatMap(floor => floor.plan.rooms).find(room => roomKey(room) === focus)?.id;
         const staircase = scope.startsWith('room:') ? null : plan.staircase;
         if (view === '2d') {
@@ -337,7 +338,7 @@ class FloorCardScene extends HTMLElement {
                         <defs><pattern id="card-grid-${index}" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 1V0H1" fill="none" stroke="var(--ha-grid-major)" stroke-width=".7" vector-effect="non-scaling-stroke"/></pattern></defs>
                         <rect x="-500" y="-500" width="1000" height="1000" fill="url(#card-grid-${index})" opacity=".42"/>${drawing}${stair}${liveLayer(floor)}
                     </svg></figure>`;
-            }).join('')}</div>`;
+            }).join('')}</div>${notesList}`;
             this.#sizePlanLabels();
         } else {
             const [first] = floors;
@@ -351,7 +352,7 @@ class FloorCardScene extends HTMLElement {
                 : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes, noteSize: this.#spaceNote });
             if (!space) return;
             this.#root.innerHTML = `<svg class="map-3d" ${this.#drag ? 'data-dragging' : ''} viewBox="${zoomedViewBox(space.viewBox.split(' ').map(Number), this.#zoom)}"
-                data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? '' : liveLayer(first)}</svg>`;
+                data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? '' : liveLayer(first)}</svg>${notesList}`;
             this.#sizeLabels();
         }
         this.#paintLive();

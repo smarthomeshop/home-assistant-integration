@@ -50,12 +50,19 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     state = advice.get("state")
     if state == "unknown":
         return None
-    if state == "aired_enough" and (advice.get("airing") or {}).get("unmeasured"):
+    airing = advice.get("airing") or {}
+    if state == "aired_enough" and (airing.get("unmeasured") or airing.get("timed")):
         return "airing_time_over"
     if state == "aired_enough" and advice.get("airing_reason") == "cooling":
         return "cool_enough"
-    if state == "air" and advice.get("reason") == "cooling" and not advice.get("recommended"):
-        # To cool down while the outdoor temperature is unknown: a hint.
+    if (
+        state == "air"
+        and advice.get("reason") == "cooling"
+        and advice.get("outdoor_temperature") is None
+        and advice.get("minutes") is None
+    ):
+        # To cool down while the outdoor temperature is unknown: a hint, also
+        # while its reminders are paused.
         return "air_when_cooler"
     return state
 

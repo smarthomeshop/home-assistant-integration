@@ -146,6 +146,10 @@ function ceilingMask(rooms, sensors, heightTagSensor) {
 export const sensorMarkerAttributes = (item, index) =>
     `data-sensor-marker="" tabindex="0" role="button" aria-haspopup="dialog" aria-label="${String(index + 1).padStart(2, '0')} · ${devices[item.model].name}"`;
 
+// The smallest a room name or note is shown on screen, in pixels, in the
+// editor and on the Live Home card alike.
+export const MIN_TEXT_PX = 11;
+
 // Splits a room note into the lines that fit a room of this width, so a
 // small room never cuts it off. A number stays with the word after it
 // ("3 min"). Size is the font size in metres.
@@ -183,7 +187,15 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
         const label = room.outline ? roomLabelPosition(room) : null;
         const note = roomNotes?.get(room.haRoom ?? room.id);
         // Notes wrap at the size they are shown at, which grows on a small screen.
-        const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4, noteSize) : [];
+        const noteWidth = (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4;
+        let lines = note?.text ? noteLines(note.text, noteWidth, noteSize) : [];
+        // A note taller than its room, or longer than three lines, says only
+        // what to do; the card and the dashboard say the rest.
+        const tall = count => !label && (1.2 + count * .22) * noteSize / .17 > room.depth - .25;
+        if (note?.short && (tall(lines.length) || lines.length > 3)) {
+            const brief = noteLines(note.short, noteWidth, noteSize);
+            if (brief.length < lines.length) lines = brief;
+        }
         const noteText = y => !lines.length ? ''
             : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(lines[0])}</text>`
             : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${lines.map((line, index) =>

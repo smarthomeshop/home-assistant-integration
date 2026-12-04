@@ -862,15 +862,19 @@ def test_the_buttons_of_a_notification_do_their_work(monkeypatch):
             "type": "airing_finished",
             "room_id": "bedroom",
             "room_name": "Bedroom",
-            # What the room showed, as on every other event.
+            # What the room shows after the change, as on every other event:
+            # the sensors still ask for air.
             "state": "air",
             "reason": "co2",
-            "minutes": 0,
+            "minutes": coordinator.data["bedroom"]["minutes"],
+            # Marked by hand: how long the window was open is not known.
+            "aired_minutes": 0,
             "source": "manual",
             "counted": True,
             "learned": False,
         }
     ]
+    assert coordinator.data["bedroom"]["minutes"] > 0
 
     # A button of another app is none of our business.
     coordinator._notification_action(SimpleNamespace(data={"action": "OTHER"}))
@@ -1146,6 +1150,17 @@ def test_a_thermostat_switched_off_ends_the_heating_season_at_once(monkeypatch):
     # Back on and idle: no old heating is held either.
     coordinator.hass.states.set(State("climate.living", "heat"))
     assert coordinator._hold_heating(False, choice, now + timedelta(minutes=20)) is False
+    # A heat pump switched to cooling or drying cannot heat either.
+    for mode in ("cool", "dry", "fan_only"):
+        coordinator.hass.states.set(State("climate.living", "heat"))
+        assert coordinator._hold_heating(True, choice, now + timedelta(minutes=30)) is True
+        coordinator.hass.states.set(State("climate.living", mode))
+        assert coordinator._hold_heating(False, choice, now + timedelta(minutes=31)) is False, mode
+    # A thermostat that is unavailable for a moment does not end the season.
+    coordinator.hass.states.set(State("climate.living", "heat"))
+    assert coordinator._hold_heating(True, choice, now + timedelta(minutes=40)) is True
+    coordinator.hass.states.set(State("climate.living", "unavailable"))
+    assert coordinator._hold_heating(False, choice, now + timedelta(minutes=41)) is True
 
 
 def _behind_the_bedroom(monkeypatch, bathroom_co2, bedroom_co2, **settings):
@@ -1169,6 +1184,10 @@ def test_one_window_gets_one_request_to_air(monkeypatch):
     titles = [call[2]["title"] for call in coordinator.hass.calls]
     # The bedroom asks to open its window; the bathroom behind it adds nothing.
     assert titles == ["Bedroom: time to air"]
+    # But that one message asks to keep the bathroom door open as well.
+    assert coordinator.hass.calls[0][2]["message"].endswith(
+        "Keep the door to Bathroom open too, so it is aired as well."
+    )
 
 
 def test_a_room_behind_a_fresh_room_still_asks_for_air(monkeypatch):
@@ -1176,6 +1195,25 @@ def test_a_room_behind_a_fresh_room_still_asks_for_air(monkeypatch):
     _update(coordinator)
     titles = [call[2]["title"] for call in coordinator.hass.calls]
     assert titles == ["Bathroom: time to air"]
+
+
+def test_a_room_that_cannot_dry_further_does_not_close_a_shared_window():
+    data, runtime = _shared("airing", "close_window")
+    data["bathroom"]["close_reason"] = "humid"
+    air_runtime._share_windows(data, runtime)
+    # The bedroom still needs fresh air: the window stays open for it.
+    assert data["bedroom"]["state"] == "airing"
+    assert "close_from" not in data["bedroom"]
+    # The bathroom waits for it instead of asking to close the window.
+    assert data["bathroom"]["state"] == "airing"
+    assert data["bathroom"]["close_reason"] is None
+    assert data["bathroom"]["airing"]["waiting_for"] == ["Bedroom"]
+    # Once the bedroom is done too, each says so by itself.
+    data, runtime = _shared("aired_enough", "close_window")
+    data["bathroom"]["close_reason"] = "humid"
+    air_runtime._share_windows(data, runtime)
+    assert data["bedroom"]["state"] == "aired_enough"
+    assert (data["bathroom"]["state"], data["bathroom"]["close_reason"]) == ("close_window", "humid")
 
 
 def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():

@@ -147,29 +147,81 @@ export function paintSpace(plan, camera, selected, {
     // it stays readable when a person walks behind the name.
     const labels = plan.rooms.map(room => {
         const note = roomNotes?.get(room.haRoom ?? room.id);
-        const named = Math.min(room.width, room.depth) >= 2;
-        if (!named && !note?.text) return '';
-        const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named ? .68 : .5) });
-        const [x, y] = project([label.x, label.y]);
-        const name = named
-            ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>` : '';
-        if (!note?.text) return name;
-        // A long note wraps onto more lines at the size it is shown at, as wide
-        // as the floor is on screen around its middle (a room seen at an angle
-        // is wider there than its narrowest wall); in a small room the lines
-        // sit around its middle.
-        const lines = noteLines(note.text, Math.max(Math.min(room.width, room.depth) * 1.1, floorWidthAt(room, [x, y]) * .9), noteSize);
-        // A room too small for its name label still names itself on the first
-        // line, so the note cannot be read as being about the room next door.
-        const title = named || !room.name ? '' : room.name.length > 14 ? room.name.slice(0, 13) + '...' : room.name;
+        const big = Math.min(room.width, room.depth) >= 2;
+        if (!big && !note?.text) return '';
+        // The name of a big room sits a little toward its front; a small room,
+        // or a note that needs the room, sits around its middle.
+        const place = named => {
+            const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named ? .68 : .5) });
+            return project([label.x, label.y]);
+        };
+        const nameLabel = ([x, y]) => `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>`;
+        if (!note?.text) return nameLabel(place(true));
+        // How a note sits: under the name label, or around the middle of the
+        // room with the name as its first line, so the note cannot be read as
+        // being about the room next door.
+        const arrange = (named, text, bare = false) => {
+            const [x, y] = place(named);
+            const title = named || bare || !room.name ? '' : room.name.length > 14 ? room.name.slice(0, 13) + '...' : room.name;
+            // Where the first row sits, in lines below the point: a note alone
+            // is centred on its letters, so it uses the widest part of the
+            // floor.
+            const first = count => named ? 1.6 : -((title ? 1 : 0) + count - 1) * .58 + (bare ? .35 : 0);
+            // Where the baseline of each note line sits on screen.
+            const baselines = count => Array.from({ length: count }, (_, index) => y + (first(count) + (index + (title ? 1 : 0)) * 1.15) * noteSize);
+            // How far the widest line runs past the floor under it, measured
+            // from the top of its capitals to its baseline: a room seen at an
+            // angle is wider around its middle than its narrowest wall, and
+            // narrower toward its corners. Zero or less fits.
+            const spill = lines => Math.max(...baselines(lines.length).map((baseline, index) => lines[index].length * noteSize * .56
+                - .9 * Math.min(floorWidthAt(room, [x, baseline - .7 * noteSize]), floorWidthAt(room, [x, baseline])), 0));
+            // A long note wraps onto more lines at the size it is shown at. Of
+            // every way to wrap it, the one that spills least, and of those the
+            // one with the fewest lines. A note alone stays a line or two
+            // across the middle of the room, never a column of single words.
+            const fit = text => {
+                let best = null;
+                for (let chars = Math.max(8, String(text).length); chars >= 8; chars--) {
+                    const lines = noteLines(text, (chars + .5) * noteSize * .56, noteSize);
+                    if (bare && lines.length > 2) break;
+                    const over = spill(lines);
+                    if (!best || over < best.over - 1e-6) best = { lines, over };
+                    if (over <= 0) break;
+                }
+                return best;
+            };
+            const { lines, over } = fit(text);
+            return { named, bare, x, y, title, lines, over, rows: lines.length + (title ? 1 : 0), first: +first(lines.length).toFixed(2) };
+        };
+        // Under the name the floor narrows toward the front corner of the
+        // room, so a big room may also hold the note around its middle, where
+        // it is widest. The whole note on the fewest lines that fit wins, under
+        // the name when that is as good. When it fits nowhere on three lines,
+        // the note says only what to do; the card and the dashboard say the
+        // rest. A room too small for its name and the note together, like a
+        // toilet on a small card, shows the note alone in its middle, the way
+        // it shows no name without a note. When nothing fits, the layout that
+        // spills least is used; a note alone only when it runs past the floor
+        // by about a letter on each side at most, so it reads as a line across
+        // the middle of the room rather than a column of single words.
+        const spots = big ? [true, false] : [false];
+        const texts = note.short ? [note.text, note.short] : [note.text];
+        const candidates = [...texts.map(text => spots.map(named => arrange(named, text))),
+            ...(big ? [] : texts.map(text => [arrange(false, text, true)]))];
+        const fits = candidate => candidate.over <= 1e-6 && candidate.lines.length <= 3;
+        const fewest = list => list.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
+        const fitting = candidates.map(list => list.filter(fits)).find(list => list.length);
+        const layout = fitting ? fewest(fitting) : candidates.flat().filter(candidate => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) =>
+            candidate.over < best.over - 1e-6 || (Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows) ? candidate : best);
+        const { named, x, y, title, lines, first } = layout;
+        const name = named ? nameLabel([x, y]) : '';
         const tone = escapeText(note.tone ?? '');
         if (lines.length === 1 && !title) {
-            return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named ? '1.6em' : '0'}">${escapeText(lines[0])}</text>`;
+            return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
         }
         const rows = title ? [title, ...lines] : lines;
-        const first = named ? '1.6em' : `${-(rows.length - 1) * .58}em`;
         return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) =>
-            `<tspan x="${x}" dy="${index ? '1.15em' : first}"${title && !index ? ' class="fp-space-note-name"' : ''}>${escapeText(line)}</tspan>`).join('')}</text>`;
+            `<tspan x="${x}" dy="${index ? '1.15em' : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ''}>${escapeText(line)}</tspan>`).join('')}</text>`;
     });
     const markers = plan.sensors.map((item, index) => {
         const { mount } = devices[item.model];

@@ -107,7 +107,7 @@ def test_a_full_airing_with_a_window_sensor():
     last = 420 + (1500 - 420) * math.exp(-9 / 5)
     assert room.step(window_open=False, co2=last) == ["airing_finished"]
     finished = room.events[-1]
-    assert finished["minutes"] == 9
+    assert finished["aired_minutes"] == 9
     assert finished["learned"]["tracer"] == "co2"
     assert room.result["airing"] is None
     assert room.result["last_aired"] == room.now.isoformat()
@@ -175,7 +175,7 @@ def test_an_airing_is_noticed_without_a_window_sensor():
     assert room.result["model"]["exchange_samples"] == 1
     # The minutes it took to notice the closed window are not part of it.
     finished = room.events[-1]
-    assert finished["minutes"] == 7
+    assert finished["aired_minutes"] == 7
     assert finished["learned"]["time_constant"] == pytest.approx(4, abs=0.1)
     assert room.result["last_aired"] < room.now.isoformat()
 
@@ -394,7 +394,7 @@ def test_an_airing_can_be_ended_by_hand():
     assert state["airings_today"] == 0
     assert state["last_aired"] is None
     assert events == [
-        {"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False, "learned": False}
+        {"type": "airing_finished", "aired_minutes": 0, "source": "manual", "counted": False, "learned": False}
     ]
 
     # Nothing going on: nothing to end.
@@ -506,8 +506,8 @@ def test_the_next_airing_after_warming_up_counts_what_is_still_cooled():
 
 def test_the_mould_risk_follows_the_humidity_of_the_day():
     room = Room(humidity=55.0, heating=True)
-    for _ in range(12):
-        room.step(60)
+    for _ in range(72):
+        room.step(10)
     calm = room.result["mould_level"]
     # A shower: the humidity peaks, the risk of the day hardly moves.
     room.step(humidity=85.0)
@@ -577,12 +577,16 @@ def test_co2_around_the_limit_asks_for_air_once():
 def test_a_co2_sensor_that_misses_readings_does_not_make_the_room_fresh():
     room = Room(co2=1400.0, occupied=True)
     assert room.step() == ["airing_recommended"]
+    assert room.result["co2_held"] is False
     for _ in range(8):
         assert room.step(co2=None) == []
         assert room.result["recommended"] is True
         assert room.result["co2"] == 1400
+        # The sensor's own last reading, said as such and not as an estimate.
+        assert room.result["co2_held"] is True
     # Quiet for longer: estimated on from the last reading, not from fresh air.
     room.step(5, co2=None)
+    assert room.result["co2_held"] is False
     assert room.result["co2_estimated"] is True
     assert room.result["co2"] > 1300
     assert room.result["recommended"] is True
@@ -594,16 +598,33 @@ def test_the_day_humidity_is_a_plain_mean_until_a_day_is_known():
 
     room = Room(humidity=50.0)
     room.step()
-    for _ in range(4):
-        room.step(60, humidity=50.0)
+    for _ in range(24):
+        room.step(10, humidity=50.0)
     # Too few hours for a mould risk.
     assert room.result["day_hours"] is None
     assert room.result["mould_level"] is None
-    for _ in range(4):
-        room.step(60, humidity=70.0)
+    for _ in range(24):
+        room.step(10, humidity=70.0)
     mean = (absolute_humidity(20.0, 50.0) + absolute_humidity(20.0, 70.0)) / 2
     assert room.state["day_humidity"]["value"] == pytest.approx(mean, rel=1e-6)
     assert room.result["day_hours"] == 8
+
+
+def test_hours_without_readings_do_not_count_for_the_day_humidity():
+    from custom_components.smarthomeshop.air_physics import absolute_humidity
+
+    room = Room(humidity=50.0)
+    room.step()
+    for _ in range(12):
+        room.step(10, humidity=50.0)
+    # Six hours without a reading, then a shower when it comes back.
+    room.step(6 * 60, humidity=85.0)
+    # Two hours of readings plus a quarter of an hour for the gap, not eight.
+    assert room.state["day_humidity"]["observed"] == pytest.approx(135)
+    assert room.result["mould_level"] is None
+    # The shower weighs for that quarter of an hour, not for six hours.
+    expected = absolute_humidity(20.0, 50.0) + (absolute_humidity(20.0, 85.0) - absolute_humidity(20.0, 50.0)) * 15 / 135
+    assert room.state["day_humidity"]["value"] == pytest.approx(expected, rel=1e-6)
 
 
 def test_a_day_average_kept_from_before_counts_as_a_whole_day():
@@ -611,4 +632,13 @@ def test_a_day_average_kept_from_before_counts_as_a_whole_day():
     room.state["day_humidity"] = {"value": 9.0, "at": START.isoformat()}
     room.step()
     assert room.result["day_hours"] == 24
-    assert room.state["day_humidity"]["since"]
+    assert room.state["day_humidity"]["observed"] == 24 * 60
+    # A record that knew when it began counts the time since then.
+    room = Room(humidity=55.0)
+    room.state["day_humidity"] = {
+        "value": 9.0,
+        "at": START.isoformat(),
+        "since": (START - timedelta(hours=7)).isoformat(),
+    }
+    room.step()
+    assert room.result["day_hours"] == 7

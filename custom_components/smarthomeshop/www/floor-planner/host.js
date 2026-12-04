@@ -2394,43 +2394,47 @@ function roomNote(advice, plan, text, now) {
   const airing = advice.airing;
   const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
   const many = (plan?.route_windows ?? 1) > 1 ? "Many" : "";
-  const closeLine = (own, through) => rooms ? fill(text[through + many], { rooms }) : own;
+  const note = (template2, tone, values = {}) => {
+    const cut = template2.indexOf(", ");
+    return cut > 0 ? { text: fill(template2, values), tone, short: fill(template2.slice(0, cut), values) } : { text: fill(template2, values), tone };
+  };
+  const closeNote = (own, through, tone) => rooms ? note(text[through + many], tone, { rooms }) : note(own, tone);
   switch (advice.state) {
     case "air":
     case "air_briefly": {
-      if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       const later = advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null;
-      if (later && !plan?.route_missing) return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: "info" };
+      if (later && !plan?.route_missing) return rooms ? note(text.laterVia, "info", { rooms }) : note(text.later, "info");
+      if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
       const tone = advice.state === "air" ? "urgent" : "warn";
-      if (plan?.route_missing) return { text: text.noWindow, tone };
-      if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
-      if (advice.minutes == null) return { text: text.airOpen, tone };
-      return { text: fill(advice.state === "air" ? text.air : text.brief, { minutes: advice.minutes }), tone };
+      if (plan?.route_missing) return note(text.noWindow, tone);
+      if (rooms) return note(advice.minutes == null ? text.viaOpen : text.via, tone, { rooms, minutes: advice.minutes });
+      if (advice.minutes == null) return note(text.airOpen, tone);
+      return note(advice.state === "air" ? text.air : text.brief, tone, { minutes: advice.minutes });
     }
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
-        const held = airing.unmeasured ? text.heldTime : advice.airing_reason === "cooling" ? text.heldCool : text.held;
-        return { text: fill(held, { rooms: airing.waiting_for.join(", ") }), tone: "active" };
+        const held = airing.unmeasured || airing.timed ? text.heldTime : advice.airing_reason === "cooling" ? text.heldCool : text.held;
+        return note(held, "active", { rooms: airing.waiting_for.join(", ") });
       }
-      if (airing?.extended) return { text: text.more, tone: "active" };
-      return { text: airing?.planned_minutes ? fill(text.airing, { elapsed, planned: airing.planned_minutes }) : fill(text.airingOpen, { elapsed }), tone: "active" };
+      if (airing?.extended) return note(text.more, "active");
+      return airing?.planned_minutes ? note(text.airing, "active", { elapsed, planned: airing.planned_minutes }) : note(text.airingOpen, "active", { elapsed });
     }
     case "aired_enough":
-      if (airing?.unmeasured) return { text: closeLine(text.timeUp, "timeUpVia"), tone: "info" };
-      if (advice.airing_reason === "cooling") return { text: closeLine(text.cool, "coolVia"), tone: "good" };
-      return { text: closeLine(text.enough, "enoughVia"), tone: "good" };
+      if (airing?.unmeasured || airing?.timed) return closeNote(text.timeUp, "timeUpVia", "info");
+      if (advice.airing_reason === "cooling") return closeNote(text.cool, "coolVia", "good");
+      return closeNote(text.enough, "enoughVia", "good");
     case "close_window":
-      if (advice.close_reason === "limit") return { text: closeLine(text.timeToClose, "timeToCloseVia"), tone: "warn" };
-      if (advice.close_reason === "humid") return { text: closeLine(many ? text.humidMany : text.humid, "humidVia"), tone: "warn" };
-      return { text: closeLine(many ? text.closeMany : text.close, "closeVia"), tone: "urgent" };
+      if (advice.close_reason === "limit") return closeNote(text.timeToClose, "timeToCloseVia", "warn");
+      if (advice.close_reason === "humid") return closeNote(many ? text.humidMany : text.humid, "humidVia", "warn");
+      return closeNote(many ? text.closeMany : text.close, "closeVia", "urgent");
     case "keep_closed":
-      return { text: text.keepClosed, tone: "info" };
+      return note(text.keepClosed, "info");
     case "wait":
-      return { text: advice.outdoor_humidity_assumed ? text.waitUnknown : text.wait, tone: "info" };
+      return note(advice.outdoor_humidity_assumed ? text.waitUnknown : text.wait, "info");
     case "warming_up":
-      return { text: advice.warm_up_minutes ? fill(text.warm, { minutes: advice.warm_up_minutes }) : text.warmOpen, tone: "info" };
+      return advice.warm_up_minutes ? note(text.warm, "info", { minutes: advice.warm_up_minutes }) : note(text.warmOpen, "info");
     default:
       return null;
   }

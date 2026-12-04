@@ -1281,7 +1281,13 @@ function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { mea
     const measures2 = room.outline ? `${number4.format(roomArea(room))} m²` : `${number4.format(room.width)} × ${number4.format(room.depth)} m`;
     const label = room.outline ? roomLabelPosition(room) : null;
     const note = roomNotes2?.get(room.haRoom ?? room.id);
-    const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - 0.4, noteSize) : [];
+    const noteWidth = (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - 0.4;
+    let lines = note?.text ? noteLines(note.text, noteWidth, noteSize) : [];
+    const tall3 = (count) => !label && (1.2 + count * 0.22) * noteSize / 0.17 > room.depth - 0.25;
+    if (note?.short && (tall3(lines.length) || lines.length > 3)) {
+      const brief = noteLines(note.short, noteWidth, noteSize);
+      if (brief.length < lines.length) lines = brief;
+    }
     const noteText = (y) => !lines.length ? "" : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(lines[0])}</text>` : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${lines.map((line, index) => `<tspan x="0" dy="${index ? "1.2em" : "0"}">${escapeText(line)}</tspan>`).join("")}</text>`;
     const name = room.name.length > 24 && label ? room.name.slice(0, 23) + "..." : room.name;
     return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
@@ -1340,7 +1346,7 @@ function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { mea
   const zones = (plan2.zones ?? []).map((item) => paintZone(item, (point3) => point3, selected2 === item.id)).join("");
   return `<defs>${clips}${slopeMask}<marker id="fp-slope-tip" markerWidth="4" markerHeight="4" refX="3" refY="2" orient="auto"><path d="M0 0L4 2 0 4Z" fill="#b4baff"/></marker></defs>${rooms}${furniture}${ranges}${zones}${ceilingLayer}${walls}${outline}${doors}${openings}${dimensions2}${roomLabels}${sensors}`;
 }
-var escapeText, rectangle2, heightTag, roomLabelPosition, sensorMarkerAttributes;
+var escapeText, rectangle2, heightTag, roomLabelPosition, sensorMarkerAttributes, MIN_TEXT_PX;
 var init_floor_planner_drawing = __esm({
   "src/js/floor-planner-drawing.mjs"() {
     init_floor_planner_furniture();
@@ -1360,6 +1366,7 @@ var init_floor_planner_drawing = __esm({
     heightTag = { x: 0.27, y: -0.48, width: 0.8, height: 0.27 };
     roomLabelPosition = (room) => roomInteriorPoint(room, { x: room.x + room.width * 0.32, y: room.y + room.depth * 0.22 });
     sensorMarkerAttributes = (item, index) => `data-sensor-marker="" tabindex="0" role="button" aria-haspopup="dialog" aria-label="${String(index + 1).padStart(2, "0")} · ${devices[item.model].name}"`;
+    MIN_TEXT_PX = 11;
   }
 });
 
@@ -2516,21 +2523,52 @@ function paintSpace(plan2, camera3, selected2, {
   };
   const labels = plan2.rooms.map((room) => {
     const note = roomNotes2?.get(room.haRoom ?? room.id);
-    const named2 = Math.min(room.width, room.depth) >= 2;
-    if (!named2 && !note?.text) return "";
-    const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named2 ? 0.68 : 0.5) });
-    const [x, y] = project([label.x, label.y]);
-    const name = named2 ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>` : "";
-    if (!note?.text) return name;
-    const lines = noteLines(note.text, Math.max(Math.min(room.width, room.depth) * 1.1, floorWidthAt(room, [x, y]) * 0.9), noteSize);
-    const title = named2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
+    const big = Math.min(room.width, room.depth) >= 2;
+    if (!big && !note?.text) return "";
+    const place = (named3) => {
+      const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named3 ? 0.68 : 0.5) });
+      return project([label.x, label.y]);
+    };
+    const nameLabel = ([x2, y2]) => `<text class="fp-space-room-label" x="${x2}" y="${y2}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
+    if (!note?.text) return nameLabel(place(true));
+    const arrange = (named3, text2, bare = false) => {
+      const [x2, y2] = place(named3);
+      const title2 = named3 || bare || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
+      const first2 = (count) => named3 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare ? 0.35 : 0);
+      const baselines = (count) => Array.from({ length: count }, (_, index) => y2 + (first2(count) + (index + (title2 ? 1 : 0)) * 1.15) * noteSize);
+      const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => lines3[index].length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline])), 0));
+      const fit2 = (text3) => {
+        let best = null;
+        for (let chars = Math.max(8, String(text3).length); chars >= 8; chars--) {
+          const lines3 = noteLines(text3, (chars + 0.5) * noteSize * 0.56, noteSize);
+          if (bare && lines3.length > 2) break;
+          const over2 = spill(lines3);
+          if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
+          if (over2 <= 0) break;
+        }
+        return best;
+      };
+      const { lines: lines2, over } = fit2(text2);
+      return { named: named3, bare, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
+    };
+    const spots = big ? [true, false] : [false];
+    const texts = note.short ? [note.text, note.short] : [note.text];
+    const candidates = [
+      ...texts.map((text2) => spots.map((named3) => arrange(named3, text2))),
+      ...big ? [] : texts.map((text2) => [arrange(false, text2, true)])
+    ];
+    const fits = (candidate) => candidate.over <= 1e-6 && candidate.lines.length <= 3;
+    const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
+    const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
+    const layout2 = fitting ? fewest(fitting) : candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
+    const { named: named2, x, y, title, lines, first } = layout2;
+    const name = named2 ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
     if (lines.length === 1 && !title) {
-      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named2 ? "1.6em" : "0"}">${escapeText(lines[0])}</text>`;
+      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
     }
     const rows = title ? [title, ...lines] : lines;
-    const first = named2 ? "1.6em" : `${-(rows.length - 1) * 0.58}em`;
-    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : first}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];
@@ -10017,8 +10055,8 @@ function sizeSpaceLabels() {
   const pixelsPerUnit = Math.min(space.clientWidth / width, space.clientHeight / height);
   if (!(pixelsPerUnit > 0)) return;
   detailedSpacePeople = pixelsPerUnit >= 50;
-  space.style.setProperty("--fp-space-label", `${Math.max(0.27, 9 / pixelsPerUnit)}px`);
-  const note = Math.max(0.27 * 0.9, 9 / pixelsPerUnit);
+  space.style.setProperty("--fp-space-label", `${Math.max(0.27, MIN_TEXT_PX / pixelsPerUnit)}px`);
+  const note = Math.max(0.27 * 0.9, MIN_TEXT_PX / pixelsPerUnit);
   space.style.setProperty("--fp-space-note", `${note}px`);
   space.style.setProperty("--fp-space-pin", `${Math.max(0.29, 8 / pixelsPerUnit)}px`);
   space.style.setProperty("--fp-space-number", `${Math.max(0.19, 8 / pixelsPerUnit)}px`);
@@ -10120,9 +10158,9 @@ function updateView() {
   const grid = element("fp-grid-plane");
   Object.entries(view2).forEach(([key, value]) => grid.setAttribute(key, value));
   const pixelsPerMetre = height / camera2.height;
-  canvas.style.setProperty("--fp-label-size", `${Math.max(0.238, 11 / pixelsPerMetre)}px`);
-  canvas.style.setProperty("--fp-room-size", `${Math.max(0.17, 9 / pixelsPerMetre)}px`);
-  sizeRoomNotes(Math.max(0.17, 9 / pixelsPerMetre));
+  canvas.style.setProperty("--fp-label-size", `${Math.max(0.238, MIN_TEXT_PX / pixelsPerMetre)}px`);
+  canvas.style.setProperty("--fp-room-size", `${Math.max(0.17, MIN_TEXT_PX / pixelsPerMetre)}px`);
+  sizeRoomNotes(Math.max(0.17, MIN_TEXT_PX / pixelsPerMetre));
   canvas.style.setProperty("--fp-corner-radius", `${4.2 / pixelsPerMetre}px`);
   canvas.style.setProperty("--fp-draft-size", `${13 / pixelsPerMetre}px`);
   const scale3 = element("fp-scale");

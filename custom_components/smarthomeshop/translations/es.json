@@ -210,7 +210,7 @@
           "airing_time_over": "Tiempo de ventilación cumplido",
           "close_window": "Cerrar la ventana",
           "warming_up": "Calentándose tras ventilar",
-          "cool_enough": "Bastante fresco",
+          "cool_enough": "Ya hace fresco",
           "air_when_cooler": "Ventilar cuando haga más fresco fuera"
         }
       },
@@ -322,11 +322,11 @@
     },
     "mark_room_aired": {
       "name": "Marcar habitación como ventilada",
-      "description": "Registra que una habitación se ha ventilado y termina una ventilación en curso. Mientras un contacto de ventana indique que la ventana sigue abierta, no se registra nada: esa ventilación cuenta sola en cuanto se cierre la ventana.",
+      "description": "Registra que una o más habitaciones se han ventilado y termina la ventilación en curso en ellas. Una habitación cuyo contacto de ventana todavía indique que la ventana está abierta se queda como está: esa ventilación cuenta sola en cuanto se cierre la ventana.",
       "fields": {
         "device_id": {
-          "name": "Habitación",
-          "description": "La habitación de SmartHomeShop que se ha ventilado."
+          "name": "Habitaciones",
+          "description": "Las habitaciones de SmartHomeShop que se han ventilado. Elige una o varias."
         },
         "room_id": {
           "name": "ID de la habitación",

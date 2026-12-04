@@ -13,6 +13,7 @@ import {
   airReplacedPercent,
   airSnoozed,
   airUrgency,
+  HUMIDITY_REQUEST_POINTS,
 } from '../src/utils/air-advice-view.ts';
 import { readFileSync } from 'node:fs';
 import { PANEL_TRANSLATIONS, panelText } from '../src/utils/panel-translations.ts';
@@ -98,8 +99,8 @@ test('the headline tells what to do', () => {
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'cooled' }), window)[0], 'The room has cooled down. Close the window to keep the warmth in.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'heat' }), window)[0], 'It is warmer outside than inside now. Close the window to keep the heat out.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), window)[0], 'The heating is on and the window has been open for a long time. Close it to keep the warmth in.');
-  assert.equal(airHeadline(null, null)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
-  assert.equal(airHeadline(advice({ state: 'unknown', available: false }), window)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
+  assert.equal(airHeadline(null, null)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
+  assert.equal(airHeadline(advice({ state: 'unknown', available: false }), window)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
 });
 
 test('the headline asks for every window the time counts on and names the doors', () => {
@@ -306,6 +307,7 @@ test('every sentence is translated in every language', () => {
     collect(airReason(advice({ reason })));
     collect(airReason(advice({ reason, day_hours: 8 })));
     collect(airReason(advice({ reason, co2_estimated: true })));
+    collect(airReason(advice({ reason, co2_estimated: true, co2_held: true })));
     collect(airReason(advice({ reason, outdoor_temperature: null })));
   }
   for (const effect of ['dries', 'neutral', 'moistens']) {
@@ -492,6 +494,38 @@ test('the mould reason says how many hours it is based on until a day is known',
 
 test('a room without measurements asks only an administrator to check its sensors', () => {
   const missing = advice({ state: 'unknown', available: false });
-  assert.equal(airHeadline(missing, window, true)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
-  assert.equal(airHeadline(missing, window, false)[0], 'No measurements from this room right now. Somebody who manages Home Assistant can check its sensors.');
+  // Only the room's own SmartHomeShop sensors give it readings.
+  assert.equal(airHeadline(missing, window, true)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
+  // The same word for that person as everywhere else on the page.
+  assert.equal(airHeadline(missing, window, false)[0], 'No measurements from this room right now. An administrator can check its sensors.');
+});
+
+test('an airing ended by the clock never claims the room is dry', () => {
+  // Without the outdoor humidity a humid room has no target to check.
+  const timed = advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, timed: true } });
+  assert.deepEqual(airBadge(timed, NOW), { label: 'Time is up', tone: 'info' });
+  assert.equal(airHeadline(timed, window)[0], 'The planned airing time is over. You can close the window.');
+  const held = advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, timed: true, waiting_for: ['Bathroom'] } });
+  assert.equal(airHeadline(held, window)[0], 'The planned time is over here. Keep the window open a little longer for {rooms}.');
+});
+
+test('a CO2 reading kept while the sensor is quiet is said as the last reading', () => {
+  assert.deepEqual(airReason(advice({ co2: 1240, co2_estimated: true, co2_held: true })), ['CO2 was {value} ppm at the last reading.', { value: 1240 }]);
+  assert.equal(airReason(advice({ co2: 1240, co2_estimated: true }))[0], 'CO2 is estimated at {value} ppm from how long the room is in use.');
+});
+
+test('a pause does not hide the hint to air once it is cooler outside', () => {
+  const hint = advice({ recommended: false, reason: 'cooling', minutes: null, outdoor_temperature: null, temperature: 27, snoozed_until: '2026-01-10T15:00:00Z' });
+  assert.equal(airSnoozed(hint, NOW), false);
+  assert.deepEqual(airBadge(hint, NOW), { label: 'Air when cooler outside', tone: 'info' });
+  // A real request that is paused still says so.
+  assert.equal(airSnoozed(advice({ snoozed_until: '2026-01-10T15:00:00Z' }), NOW), true);
+});
+
+test('the humidity help names the level at which a room asks for air', () => {
+  // The humidity score reaches the action need this many points above the setting.
+  const source = readFileSync(new URL('../../air_advice.py', import.meta.url), 'utf8');
+  const anchors = source.match(/settings\.humidity_target,\s*settings\.humidity_target \+ (\d+),/);
+  assert.ok(anchors, 'humidity anchors not found');
+  assert.equal(Number(anchors[1]), HUMIDITY_REQUEST_POINTS);
 });

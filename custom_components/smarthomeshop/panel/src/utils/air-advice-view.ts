@@ -17,6 +17,8 @@ export interface AirAiring {
   cooled: number | null;
   /** A reading the airing is judged by stopped coming: it ends on time alone. */
   unmeasured?: boolean;
+  /** Ended by the clock: without the outdoor humidity, nothing says the room is dry. */
+  timed?: boolean;
   /** Fresh here, but the shared window stays open for these rooms. */
   waiting_for?: string[];
 }
@@ -44,6 +46,8 @@ export interface AirAdvice {
   humidity: number | null;
   co2: number | null;
   co2_estimated: boolean;
+  /** The CO2 sensor is quiet for a moment: this is its last reading. */
+  co2_held?: boolean;
   outdoor_temperature: number | null;
   /** True or false from a window contact, null when none reports. */
   window_open?: boolean | null;
@@ -78,6 +82,12 @@ export interface AirRoute {
 }
 
 export type AirTone = 'good' | 'warn' | 'urgent' | 'info' | 'active' | 'muted';
+
+/**
+ * How far above the highest comfortable humidity a room asks to be aired, in
+ * percentage points: the humidity score reaches the action need there.
+ */
+export const HUMIDITY_REQUEST_POINTS = 8;
 export type AirPhrase = [source: string, variables?: Record<string, string | number>];
 
 const ADVISING = ['air', 'air_briefly'];
@@ -92,7 +102,9 @@ export const airPaused = (advice: AirAdvice, now: number): boolean => {
 
 /** Tell whether a pause is holding back a request to air right now. */
 export const airSnoozed = (advice: AirAdvice, now: number): boolean =>
-  ADVISING.includes(advice.state) && airPaused(advice, now);
+  // A hint for once it is cooler outside sends no reminders, so a pause
+  // holds nothing back there.
+  ADVISING.includes(advice.state) && !airWhenCooler(advice) && airPaused(advice, now);
 
 /** The order of the cards: what asks for something first. */
 const URGENCY = ['close_window', 'aired_enough', 'air', 'air_briefly', 'airing', 'warming_up', 'wait', 'keep_closed', 'ok'];
@@ -132,8 +144,9 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
     case 'airing':
       return { label: 'Airing', tone: 'active' };
     case 'aired_enough':
-      // A sensor went quiet: the clock ended it, nothing says the air is fresh.
-      if (advice.airing?.unmeasured) return { label: 'Time is up', tone: 'info' };
+      // The clock ended it, so nothing says the air is fresh: a sensor went
+      // quiet, or the outdoor humidity is unknown.
+      if (advice.airing?.unmeasured || advice.airing?.timed) return { label: 'Time is up', tone: 'info' };
       return advice.airing_reason === 'cooling'
         ? { label: 'Cool enough', tone: 'good' }
         : { label: 'Aired enough', tone: 'good' };
@@ -243,7 +256,7 @@ const airingHeadline = (airing: AirAiring, reason: string | null = null): AirPhr
   if (airing.waiting_for?.length) {
     const rooms = joinNames(airing.waiting_for);
     // Only what is known about this room: by the clock, cool, or fresh.
-    if (airing.unmeasured) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
+    if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (reason === 'cooling') return ['This room is cool enough. Keep the window open a little longer for {rooms}.', { rooms }];
     return ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms }];
   }
@@ -271,8 +284,8 @@ const airingHeadline = (airing: AirAiring, reason: string | null = null): AirPhr
 export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true): AirPhrase => {
   if (!advice || !advice.available && !advice.airing) {
     return admin
-      ? ['No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.']
-      : ['No measurements from this room right now. Somebody who manages Home Assistant can check its sensors.'];
+      ? ['No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.']
+      : ['No measurements from this room right now. An administrator can check its sensors.'];
   }
   const via = route && !route.has_window && route.via_names.length ? joinNames(route.via_names) : '';
   // The advised time counts on every window that opens, so ask for all of them.
@@ -319,7 +332,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'airing':
       return advice.airing ? airingHeadline(advice.airing, advice.airing_reason ?? null) : ['The window is open.'];
     case 'aired_enough':
-      if (advice.airing?.unmeasured) return closing('unmeasured', windows, via);
+      if (advice.airing?.unmeasured || advice.airing?.timed) return closing('unmeasured', windows, via);
       return closing(advice.airing_reason === 'cooling' ? 'cool' : 'enough', windows, via);
     case 'warming_up': {
       const minutes = advice.warm_up_minutes;
@@ -335,7 +348,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'ok':
       return ['No need to air right now.'];
     default:
-      return ['No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.'];
+      return ['No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.'];
   }
 };
 
@@ -349,6 +362,8 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
   switch (advice.reason) {
     case 'co2':
       if (advice.co2 == null) return null;
+      // Held for a few minutes while the sensor is quiet: a reading, not a guess.
+      if (advice.co2_held) return ['CO2 was {value} ppm at the last reading.', { value: advice.co2 }];
       return advice.co2_estimated
         ? ['CO2 is estimated at {value} ppm from how long the room is in use.', { value: advice.co2 }]
         : ['CO2 is {value} ppm.', { value: advice.co2 }];

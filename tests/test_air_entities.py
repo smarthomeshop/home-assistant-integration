@@ -30,7 +30,12 @@ def test_every_advice_state_has_a_name_and_an_icon():
 
 def test_cooling_says_cool_enough_and_a_hint_is_no_request():
     assert _advice_value({"state": "aired_enough", "airing_reason": "cooling", "airing": {}}) == "cool_enough"
-    hint = {"state": "air", "reason": "cooling", "recommended": False}
+    hint = {"state": "air", "reason": "cooling", "recommended": False, "outdoor_temperature": None, "minutes": None}
     assert _advice_value(hint) == "air_when_cooler"
-    assert _advice_value({**hint, "recommended": True}) == "air"
+    # A cooling request that is paused is still a request, not the hint.
+    paused = {**hint, "outdoor_temperature": 18.0, "snoozed_until": "2026-12-04T20:00:00+00:00"}
+    assert _advice_value(paused) == "air"
+    assert _advice_value({**hint, "recommended": True, "outdoor_temperature": 18.0}) == "air"
+    # An airing the clock ended because the outdoor air is unknown.
+    assert _advice_value({"state": "aired_enough", "airing": {"timed": True}}) == "airing_time_over"
 

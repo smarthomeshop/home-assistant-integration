@@ -5,7 +5,7 @@ import {
     blankPlan, canAimSensor, ceilingCoverageStatus, ceilingReferenceRange, contains, demoPlan, devices, floorFinishes, guidePlanForRoom, hasMotionSensor, installationFor, installationsFor,
     newId, radarNames, radarsFor, readDemo, roomForDevice, sameSensorPlacement, sensorPan, sensorTilt, snap, validPlan, wallColors, zoneTypes,
 } from './floor-planner-model.mjs';
-import { escapeText, paintFurniture, paintPlacementPreview, paintPlan } from './floor-planner-drawing.mjs';
+import { escapeText, MIN_TEXT_PX, paintFurniture, paintPlacementPreview, paintPlan } from './floor-planner-drawing.mjs';
 import {
     defaultWindowSill, edgePosition, maxRoomCorners, outlineBounds, polygonEdges, roomArea, roomContains, roomCorners, roomInteriorPoint, roomRayEnd,
     roomWallEdges,
@@ -3650,9 +3650,10 @@ function sizeSpaceLabels() {
     const pixelsPerUnit = Math.min(space.clientWidth / width, space.clientHeight / height);
     if (!(pixelsPerUnit > 0)) return;
     detailedSpacePeople = pixelsPerUnit >= 50;
-    space.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
-    // Air advice notes: a little smaller than names, never below 9 pixels.
-    const note = Math.max(.27 * .9, 9 / pixelsPerUnit);
+    space.style.setProperty('--fp-space-label', `${Math.max(.27, MIN_TEXT_PX / pixelsPerUnit)}px`);
+    // Air advice notes: a little smaller than names, never below the same
+    // pixel size as on the Live Home card.
+    const note = Math.max(.27 * .9, MIN_TEXT_PX / pixelsPerUnit);
     space.style.setProperty('--fp-space-note', `${note}px`);
     space.style.setProperty('--fp-space-pin', `${Math.max(.29, 8 / pixelsPerUnit)}px`);
     space.style.setProperty('--fp-space-number', `${Math.max(.19, 8 / pixelsPerUnit)}px`);
@@ -3842,9 +3843,9 @@ function updateView() {
     const grid = element('fp-grid-plane');
     Object.entries(view).forEach(([key, value]) => grid.setAttribute(key, value));
     const pixelsPerMetre = height / camera.height;
-    canvas.style.setProperty('--fp-label-size', `${Math.max(.238, 11 / pixelsPerMetre)}px`);
-    canvas.style.setProperty('--fp-room-size', `${Math.max(.17, 9 / pixelsPerMetre)}px`);
-    sizeRoomNotes(Math.max(.17, 9 / pixelsPerMetre));
+    canvas.style.setProperty('--fp-label-size', `${Math.max(.238, MIN_TEXT_PX / pixelsPerMetre)}px`);
+    canvas.style.setProperty('--fp-room-size', `${Math.max(.17, MIN_TEXT_PX / pixelsPerMetre)}px`);
+    sizeRoomNotes(Math.max(.17, MIN_TEXT_PX / pixelsPerMetre));
     canvas.style.setProperty('--fp-corner-radius', `${4.2 / pixelsPerMetre}px`);
     canvas.style.setProperty('--fp-draft-size', `${13 / pixelsPerMetre}px`);
     const scale = element('fp-scale');

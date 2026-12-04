@@ -211,7 +211,7 @@
           "close_window": "Raam dichtdoen",
           "warming_up": "Warmt op na het luchten",
           "cool_enough": "Koel genoeg",
-          "air_when_cooler": "Lucht als het buiten koeler is"
+          "air_when_cooler": "Luchten zodra het buiten koeler is"
         }
       },
       "air_need": {
@@ -322,11 +322,11 @@
     },
     "mark_room_aired": {
       "name": "Kamer als gelucht markeren",
-      "description": "Legt vast dat een kamer is gelucht en rondt een lopende luchtbeurt af. Meldt een raamcontact dat het raam nog open is, dan wordt niets vastgelegd: die luchtbeurt telt vanzelf mee zodra het raam dicht is.",
+      "description": "Legt vast dat een of meer kamers zijn gelucht en rondt een lopende luchtbeurt daarin af. Een kamer waarvan een raamcontact meldt dat het raam nog open is, blijft zoals hij is: die luchtbeurt telt vanzelf mee zodra het raam dicht is.",
       "fields": {
         "device_id": {
-          "name": "Kamer",
-          "description": "De SmartHomeShop-kamer die is gelucht."
+          "name": "Kamers",
+          "description": "De SmartHomeShop-kamers die zijn gelucht. Kies er een of meer."
         },
         "room_id": {
           "name": "Kamer-ID",

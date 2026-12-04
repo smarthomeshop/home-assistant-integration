@@ -626,6 +626,17 @@ def test_a_dry_room_is_not_asked_to_air_for_the_mould_risk_of_the_day():
     advice = evaluate(damp_now, BEDROOM)
     assert advice.recommended is True
     assert advice.reason == "mould"
+    # Dry now while the air outside is damper: no "wait before airing"
+    # either, the mould risk of earlier that day is no reason for anything.
+    humid_outside = Conditions(
+        temperature=20, humidity=45, outdoor_temperature=16, outdoor_humidity=95,
+        outdoor_mean_temperature=0, day_absolute_humidity=11.0,
+    )
+    advice = evaluate(humid_outside, BEDROOM)
+    assert advice.effect == "moistens"
+    assert advice.mould_level == "high"
+    assert advice.state == "ok"
+    assert "mould" not in advice.blocked
 
 
 def test_the_mould_risk_waits_for_hours_of_history():
@@ -659,20 +670,67 @@ def test_a_room_that_asks_for_air_keeps_asking_until_clearly_better():
     assert asks(1100, True) is False
 
 
+def test_a_cooling_request_stays_a_cooling_airing_while_it_keeps_asking():
+    warm = Conditions(temperature=25.85, humidity=50, co2=600, outdoor_temperature=18, outdoor_humidity=70)
+    assert evaluate(warm, BEDROOM).recommended is False
+    kept = evaluate(warm, BEDROOM, was_recommended=True)
+    assert kept.recommended is True
+    assert kept.reason == "cooling"
+    # Still cooling for as long as it is cooler outside, not a routine time.
+    assert kept.minutes is None
+    assert kept.targets == {}
+
+
 def test_an_airing_for_humidity_closes_once_the_outdoor_air_cannot_dry_it():
     start = Conditions(temperature=20, humidity=75, co2=1300, outdoor_temperature=14)
+    # About 12.3 g/m3 in the room, 11 outside: the target of 9 is out of
+    # reach, but airing still dries the room, so it goes on.
     now = Conditions(temperature=19.8, humidity=72, co2=700, outdoor_temperature=14)
     targets = {"co2": 650, "absolute_humidity": 9.0}
-    # Outdoor air as damp as the target: the room cannot get there.
     progress = airing_progress(8, 8, start, now, time_constant=4, targets=targets, outdoor_absolute=11.0)
+    assert progress["state"] == "airing"
+    assert progress["extended"] is True
+    assert progress["remaining_minutes"] >= 1
+    # About 11.3 g/m3: as humid as the outdoor air can make it. Longer does
+    # not dry it, so close and wait for drier air.
+    dried = Conditions(temperature=19.8, humidity=66, co2=700, outdoor_temperature=14)
+    progress = airing_progress(9, 8, start, dried, time_constant=4, targets=targets, outdoor_absolute=11.0)
     assert progress["state"] == "close_window"
     assert progress["close_reason"] == "humid"
     assert progress["extended"] is False
     # The stale air is not gone yet: that is still worth the open window.
-    stale = Conditions(temperature=19.8, humidity=72, co2=1000, outdoor_temperature=14)
+    stale = Conditions(temperature=19.8, humidity=66, co2=1000, outdoor_temperature=14)
     progress = airing_progress(4, 8, start, stale, time_constant=4, targets=targets, outdoor_absolute=11.0)
     assert progress["state"] == "airing"
+    # Outdoor air more humid than the room, with only humidity to reach:
+    # close right away, the planned time does not have to pass.
+    progress = airing_progress(2, 8, start, now, time_constant=4, targets={"absolute_humidity": 9.0}, outdoor_absolute=13.0)
+    assert progress["state"] == "close_window"
+    assert progress["close_reason"] == "humid"
     # Dry air outside: the airing goes on until the room is dry.
     progress = airing_progress(8, 8, start, now, time_constant=4, targets=targets, outdoor_absolute=6.0)
     assert progress["state"] == "airing"
     assert progress["extended"] is True
+
+
+def test_without_the_outdoor_air_a_humidity_airing_ends_on_time_without_calling_it_dry():
+    settings = AirSettings()
+    room = Conditions(temperature=21, humidity=78)
+    advice = evaluate(room, RoomModel(), settings)
+    assert advice.recommended is True and advice.reason == "humidity"
+    # The room still checks its own humidity.
+    assert "absolute_humidity" in advice.targets
+    start = Conditions(temperature=21, humidity=78)
+    damp = Conditions(temperature=20.8, humidity=76)
+    progress = airing_progress(2, advice.minutes, start, damp, settings, 4, targets=advice.targets)
+    assert progress["state"] == "airing"
+    progress = airing_progress(advice.minutes, advice.minutes, start, damp, settings, 4, targets=advice.targets)
+    # Time is up, but nobody knows it is dry: not "the air is fresh".
+    assert progress["state"] == "aired_enough"
+    assert progress["timed"] is True
+    dry = Conditions(temperature=20.8, humidity=55)
+    progress = airing_progress(3, advice.minutes, start, dry, settings, 4, targets=advice.targets)
+    assert progress["state"] == "aired_enough"
+    assert progress["timed"] is False
+
+

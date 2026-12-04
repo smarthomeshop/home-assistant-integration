@@ -20,7 +20,26 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import CONF_DEVICE_ID, CONF_PRODUCT_TYPE, LOGGER
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_PRODUCT_TYPE,
+    LOGGER,
+    PRODUCT_PATTERNS,
+    product_for_device,
+)
+
+# Entity-id pattern fallback ordered longest-first, so a specific pattern
+# ("ultimatesensor_mini") wins from a product whose pattern is its substring
+# ("ultimatesensor"). Mirrors the ordering rule of PRODUCT_MODEL_PREFIXES.
+PATTERNS_MOST_SPECIFIC_FIRST = sorted(
+    (
+        (pattern, product)
+        for product, patterns in PRODUCT_PATTERNS.items()
+        for pattern in patterns
+    ),
+    key=lambda item: len(item[0]),
+    reverse=True,
+)
 
 
 def _entries_for_device(
@@ -391,3 +410,26 @@ def prepare_config_entry_source_device(
 
     _remove_legacy_helper_device(hass, entry.entry_id, source.id)
     return source
+
+
+def product_for_registry_device(
+    hass: HomeAssistant, device: dr.DeviceEntry
+) -> str | None:
+    """Resolve the SmartHomeShop product of a device, or None for any other.
+
+    ESPHome project info (manufacturer and model) wins; the entity ids of its
+    registered entities cover firmware without project info.
+    """
+    device = resolve_source_device(hass, device.id) or device
+    product_type = product_for_device(device.manufacturer, device.model)
+    if product_type is not None:
+        return product_type
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    ):
+        entity_id_lower = entity.entity_id.lower()
+        for pattern, product in PATTERNS_MOST_SPECIFIC_FIRST:
+            if pattern in entity_id_lower:
+                return product
+    return None

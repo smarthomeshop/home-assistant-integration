@@ -322,11 +322,11 @@
     },
     "mark_room_aired": {
       "name": "Raum als gelüftet markieren",
-      "description": "Hält fest, dass ein Raum gelüftet wurde, und beendet ein laufendes Lüften. Meldet ein Fensterkontakt das Fenster noch offen, wird nichts festgehalten: Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
+      "description": "Hält fest, dass ein oder mehrere Räume gelüftet wurden, und beendet ein laufendes Lüften darin. Ein Raum, dessen Fensterkontakt das Fenster noch offen meldet, bleibt unverändert: Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
       "fields": {
         "device_id": {
-          "name": "Raum",
-          "description": "Der SmartHomeShop-Raum, der gelüftet wurde."
+          "name": "Räume",
+          "description": "Die SmartHomeShop-Räume, die gelüftet wurden. Wählen Sie einen oder mehrere."
         },
         "room_id": {
           "name": "Raum-ID",

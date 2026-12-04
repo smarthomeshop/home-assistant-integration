@@ -57,6 +57,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} in {via}",
         "keep_door": "keep the door open",
         "keep_doors": "keep the doors open",
+        "also_one": "Keep the door to {rooms} open too, so it is aired as well.",
+        "also_many": "Keep the doors to {rooms} open too, so they are aired as well.",
     },
     "nl": {
         "recommend_title": "{room}: tijd om te luchten",
@@ -108,6 +110,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} in {via}",
         "keep_door": "laat de deur openstaan",
         "keep_doors": "laat de deuren openstaan",
+        "also_one": "Laat ook de deur naar {rooms} openstaan, dan wordt die ook gelucht.",
+        "also_many": "Laat ook de deuren naar {rooms} openstaan, dan worden die ook gelucht.",
     },
     "de": {
         "recommend_title": "{room}: Zeit zum Lüften",
@@ -159,6 +163,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} in {via}",
         "keep_door": "lassen Sie die Tür offen",
         "keep_doors": "lassen Sie die Türen offen",
+        "also_one": "Lassen Sie auch die Tür zu {rooms} offen, damit dort ebenfalls gelüftet wird.",
+        "also_many": "Lassen Sie auch die Türen zu {rooms} offen, damit dort ebenfalls gelüftet wird.",
     },
     "fr": {
         "recommend_title": "{room} : il est temps d'aérer",
@@ -210,6 +216,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} dans {via}",
         "keep_door": "laissez la porte ouverte",
         "keep_doors": "laissez les portes ouvertes",
+        "also_one": "Laissez aussi la porte de {rooms} ouverte, pour l'aérer en même temps.",
+        "also_many": "Laissez aussi les portes de {rooms} ouvertes, pour les aérer en même temps.",
     },
     "es": {
         "recommend_title": "{room}: hora de ventilar",
@@ -261,6 +269,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} en {via}",
         "keep_door": "deja la puerta abierta",
         "keep_doors": "deja las puertas abiertas",
+        "also_one": "Deja también abierta la puerta de {rooms} para ventilarla a la vez.",
+        "also_many": "Deja también abiertas las puertas de {rooms} para ventilarlas a la vez.",
     },
 }
 
@@ -324,8 +334,10 @@ def build_message(
     title = text[f"{kind}_title"].format(room=name, the_window=the_window)
 
     if kind == "enough":
-        if airing.get("unmeasured"):
-            # A sensor went quiet: the clock ended it, nobody knows the air is fresh.
+        if airing.get("unmeasured") or airing.get("timed"):
+            # A sensor went quiet, or the outdoor air is unknown so the
+            # humidity could not be judged: the clock ended it, nobody knows
+            # the air is fresh.
             title = text["time_title"].format(room=name)
             return title, text["enough_time"].format(the_window=the_window)
         if room.get("airing_reason") == "cooling":
@@ -367,9 +379,10 @@ def build_message(
 
     reason = room.get("reason")
     if reason == "co2":
+        # A held reading is the sensor's own last one and keeps its number.
         why = (
             text["stale"]
-            if room.get("co2_estimated") or room.get("co2") is None
+            if (room.get("co2_estimated") and not room.get("co2_held")) or room.get("co2") is None
             else text["co2"].format(co2=_number(room.get("co2")))
         )
     elif reason == "humidity":
@@ -394,6 +407,13 @@ def build_message(
     else:
         why = text["stale"]
 
+    # Rooms aired through this window that stay quiet so it is asked once.
+    also_for = [str(name) for name in room.get("also_for") or []]
+    also = (
+        " " + text["also_many" if len(also_for) > 1 else "also_one"].format(rooms=_names(also_for, text))
+        if also_for
+        else ""
+    )
     minutes = room.get("minutes")
     many_doors = len(via_names) > 1 or (room.get("route_doors") or 1) > 1
     keep_door = text["keep_doors" if many_doors else "keep_door"]
@@ -402,7 +422,7 @@ def build_message(
         how = text["open_cooling_via" if via else "open_cooling"].format(
             via=via, keep_door=keep_door, window=window
         )
-        return title, f"{why} {how}"
+        return title, f"{why} {how}{also}"
     duration = (
         text["duration_one"]
         if round(minutes) == 1
@@ -424,4 +444,4 @@ def build_message(
         how = text["open_via" if via else "open"].format(
             duration=duration, via=via, window=window, keep_door=keep_door
         )
-    return title, f"{why} {how}"
+    return title, f"{why} {how}{also}"
