@@ -68,6 +68,9 @@ export interface AirAdvice {
   snoozed_until: string | null;
   /** Minutes the room warms up after an airing that had to stop early. */
   warm_up_minutes?: number | null;
+  /** The wait is for the rooms this room is aired through, named here. */
+  warm_up_via?: boolean;
+  warm_up_rooms?: string[];
   learned: boolean;
   model?: { exchange_samples?: number };
 }
@@ -113,9 +116,14 @@ export const airSnoozed = (advice: AirAdvice, now: number): boolean =>
 /** The order of the cards: what asks for something first. */
 const URGENCY = ['close_window', 'aired_enough', 'air', 'air_briefly', 'airing', 'warming_up', 'wait', 'keep_closed', 'ok'];
 
-/** How urgent a room is, lower first; a paused request waits its turn. */
+/**
+ * How urgent a room is, lower first. A paused request waits its turn, and a
+ * hint for once it is cooler outside asks nothing yet, so it comes after the
+ * rooms that do.
+ */
 export const airUrgency = (advice: AirAdvice | null, now: number): number => {
   if (!advice || !advice.available && !advice.airing) return URGENCY.length;
+  if (airWhenCooler(advice)) return URGENCY.indexOf('airing') + 0.25;
   if (airSnoozed(advice, now)) return URGENCY.indexOf('airing') + 0.5;
   const index = URGENCY.indexOf(advice.state);
   return index < 0 ? URGENCY.length : index;
@@ -155,7 +163,10 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
         ? { label: 'Cool enough', tone: 'good' }
         : { label: 'Aired enough', tone: 'good' };
     case 'warming_up':
-      return { label: 'Warming up', tone: 'info' };
+      // Waiting for the room it is aired through: this room is not warming up.
+      return advice.warm_up_via
+        ? { label: 'Wait before airing', tone: 'info' }
+        : { label: 'Warming up', tone: 'info' };
     case 'close_window':
       // Closing at the planned limit, or when the outdoor air stopped drying
       // the room, is routine; a room that cools down is not.
@@ -184,6 +195,14 @@ const OPEN_VIA_ONE: Record<string, string> = {
   'one,many': 'Open a window in {rooms} for about 1 minute and keep the doors open.',
   'many,one': 'Open the windows in {rooms} for about 1 minute and keep the door open.',
   'many,many': 'Open the windows in {rooms} for about 1 minute and keep the doors open.',
+};
+
+/** To cool down through another room: once it is known to help, or for when it does. */
+const COOL_VIA: Record<string, [now: string, later: string]> = {
+  'one,one': ['Open a window in {rooms} and keep the door open to let cooler air in.', 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.'],
+  'one,many': ['Open a window in {rooms} and keep the doors open to let cooler air in.', 'Open a window in {rooms} and keep the doors open once it is cooler outside than inside.'],
+  'many,one': ['Open the windows in {rooms} and keep the door open to let cooler air in.', 'Open the windows in {rooms} and keep the door open once it is cooler outside than inside.'],
+  'many,many': ['Open the windows in {rooms} and keep the doors open to let cooler air in.', 'Open the windows in {rooms} and keep the doors open once it is cooler outside than inside.'],
 };
 
 /**
@@ -305,10 +324,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
         // To cool the room. Without an outdoor temperature, say when it helps.
         const known = advice.outdoor_temperature != null;
         const many = windows === 'many';
-        if (via) {
-          if (known) return [many ? 'Open the windows in {rooms} and keep the door open to let cooler air in.' : 'Open a window in {rooms} and keep the door open to let cooler air in.', { rooms: via }];
-          return [many ? 'Open the windows in {rooms} and keep the door open once it is cooler outside than inside.' : 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.', { rooms: via }];
-        }
+        if (via) return [COOL_VIA[`${windows},${doors}`][known ? 0 : 1], { rooms: via }];
         if (known) return [many ? 'Open the windows to let cooler air in.' : 'Open a window to let cooler air in.'];
         return [many ? 'Open the windows once it is cooler outside than inside.' : 'Open a window once it is cooler outside than inside.'];
       }
@@ -338,6 +354,14 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
       return closing(advice.airing?.cooling ? 'cool' : 'enough', windows, via);
     case 'warming_up': {
       const minutes = advice.warm_up_minutes;
+      const waitFor = advice.warm_up_via && advice.warm_up_rooms?.length ? joinNames(advice.warm_up_rooms) : '';
+      if (waitFor) {
+        // This room is aired through those rooms, so they warm up first.
+        if (!minutes) return ['Waiting for {rooms} to warm up after airing. Air again a little later.', { rooms: waitFor }];
+        return minutes === 1
+          ? ['Waiting for {rooms} to warm up after airing. Air again in about 1 minute.', { rooms: waitFor }]
+          : ['Waiting for {rooms} to warm up after airing. Air again in about {minutes} minutes.', { rooms: waitFor, minutes }];
+      }
       if (!minutes) return ['The room is warming up after airing. Air again a little later.'];
       return minutes === 1
         ? ['The room is warming up after airing. Air again in about 1 minute.']
@@ -397,12 +421,12 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
 
 /**
  * What opening a window does to the humidity of the room. A room without a
- * way to air it gets no number: there is no airing to put it on.
+ * way to air it gets no line: there is no airing to speak of.
  */
 export const airEffect = (advice: AirAdvice | null, route: AirRoute | null = null): AirPhrase | null => {
   // A wait, and a close or hold because the room is as dry as it gets, say
   // why in their headline already.
-  if (!advice || !advice.effect || advice.state === 'wait') return null;
+  if (!advice || !advice.effect || advice.state === 'wait' || route?.route_missing) return null;
   if (advice.state === 'close_window' && advice.close_reason === 'humid' || advice.airing?.humid) return null;
   if (advice.effect !== 'dries' && advice.outdoor_humidity_assumed) {
     // Not measured: the advice cannot promise either way.
@@ -410,7 +434,7 @@ export const airEffect = (advice: AirAdvice | null, route: AirRoute | null = nul
   }
   if (advice.effect === 'moistens') return ['The outdoor air is more humid, so airing will not dry this room.'];
   if (advice.effect === 'neutral') return ['The outdoor air is about as humid as inside, so airing does not change the humidity.'];
-  if (advice.humidity_after == null || route?.route_missing) return ['The outdoor air is drier, so airing dries this room.'];
+  if (advice.humidity_after == null) return ['The outdoor air is drier, so airing dries this room.'];
   // Under way: the number would be for a whole new airing, so give none.
   if (advice.airing) return ['The outdoor air is drier, so this airing dries the room.'];
   const value = Math.round(advice.humidity_after);

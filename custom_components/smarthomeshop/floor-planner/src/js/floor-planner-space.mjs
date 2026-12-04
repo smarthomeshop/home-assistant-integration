@@ -213,14 +213,18 @@ export function paintSpace(plan, camera, selected, {
         const fitting = candidates.map(list => list.filter(fits)).find(list => list.length);
         const layout = fitting ? fewest(fitting) : candidates.flat().filter(candidate => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) =>
             candidate.over < best.over - 1e-6 || (Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows) ? candidate : best);
-        const { named, x, y, title, lines, first } = layout;
+        const { named, bare, x, y, title, lines, first } = layout;
         const name = named ? nameLabel([x, y]) : '';
         const tone = escapeText(note.tone ?? '');
+        // A note without the name of its room tints the floor of that room in
+        // its colour, so it is not read as the note of the room next door.
+        const floor = bare ? poly('polygon', roomCorners(room).map(point => projectSpace(point, 0, camera).map(value => +value.toFixed(3))),
+            `class="fp-space-note-floor" data-tone="${tone}"`) : '';
         if (lines.length === 1 && !title) {
-            return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
+            return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
         }
         const rows = title ? [title, ...lines] : lines;
-        return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) =>
+        return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) =>
             `<tspan x="${x}" dy="${index ? '1.15em' : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ''}>${escapeText(line)}</tspan>`).join('')}</text>`;
     });
     const markers = plan.sensors.map((item, index) => {

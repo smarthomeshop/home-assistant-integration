@@ -188,7 +188,8 @@ room itself, and as entities of the room.
   readings and then says how many hours it is based on; time without readings
   does not count. A room that is dry again is not asked to air for a risk of
   earlier that day; when the risk is still high while the room is dry, the
-  card says where it comes from. Tell it how well your home is insulated.
+  card says where it comes from. Tap the mould risk on a card to read what it
+  means and what lowers it. Tell it how well your home is insulated.
 - **How long.** A few minutes with frost, longer in summer. The time counts
   on every window of the room that opens, so the advice asks you to open all
   of them. While you heat, the time is kept short so the room cools down by no
@@ -208,8 +209,10 @@ room itself, and as entities of the room.
   outdoor humidity is unknown so nothing shows the room got drier, the room
   says the planned time is over instead of calling the air fresh. An airing
   to cool the room ends when the room is cool enough, not on CO2, and says
-  so. When the air outside is too humid to bring the room down to the highest
-  comfortable humidity you set, an airing dries the room as far as it can:
+  so. A drying airing aims 5 points below the highest comfortable humidity
+  you set, or lower when the coldest wall needs it against mould. When the
+  air outside is too humid to get there, an airing dries the room as far as
+  it can:
   once the room is about as humid as the air outside, longer would not help
   and the room asks you to close the window. A room that shares that window
   and still needs fresh air keeps it open, and the drier room waits for it: it
@@ -220,7 +223,9 @@ room itself, and as entities of the room.
   down too far, the room warms up first: for about 20 minutes, or until it is
   within half a degree of where it started. Then it asks again, with a shorter
   time as long as the room is still cooler than before. Another short airing
-  in between does not reset where it started.
+  in between does not reset where it started. A room without a window waits
+  as well while a room it is aired through warms up, and says which room it
+  waits for.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due,
@@ -229,7 +234,8 @@ room itself, and as entities of the room.
 - **No window contacts needed.** A window contact in the room's area is used
   when there is one. Without it the airing is recognised from the drop in
   CO2, or in cold weather from the room cooling and drying at the same time.
-  In the settings of a room you choose the contacts of its Home Assistant area
+  The same readings tell when it ended, and a reading or two that goes
+  missing does not end it. In the settings of a room you choose the contacts of its Home Assistant area
   (automatic), contacts you pick, or no contacts. You can also tap **Mark as
   aired**; while a window contact reports the window open right now, nothing
   is recorded and that airing counts by itself once the window closes. The
@@ -295,8 +301,13 @@ to air it gets no message to open a window. Rooms aired through the same
 window send one message: when every room that a room without a window is
 aired through asks for air itself, that room stays silent and their message
 asks you to keep the door to it open too, for as long as the room that needs
-it longest. A message that no phone accepted is
-tried again a minute later.
+it longest. While you heat, that message keeps the time of the room with the
+window, because the window closes then for that room's sake. A room behind
+it that needs cooling makes the message say to keep the window open while it
+is cooler outside. A phone that did not accept a message gets it again a
+minute later, as long as it still applies; the phones that got it are not
+sent it twice.
+
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
 screen. When nobody is home it offers to send the test to every phone instead,

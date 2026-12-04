@@ -174,7 +174,7 @@ def _call(command, hass, connection, **message):
 
 
 def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
-    overview = _call(air_websocket.ws_get_air, hass, _Connection(admin=False)).result
+    overview = _call(air_websocket.ws_get_air, hass, _Connection()).result
     assert "rooms" not in overview["settings"]
     assert overview["settings"]["enabled"] is True
     assert overview["available"] is True
@@ -218,6 +218,16 @@ def test_the_overview_lists_what_can_be_chosen(hass):
         "binary_sensor.zolder_window",
     ]
     assert options["contacts"][0]["device_class"] == "door"
+
+
+def test_somebody_who_is_not_an_administrator_gets_no_settings_lists(hass):
+    overview = _call(air_websocket.ws_get_air, hass, _Connection(admin=False)).result
+    # The advice itself, but not the phones, contacts and weather to choose from.
+    assert overview["rooms"]
+    assert overview["options"]["notify_services"] == []
+    assert overview["options"]["phone_names"] == {}
+    assert overview["options"]["contacts"] == []
+    assert all(room["plan"]["area_contacts"] == [] for room in overview["rooms"])
 
 
 def test_before_the_advice_runs_the_overview_still_answers(hass):

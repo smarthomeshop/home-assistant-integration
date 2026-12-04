@@ -51,7 +51,7 @@ styles.replaceSync(plannerCss + haCss.replace(/:root(\[[^\]]+\])/g, ':host($1)')
     svg { display:block; width:100%; height:100%; min-height:0; }
     .map-3d { cursor:grab; touch-action:pan-y; }
     .map-3d[data-dragging] { cursor:grabbing; }
-    [data-hide-names] :is(.fp-room-label,.fp-space-room-label,.fp-room-note) { display:none; }
+    [data-hide-names] :is(.fp-room-label,.fp-space-room-label,.fp-room-note,.fp-space-note-floor) { display:none; }
     .live-room { fill:light-dark(#eb950d35,#ffb95232); stroke:light-dark(#9c5808,#ffcc83); stroke-width:1.6px;
         stroke-dasharray:5 3; vector-effect:non-scaling-stroke; }
     .live-trail { fill:none; stroke-width:2px; stroke-linecap:round; stroke-linejoin:round; opacity:.58;

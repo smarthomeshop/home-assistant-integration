@@ -69,8 +69,12 @@ def _contact_options(hass: HomeAssistant) -> list[dict[str, Any]]:
     return sorted(options, key=lambda option: option["name"].lower())
 
 
-def air_overview(hass: HomeAssistant) -> dict[str, Any]:
-    """Return the settings and the advice of every room in one answer."""
+def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
+    """Return the settings and the advice of every room in one answer.
+
+    What can be chosen in the settings (phones, contacts, weather) is only
+    for an administrator, who is the only one to open them.
+    """
     store = hass.data[DOMAIN]["store"]
     coordinator = _coordinator(hass)
     settings = store.get_air_settings()
@@ -109,7 +113,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
                     "route_doors": route.doors_away,
                     # Rooms a door leads to: the likely ones to air through.
                     "door_neighbours": neighbours.get(room_id, []),
-                    "area_contacts": area_window_entities(hass, room.get("haAreaId")),
+                    "area_contacts": area_window_entities(hass, room.get("haAreaId")) if admin else [],
                 },
             }
         )
@@ -129,6 +133,15 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
             "phone_names": phone_names(hass),
             "phones_linked": phones_linked(hass),
             "contacts": _contact_options(hass),
+        }
+        if admin
+        else {
+            "weather_entities": [],
+            "detected_weather_entity": None,
+            "notify_services": [],
+            "phone_names": {},
+            "phones_linked": None,
+            "contacts": [],
         },
     }
 
@@ -145,7 +158,7 @@ async def _apply(hass: HomeAssistant) -> None:
 @callback
 def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """Return the air advice of every room and its settings."""
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -175,7 +188,7 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
         rooms[room_id] = normalise_room_air_settings(room_settings)
     await store.async_set_air_settings({**msg["settings"], "rooms": rooms})
     await _apply(hass)
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -199,7 +212,7 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     settings["rooms"][msg["room_id"]] = normalise_room_air_settings(msg["settings"])
     await store.async_set_air_settings(settings)
     await _apply(hass)
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -224,7 +237,7 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if not done:
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -244,7 +257,7 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if not await coordinator.async_end_airing(msg["room_id"], msg["aired"]):
         connection.send_error(msg["id"], "not_found", "No airing in this room")
         return
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -265,7 +278,7 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     room_ids = [msg["room_id"]] if msg.get("room_id") else None
     await coordinator.async_snooze(room_ids, msg["hours"])
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(
@@ -285,7 +298,7 @@ async def ws_reset_air_learning(hass: HomeAssistant, connection, msg: dict[str, 
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
     await coordinator.async_reset_learning([msg["room_id"]] if msg.get("room_id") else None)
-    connection.send_result(msg["id"], air_overview(hass))
+    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
 @websocket_api.websocket_command(

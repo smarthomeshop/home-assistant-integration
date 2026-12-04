@@ -172,8 +172,9 @@ test('somebody who cannot open the settings is pointed to who can', () => {
   const missing = { has_window: false, via_names: [], route_missing: true };
   assert.equal(airHeadline(advice(), missing, false)[0],
     'This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.');
-  // A room without a way to air it gets no number after an airing.
-  assert.equal(airEffect(advice(), missing)[0], 'The outdoor air is drier, so airing dries this room.');
+  // A room without a way to air it has no airing to speak of.
+  assert.equal(airEffect(advice(), missing), null);
+  assert.equal(airEffect(advice({ effect: 'moistens' }), missing), null);
 });
 
 test('keeping the windows closed says why', () => {
@@ -283,7 +284,11 @@ test('every sentence is translated in every language', () => {
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), route));
       collect(airHeadline(advice({ state, minutes: null, outdoor_temperature: null }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, waiting_for: ['Hall'] } }), route));
-      for (const warm_up_minutes of [null, 1, 12]) collect(airHeadline(advice({ state, warm_up_minutes }), route));
+      for (const warm_up_minutes of [null, 1, 12]) {
+        collect(airHeadline(advice({ state, warm_up_minutes }), route));
+        collect(airHeadline(advice({ state, warm_up_minutes, warm_up_via: true, warm_up_rooms: ['Hall'] }), route));
+      }
+      sources.add(airBadge(advice({ state, warm_up_via: true, warm_up_rooms: ['Hall'] }), NOW).label);
       collect(airHeadline(advice({ state, outdoor_humidity_assumed: true }), route));
       sources.add(airBadge(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), NOW).label);
       for (const close_reason of ['cooled', 'heat', 'long', 'limit', 'humid']) {
@@ -364,6 +369,30 @@ test('a room that warms up after a cut short airing says when to air again', () 
   assert.deepEqual(airHeadline(advice({ state: 'warming_up', warm_up_minutes: 1 }), window), ['The room is warming up after airing. Air again in about 1 minute.']);
   // Why it still needs air is said too.
   assert.deepEqual(airReason(warming), ['CO2 is {value} ppm.', { value: 1320 }]);
+});
+
+test('a room behind a window that warms up waits for that room, by name', () => {
+  const route = { has_window: false, via_names: ['Kitchen', 'Hall'] };
+  const waiting = advice({ state: 'warming_up', warm_up_minutes: 9, warm_up_via: true, warm_up_rooms: ['Kitchen'] });
+  // Only the room that warms up is named, and the room itself is not called warm or cold.
+  assert.deepEqual(airBadge(waiting, NOW), { label: 'Wait before airing', tone: 'info' });
+  assert.deepEqual(airHeadline(waiting, route), ['Waiting for {rooms} to warm up after airing. Air again in about {minutes} minutes.', { rooms: 'Kitchen', minutes: 9 }]);
+  assert.deepEqual(airHeadline({ ...waiting, warm_up_minutes: 1 }, route), ['Waiting for {rooms} to warm up after airing. Air again in about 1 minute.', { rooms: 'Kitchen' }]);
+  // Its own warm-up after its own airing keeps the usual words.
+  assert.deepEqual(airHeadline(advice({ state: 'warming_up', warm_up_minutes: 9 }), route), ['The room is warming up after airing. Air again in about {minutes} minutes.', { minutes: 9 }]);
+});
+
+test('cooling through another room asks to keep every door on the way open', () => {
+  const cool = advice({ reason: 'cooling', minutes: null, outdoor_temperature: 18, temperature: 26 });
+  const later = advice({ reason: 'cooling', minutes: null, outdoor_temperature: null, temperature: 26 });
+  const one = { has_window: false, via_names: ['Hall'], route_windows: 1, route_doors: 1 };
+  const twoDoors = { has_window: false, via_names: ['Hall'], route_windows: 1, route_doors: 2 };
+  const twoRooms = { has_window: false, via_names: ['Hall', 'Kitchen'], route_windows: 2, route_doors: 1 };
+  assert.equal(airHeadline(cool, one)[0], 'Open a window in {rooms} and keep the door open to let cooler air in.');
+  assert.equal(airHeadline(cool, twoDoors)[0], 'Open a window in {rooms} and keep the doors open to let cooler air in.');
+  assert.equal(airHeadline(cool, twoRooms)[0], 'Open the windows in {rooms} and keep the doors open to let cooler air in.');
+  assert.equal(airHeadline(later, twoDoors)[0], 'Open a window in {rooms} and keep the doors open once it is cooler outside than inside.');
+  assert.equal(airHeadline(later, one)[0], 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.');
 });
 
 test('an airing ended by the clock is not called aired enough', () => {
@@ -480,6 +509,11 @@ test('the rooms that ask for something come first', () => {
   assert.deepEqual(order, ['close_window', 'aired_enough', 'air', 'airing', 'ok']);
   // A paused request waits behind the airings; no measurements go last.
   assert.ok(airUrgency(advice({ snoozed_until: '2026-01-10T15:00:00Z' }), NOW) > airUrgency(advice({ state: 'airing' }), NOW));
+  // A hint for once it is cooler outside asks nothing yet: after the requests and the airings.
+  const hint = airUrgency(advice({ reason: 'cooling', minutes: null, outdoor_temperature: null }), NOW);
+  assert.ok(hint > airUrgency(advice({ state: 'airing' }), NOW));
+  assert.ok(hint > airUrgency(advice({ state: 'air_briefly' }), NOW));
+  assert.ok(hint < airUrgency(advice({ state: 'ok' }), NOW));
   assert.equal(airUrgency(advice({ available: false }), NOW), 9);
 });
 

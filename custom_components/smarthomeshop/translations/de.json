@@ -401,7 +401,7 @@
   },
   "exceptions": {
     "no_air_room": {
-      "message": "Wählen Sie einen SmartHomeShop-Raum, der als gelüftet markiert werden soll."
+      "message": "Wählen Sie einen SmartHomeShop-Raum mit Lüftungsempfehlung."
     },
     "window_still_open": {
       "message": "Das Fenster für {room} ist noch offen. Das Lüften zählt von selbst, sobald es geschlossen ist."

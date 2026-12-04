@@ -34,7 +34,7 @@ from homeassistant.util.unit_conversion import SpeedConverter, TemperatureConver
 from .air_geometry import airing_capacity, airing_routes, room_volume
 from .air_learning import default_model
 from .air_messages import action_titles, build_message, still_open_message, test_message
-from .air_room import end_airing, mark_aired, normalise_room_state, step_room
+from .air_room import end_airing, mark_aired, normalise_room_state, step_room, warming_until
 from .air_settings import advice_limits, default_room_air_settings, in_quiet_hours
 from .const import DOMAIN, LOGGER, SIGNAL_AIR_CHANGED, SIGNAL_ROOMS_CHANGED
 from .room_runtime import ROOM_RUNTIME_COORDINATOR
@@ -474,7 +474,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         tracked: set[str] = set()
         happened = False
         stepped: list[tuple[str, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
-        for room_id, room in by_id.items():
+        # Rooms with a window first: a room aired through them waits while
+        # they warm up after airing.
+        position = {room_id: index for index, room_id in enumerate(by_id)}
+        order = sorted(by_id.items(), key=lambda item: not getattr(routes.get(item[0]), "has_window", True))
+        for room_id, room in order:
             if not room_choice(room_id)["enabled"]:
                 continue
             route = routes[room_id]
@@ -497,6 +501,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
             occupied = (snapshot.get("presence") or {}).get("occupied")
             airing_volume, opening, slowdown = airing_capacity(room_id, by_id, route)
+            # The rooms this room is aired through that are still warming up.
+            waits = (
+                {}
+                if route.has_window
+                else {
+                    other_id: until
+                    for other_id in route.via
+                    if (until := warming_until(self._runtime.get(other_id), now)) is not None
+                }
+            )
             state, result, events = step_room(
                 self._runtime.get(room_id),
                 now=now,
@@ -514,6 +528,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 airing_volume=airing_volume,
                 opening=opening,
                 slowdown=slowdown,
+                wait_until=max(waits.values()) if waits else None,
             )
             self._runtime[room_id] = state
             result.update(
@@ -531,10 +546,20 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     "route_missing": route.missing,
                     "route_windows": opening.count,
                     "route_doors": route.doors_away,
+                    # Who the room waits for, so the advice can name them.
+                    "warm_up_rooms": [
+                        str(by_id[other_id].get("name") or "Room")
+                        for other_id in waits
+                    ]
+                    if result.get("warm_up_via")
+                    else [],
                 }
             )
             data[room_id] = result
             stepped.append((room_id, result, state, events))
+        # Back in the order of the floor plan.
+        data = dict(sorted(data.items(), key=lambda item: position[item[0]]))
+        stepped.sort(key=lambda entry: position[entry[0]])
 
         speakers = _share_windows(data, self._runtime)
         for room_id, result, state, events in stepped:
@@ -610,10 +635,18 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if not others:
                 return {**room, "also_for": []}
             minutes = room.get("minutes")
-            longer = [data[other]["minutes"] for other in others if data[other].get("minutes") is not None]
-            if minutes is not None and longer:
-                # The window stays open until every room has had enough.
-                minutes = max(minutes, *longer)
+            capped = bool(room.get("heating")) or room.get("limited_by") in ("temperature", "maximum")
+            if minutes is not None and not capped:
+                # The window stays open until every room has had enough. While
+                # the heating is on, or when the window room's own time is cut
+                # short by the cold or the maximum, its time stands: the window
+                # closes then for its sake.
+                if any(data[other].get("minutes") is None for other in others):
+                    # A room behind it cools down: that lasts while it is
+                    # cooler outside.
+                    minutes = None
+                else:
+                    minutes = max(minutes, *(data[other]["minutes"] for other in others))
             return {
                 **room,
                 "minutes": minutes,
@@ -691,7 +724,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         cooldown = timedelta(minutes=settings["notify"]["cooldown_minutes"])
         if last is not None and now - last < cooldown:
             return False
-        if not await self._notify("recommend", room, settings, now):
+        if not await self._notify_each(
+            "recommend", room, state, settings, now, str(room.get("recommended_since") or "")
+        ):
             return False
         self._remember(room["room_id"], state, "recommend", now.isoformat())
         return True
@@ -715,10 +750,51 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         notified = state.setdefault("notified", {})
         if notified.get(kind) == started:
             return False
-        if not await self._notify(kind, room, settings, now):
+        if not await self._notify_each(kind, room, state, settings, now, str(started)):
             return False
         self._remember(room["room_id"], state, kind, started)
         return True
+
+    async def _notify_each(
+        self,
+        kind: str,
+        room: dict[str, Any],
+        state: dict[str, Any],
+        settings: dict[str, Any],
+        now: datetime,
+        message_of: str,
+    ) -> bool:
+        """Send a message to every phone once; True once every phone has it.
+
+        A phone that missed it is tried again on a later update while the
+        message still applies. The phones that got it do not get it twice.
+        `message_of` tells this message apart from an earlier one of its kind.
+        """
+        notified = state.setdefault("notified", {})
+        partly = notified.get("partly")
+        got: list[str] = (
+            list(partly.get("to") or [])
+            if isinstance(partly, dict) and partly.get("kind") == kind and partly.get("of") == message_of
+            else []
+        )
+        outcome = await self._deliver(kind, room, settings, now, skip=set(got))
+        if outcome is None:
+            return False
+        accepted, failed = outcome
+        got.extend(accepted)
+        if failed:
+            if got:
+                # Some phones have it: only the others are tried again.
+                for target in (state, self._runtime.get(room["room_id"])):
+                    if isinstance(target, dict):
+                        target.setdefault("notified", {})["partly"] = {
+                            "kind": kind, "of": message_of, "to": got,
+                        }
+            return False
+        for target in (state, self._runtime.get(room["room_id"])):
+            if isinstance(target, dict) and isinstance(target.get("notified"), dict):
+                target["notified"].pop("partly", None)
+        return bool(got)
 
     async def _notify(
         self,
@@ -727,21 +803,37 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         settings: dict[str, Any],
         now: datetime,
     ) -> bool:
-        """Send one notification; False when no phone took it.
+        """Send one notification; False when no phone took it."""
+        outcome = await self._deliver(kind, room, settings, now)
+        return bool(outcome and outcome[0])
 
-        A message that no phone accepted is tried again on a later update.
+    async def _deliver(
+        self,
+        kind: str,
+        room: dict[str, Any],
+        settings: dict[str, Any],
+        now: datetime,
+        skip: set[str] | None = None,
+    ) -> tuple[list[str], list[str]] | None:
+        """Send one notification to the phones not in `skip`.
+
+        Returns the phones that took it and those that did not, or None when
+        nothing is sent now: switched off, quiet hours, or no phone to send to.
         """
         notify = settings["notify"]
         if not notify["enabled"] or not notify.get(kind):
-            return False
+            return None
         local = dt_util.as_local(now)
         if in_quiet_hours(
             local.hour * 60 + local.minute, notify["quiet_start"], notify["quiet_end"]
         ) and not _just_opened(kind, room, now):
-            return False
-        targets = notify_targets(self.hass, notify)
+            return None
+        every = notify_targets(self.hass, notify)
+        if not every:
+            return None
+        targets = [service for service in every if service not in (skip or set())]
         if not targets:
-            return False
+            return [], []
         language = self.hass.config.language
         title, message = build_message(kind, room, language)
         details: dict[str, Any] = {
@@ -758,7 +850,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         sent = await asyncio.gather(
             *(self._send(service, payload) for service in targets)
         )
-        return any(sent)
+        return (
+            [service for service, ok in zip(targets, sent) if ok],
+            [service for service, ok in zip(targets, sent) if not ok],
+        )
 
     async def _send(self, service: str, payload: dict[str, Any]) -> bool:
         """Send to one phone; False when it failed or took too long."""
@@ -1193,12 +1288,19 @@ def _register_services(hass: HomeAssistant, coordinator: AirAdviceCoordinator) -
             )
 
     async def _snooze(call: ServiceCall) -> None:
-        await coordinator.async_snooze(
+        # Like Mark as aired: a call that reaches no room says so.
+        if not await coordinator.async_snooze(
             _room_ids_from_call(hass, call), float(call.data["hours"])
-        )
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_air_room"
+            )
 
     async def _reset(call: ServiceCall) -> None:
-        await coordinator.async_reset_learning(_room_ids_from_call(hass, call))
+        if not await coordinator.async_reset_learning(_room_ids_from_call(hass, call)):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_air_room"
+            )
 
     hass.services.async_register(
         DOMAIN, SERVICE_MARK_AIRED, _mark_aired, schema=vol.Schema(_TARGET)

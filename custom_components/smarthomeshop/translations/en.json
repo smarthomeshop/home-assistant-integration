@@ -401,7 +401,7 @@
   },
   "exceptions": {
     "no_air_room": {
-      "message": "Choose a SmartHomeShop room to mark as aired."
+      "message": "Choose a SmartHomeShop room with air advice."
     },
     "window_still_open": {
       "message": "The window for {room} is still open. The airing counts by itself once it is closed."

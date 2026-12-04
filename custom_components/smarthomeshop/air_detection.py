@@ -49,11 +49,29 @@ def _values(samples: list[dict[str, Any]], key: str) -> list[tuple[float, float]
     ]
 
 
+def detected_by(start: dict[str, Any]) -> str:
+    """Tell which readings noticed an airing: "co2" or "climate".
+
+    The same readings tell when it ends. A room with little CO2 to lose was
+    noticed by cooling and drying, and its flat CO2 says nothing about the
+    window.
+    """
+    signal = start.get("signal")
+    if signal in ("co2", "climate"):
+        return signal
+    # Noticed before this was kept: CO2 high enough to show a fall was the sign.
+    co2 = start.get("co2")
+    return "co2" if co2 is not None and co2 - OUTDOOR_CO2_PPM >= MIN_CO2_EXCESS else "climate"
+
+
 def airing_started(
     samples: list[dict[str, Any]],
     outdoor_temperature: float | None = None,
 ) -> dict[str, Any] | None:
-    """Return the sample at which an airing began, or None when none did."""
+    """Return the sample at which an airing began, or None when none did.
+
+    The sample says which readings noticed it in `signal`.
+    """
     recent = _recent(samples, START_WINDOW)
     if len(recent) < 3:
         return None
@@ -77,7 +95,7 @@ def airing_started(
             and drop >= max(MIN_CO2_DROP, CO2_DROP_SHARE * excess)
             and still_falling
         ):
-            return _between(recent, peak_minute, +1)
+            return {**_between(recent, peak_minute, +1), "signal": "co2"}
         if excess >= MIN_CO2_EXCESS:
             # With enough CO2 in the room to show a fall, a cold draught alone
             # is no airing. With little CO2 to lose, the room cooling and
@@ -102,7 +120,7 @@ def airing_started(
         warmest - temperature[-1][1] >= MIN_TEMPERATURE_DROP
         and start_humidity - humidity[-1][1] >= MIN_HUMIDITY_DROP
     ):
-        return _between(recent, warm_minute, +1)
+        return {**_between(recent, warm_minute, +1), "signal": "climate"}
     return None
 
 
@@ -119,7 +137,7 @@ def airing_stopped(
         return False
 
     co2 = _values(recent, "co2")
-    if len(co2) >= 3 and start.get("co2") is not None:
+    if detected_by(start) == "co2" and len(co2) >= 3 and start.get("co2") is not None:
         excess = max(1.0, start["co2"] - OUTDOOR_CO2_PPM)
         fell = co2[0][1] - co2[-1][1]
         # Hardly falling any more, or rising again: the window is shut. That
@@ -136,15 +154,21 @@ def airing_stopped(
 
 
 def airing_end(
-    samples: list[dict[str, Any]], started_minute: float
+    samples: list[dict[str, Any]],
+    started_minute: float,
+    start: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Return the sample at which an airing that was noticed really ended.
 
     The end only shows minutes after the window shut, once the readings have
-    been level for a while. The airing itself stopped where they bottomed out.
+    been level for a while. The airing itself stopped where they bottomed out,
+    judged first by the readings that noticed it.
     """
     since = [sample for sample in samples if sample["minute"] >= started_minute - 1e-6]
-    for key, noise in (("co2", CO2_NOISE), ("temperature", TEMPERATURE_NOISE)):
+    order = [("co2", CO2_NOISE), ("temperature", TEMPERATURE_NOISE)]
+    if start is not None and detected_by(start) == "climate":
+        order.reverse()
+    for key, noise in order:
         values = _values(since, key)
         if len(values) < 3:
             continue

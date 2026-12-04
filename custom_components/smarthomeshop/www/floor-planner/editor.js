@@ -2532,17 +2532,17 @@ function paintSpace(plan2, camera3, selected2, {
     };
     const nameLabel = ([x2, y2]) => `<text class="fp-space-room-label" x="${x2}" y="${y2}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
     if (!note?.text) return nameLabel(place(true));
-    const arrange = (named3, text2, bare = false) => {
+    const arrange = (named3, text2, bare2 = false) => {
       const [x2, y2] = place(named3);
-      const title2 = named3 || bare || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
-      const first2 = (count) => named3 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare ? 0.35 : 0);
+      const title2 = named3 || bare2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
+      const first2 = (count) => named3 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare2 ? 0.35 : 0);
       const baselines = (count) => Array.from({ length: count }, (_, index) => y2 + (first2(count) + (index + (title2 ? 1 : 0)) * 1.15) * noteSize);
       const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => lines3[index].length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline])), 0));
       const fit2 = (text3) => {
         let best = null;
         for (let chars = Math.max(8, String(text3).length); chars >= 8; chars--) {
           const lines3 = noteLines(text3, (chars + 0.5) * noteSize * 0.56, noteSize);
-          if (bare && lines3.length > 2) break;
+          if (bare2 && lines3.length > 2) break;
           const over2 = spill(lines3);
           if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
           if (over2 <= 0) break;
@@ -2550,7 +2550,7 @@ function paintSpace(plan2, camera3, selected2, {
         return best;
       };
       const { lines: lines2, over } = fit2(text2);
-      return { named: named3, bare, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
+      return { named: named3, bare: bare2, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
     const texts = [note.text, note.short, note.tiny].filter(Boolean);
@@ -2562,14 +2562,19 @@ function paintSpace(plan2, camera3, selected2, {
     const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
     const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
     const layout2 = fitting ? fewest(fitting) : candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
-    const { named: named2, x, y, title, lines, first } = layout2;
+    const { named: named2, bare, x, y, title, lines, first } = layout2;
     const name = named2 ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
+    const floor = bare ? spacePolygon(
+      "polygon",
+      roomCorners(room).map((point3) => projectSpace(point3, 0, camera3).map((value) => +value.toFixed(3))),
+      `class="fp-space-note-floor" data-tone="${tone}"`
+    ) : "";
     if (lines.length === 1 && !title) {
-      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
+      return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
     }
     const rows = title ? [title, ...lines] : lines;
-    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+    return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];

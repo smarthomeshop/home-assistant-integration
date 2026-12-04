@@ -238,6 +238,11 @@ test('a note too long for even its short form in the smallest room says only the
     assert.deepEqual(shown(.3), ['Badkamer', 'Offen lassen']);
     // Larger still, the action alone in the middle of the room, not a column of words.
     assert.deepEqual(shown(.4), ['Offen', 'lassen']);
+    // Without its name, the floor of the room takes the colour of the note, so
+    // the note reads as this room's; with the name, the floor stays as it is.
+    const markup = size => paintSpace(plan({ furniture: [], rooms: [toilet] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', note]]), noteSize: size }).markup;
+    assert.match(markup(.4), /<polygon points="[^"]+" class="fp-space-note-floor" data-tone="active"\/>/);
+    assert.doesNotMatch(markup(.3), /fp-space-note-floor/);
     // At the usual size the short form still fits, with what it is for.
     assert.deepEqual(shown(.243), ['Badkamer', 'Für Slaapkamer', 'offen lassen']);
     // On the flat plan as well, rather than a column of single words.

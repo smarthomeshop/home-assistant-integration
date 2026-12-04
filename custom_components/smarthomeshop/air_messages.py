@@ -245,7 +245,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_long": "Llevas {elapsed} minutos ventilando con la calefacción encendida. Cierra {the_window} para conservar el calor.",
         "close_heat": "Ahora hace más calor fuera que dentro. Cierra {the_window} para que no entre el calor.",
         "close_limit": "Cierra {the_window} ahora para que la habitación no se enfríe demasiado. Vuelve a ventilar un poco más tarde.",
-        "cool_title": "{room}: ya hace fresco",
+        "cool_title": "{room}: ya está fresco",
         "enough_cool": "La habitación ha bajado a {temperature}°. Puedes cerrar {the_window}.",
         "close_cooled_from": "{other} se ha enfriado {cooled}°. Cierra {the_window} para conservar el calor.",
         "close_limit_from": "Cierra {the_window} ahora para que {other} no se enfríe demasiado. Vuelve a ventilar un poco más tarde.",
@@ -347,7 +347,10 @@ def build_message(
             return title, text["enough_cool"].format(
                 temperature=_number(room.get("temperature"), 1), the_window=the_window
             )
-        measured = room.get("co2") is not None and not room.get("co2_estimated")
+        # A held reading is the sensor's own last one and keeps its number.
+        measured = room.get("co2") is not None and (
+            not room.get("co2_estimated") or room.get("co2_held")
+        )
         if measured and room.get("airing_reason") == "co2":
             return title, text["enough_co2"].format(
                 co2=_number(room.get("co2")), the_window=the_window

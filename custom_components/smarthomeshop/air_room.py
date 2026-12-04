@@ -223,8 +223,12 @@ def step_room(
     airing_volume: float | None = None,
     opening: Opening | None = None,
     slowdown: float = 1.0,
+    wait_until: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
+
+    `wait_until` is for a room aired through other rooms: their windows are
+    not opened again before then, because those rooms warm up after airing.
 
     Returns the new state to keep, the advice to show and a list of events:
     `airing_recommended`, `airing_started`, `aired_enough`, `close_window`
@@ -236,6 +240,9 @@ def step_room(
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
     _roll_day(state, local_date)
+    # Noticing an airing looks at what was measured, gaps included: a held
+    # reading would look like a room that stopped cooling.
+    measured_temperature, measured_humidity = temperature, humidity
     # A missed temperature or humidity reading stands in for a few minutes,
     # like a missed CO2 reading: an airing is not handed to the clock, and the
     # room does not look different for a moment.
@@ -359,9 +366,13 @@ def step_room(
         {
             "minute": minute,
             "co2": co2,
-            "absolute_humidity": indoor_absolute,
-            "temperature": temperature,
-            "humidity": humidity,
+            "absolute_humidity": (
+                absolute_humidity(measured_temperature, measured_humidity)
+                if measured_temperature is not None and measured_humidity is not None
+                else None
+            ),
+            "temperature": measured_temperature,
+            "humidity": measured_humidity,
         }
     )
     while samples and minute - samples[0]["minute"] > SAMPLE_MINUTES:
@@ -404,6 +415,8 @@ def step_room(
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
                 "absolute_humidity": first.get("absolute_humidity"),
                 "temperature": first.get("temperature"),
+                # Which readings noticed it, and so tell when it ends.
+                "signal": first.get("signal"),
             },
             "outdoor": {
                 "absolute_humidity": outdoor_absolute,
@@ -458,7 +471,7 @@ def step_room(
             ending, finished = current, now
             if session.get("source") == "detected" and window_open is not False:
                 # Noticed late: the airing stopped where the readings bottomed out.
-                last = airing_end(samples, started.timestamp() / 60)
+                last = airing_end(samples, started.timestamp() / 60, session.get("start") or {})
                 if last is not None:
                     late = max(0.0, minute - last["minute"])
                     elapsed = max(0.0, elapsed - late)
@@ -531,9 +544,15 @@ def step_room(
         state["snoozed_until"] = None
     recommended = advice.recommended and session is None
     warm_up_minutes = None
+    # True while the wait is for the rooms this room is aired through.
+    warm_up_via = False
     if session is None:
         # An airing that ended just now may have started the wait.
         warm_up, _ = _warm_up(state, now, temperature)
+        if wait_until is not None and wait_until > now and (warm_up is None or wait_until > warm_up):
+            # The rooms this room is aired through warm up first.
+            warm_up = wait_until
+            warm_up_via = True
     if recommended and warm_up is not None:
         # "Air again a little later": the room warms up first.
         shown_state = "warming_up"
@@ -609,6 +628,7 @@ def step_room(
             "snoozed_until": state["snoozed_until"],
             "recommended_since": state["recommended_since"],
             "warm_up_minutes": warm_up_minutes,
+            "warm_up_via": warm_up_via and warm_up_minutes is not None,
             "learned": is_learned(state["model"]),
             "model": dict(state["model"]),
             "volume_m3": round(volume, 1),
@@ -713,6 +733,15 @@ def _finish(
             "learned": seen,
         }
     )
+
+
+def warming_until(state: dict[str, Any] | None, now: datetime) -> datetime | None:
+    """Return until when a room warms up after airing before it airs again."""
+    record = state.get("warm_up") if isinstance(state, dict) else None
+    if not isinstance(record, dict):
+        return None
+    until = _parse(record.get("until"))
+    return until if until is not None and until > now else None
 
 
 def _warm_up(

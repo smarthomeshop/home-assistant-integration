@@ -401,7 +401,7 @@
   },
   "exceptions": {
     "no_air_room": {
-      "message": "Kies een SmartHomeShop-kamer om als gelucht te markeren."
+      "message": "Kies een SmartHomeShop-kamer met luchtadvies."
     },
     "window_still_open": {
       "message": "Het raam voor {room} staat nog open. De luchtbeurt telt vanzelf zodra het dicht is."

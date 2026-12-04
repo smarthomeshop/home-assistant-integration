@@ -571,6 +571,12 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron { transform: rotate(180d
 .fp-space-room-note[data-tone="urgent"] { fill: #9c1d16; }
 .fp-space-room-note[data-tone="info"] { fill: #0b4f7a; }
 .fp-space-room-note .fp-space-note-name { fill: #282522; font-weight: 620; }
+/* The floor under a note shown without its room name, in the colour of the note. */
+.fp-space-note-floor { fill: #2440a8; fill-opacity: .14; stroke: #2440a8; stroke-opacity: .6; stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.fp-space-note-floor[data-tone="good"] { fill: #155a36; stroke: #155a36; }
+.fp-space-note-floor[data-tone="warn"] { fill: #b45309; stroke: #b45309; }
+.fp-space-note-floor[data-tone="urgent"] { fill: #b91c1c; stroke: #b91c1c; }
+.fp-space-note-floor[data-tone="info"] { fill: #0369a1; stroke: #0369a1; }
 .fp-room-note { fill: #9fb6ff; font-size: var(--fp-room-size, .17px); font-weight: 650; }
 .fp-room-note[data-tone="good"] { fill: #6fd69a; }
 .fp-room-note[data-tone="warn"] { fill: #f3b55b; }

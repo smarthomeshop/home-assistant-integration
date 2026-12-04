@@ -6,6 +6,7 @@ from custom_components.smarthomeshop.air_detection import (
     airing_end,
     airing_started,
     airing_stopped,
+    detected_by,
 )
 
 
@@ -138,3 +139,40 @@ def test_the_airing_ends_when_the_room_warms_up_again():
 
 def test_a_detected_airing_never_lasts_for_hours():
     assert airing_stopped(_series(_airing(1200, 6)), {"co2": 1200}, 61) is True
+
+
+def test_an_airing_noticed_by_cooling_ends_on_the_room_not_on_flat_co2():
+    # Little CO2 to lose: the room cooling and drying showed the airing.
+    samples = _climate([21.0, 21.0, 20.8, 20.5, 20.2, 20.0], [9.0, 9.0, 8.7, 8.4, 8.2, 8.0])
+    for sample in samples:
+        sample["co2"] = 430
+    start = airing_started(samples, outdoor_temperature=5)
+    assert start is not None and start["signal"] == "climate"
+    # Still cooling, with CO2 as flat as before: the window is still open.
+    cooling = _climate([19.8, 19.6, 19.4, 19.2, 19.0], [7.9] * 5)
+    for sample in cooling:
+        sample["co2"] = 430
+    assert airing_stopped(cooling, start, 12) is False
+    # Warming up again: shut.
+    warming = _climate([19.0, 19.1, 19.3, 19.5, 19.6], [7.9] * 5)
+    for sample in warming:
+        sample["co2"] = 430
+    assert airing_stopped(warming, start, 16) is True
+    # It ended where the temperature bottomed out, not at the first flat CO2.
+    whole = _climate([21.0, 20.4, 19.8, 19.4, 19.4, 19.6, 19.9], [8.0] * 7)
+    for sample in whole:
+        sample["co2"] = 430
+    end = airing_end(whole, 0, start)
+    assert end is not None
+    assert end["temperature"] == 19.4
+    assert end["minute"] == 2.5
+
+
+def test_a_fast_co2_drop_is_noticed_and_ended_by_co2():
+    samples = _series([1180, 1190, 1200] + _airing(1200, 4)[1:])
+    assert airing_started(samples)["signal"] == "co2"
+    # An airing stored before the signal was kept: told by its CO2 at the start.
+    assert detected_by({"co2": 1200}) == "co2"
+    assert detected_by({"co2": 430, "temperature": 21.0}) == "climate"
+    assert detected_by({"co2": None, "temperature": 21.0}) == "climate"
+

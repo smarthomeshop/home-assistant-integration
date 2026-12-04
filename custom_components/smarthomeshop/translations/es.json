@@ -206,11 +206,11 @@
           "wait": "Esperar para ventilar",
           "keep_closed": "Mantener las ventanas cerradas",
           "airing": "Ventilando",
-          "aired_enough": "Ventilación suficiente",
+          "aired_enough": "Ya está ventilado",
           "airing_time_over": "Tiempo de ventilación cumplido",
           "close_window": "Cerrar la ventana",
           "warming_up": "Calentándose tras ventilar",
-          "cool_enough": "Ya hace fresco",
+          "cool_enough": "Ya está fresco",
           "air_when_cooler": "Ventilar cuando haga más fresco fuera"
         }
       },
@@ -401,7 +401,7 @@
   },
   "exceptions": {
     "no_air_room": {
-      "message": "Elige una habitación de SmartHomeShop para marcarla como ventilada."
+      "message": "Elige una habitación de SmartHomeShop con consejo de ventilación."
     },
     "window_still_open": {
       "message": "La ventana de {room} sigue abierta. La ventilación cuenta sola en cuanto se cierre."

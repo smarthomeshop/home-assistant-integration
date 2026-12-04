@@ -730,10 +730,19 @@ def test_a_message_no_phone_took_is_tried_again(monkeypatch):
     coordinator.hass.failing = {"mobile_app_phone", "mobile_app_tablet"}
     assert asyncio.run(coordinator._notify_airing(room, state, settings, day)) is False
     assert "enough" not in state.get("notified", {})
-    # One phone is enough to count it as sent.
+    # The phone takes it, the tablet does not: only the tablet is tried again.
     coordinator.hass.failing = {"mobile_app_tablet"}
+    assert asyncio.run(coordinator._notify_airing(room, state, settings, day)) is False
+    assert "enough" not in state["notified"]
+    assert [call[1] for call in coordinator.hass.calls] == ["mobile_app_phone"]
+    coordinator.hass.failing = set()
     assert asyncio.run(coordinator._notify_airing(room, state, settings, day)) is True
+    assert [call[1] for call in coordinator.hass.calls] == ["mobile_app_phone", "mobile_app_tablet"]
     assert state["notified"]["enough"] == "2026-01-10T11:50:00+00:00"
+    assert "partly" not in state["notified"]
+    # Done: nothing more goes out for this airing.
+    assert asyncio.run(coordinator._notify_airing(room, state, settings, day)) is False
+    assert len(coordinator.hass.calls) == 2
 
 
 def test_a_room_without_a_way_to_air_it_gets_no_request_to_open_a_window(monkeypatch):
@@ -792,6 +801,29 @@ def test_forgetting_what_rooms_learned_is_for_administrators(monkeypatch):
     air_runtime._register_services(hass, None)
     assert admin == [air_runtime.SERVICE_RESET_LEARNING]
     assert sorted(public) == sorted([air_runtime.SERVICE_MARK_AIRED, air_runtime.SERVICE_PAUSE])
+
+
+def test_pause_and_reset_say_so_when_they_reach_no_room(monkeypatch):
+    handlers = {}
+    hass = SimpleNamespace(
+        services=SimpleNamespace(async_register=lambda _domain, name, handler, **_kw: handlers.__setitem__(name, handler))
+    )
+    monkeypatch.setattr(
+        air_runtime,
+        "async_register_admin_service",
+        lambda _hass, _domain, name, handler, **_kw: handlers.__setitem__(name, handler),
+    )
+
+    async def nothing(*_args):
+        return []
+
+    coordinator = SimpleNamespace(async_snooze=nothing, async_reset_learning=nothing, async_mark_aired=nothing)
+    air_runtime._register_services(hass, coordinator)
+    monkeypatch.setattr(air_runtime, "_room_ids_from_call", lambda _hass, _call: ["gone"])
+    call = SimpleNamespace(data={"room_id": "gone", "hours": 1.0})
+    for name in (air_runtime.SERVICE_MARK_AIRED, air_runtime.SERVICE_PAUSE, air_runtime.SERVICE_RESET_LEARNING):
+        with pytest.raises(HomeAssistantError):
+            asyncio.run(handlers[name](call))
 
 
 def _notify(coordinator, kind, notify, now, **room):
@@ -1320,7 +1352,7 @@ def test_a_room_held_open_after_drying_says_so_and_gets_no_close_event():
 
 
 def test_one_request_for_two_rooms_asks_for_the_longer_time_and_counts_for_both(monkeypatch):
-    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0)
+    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0, heating={"mode": "off"})
     data = _update(coordinator)
     assert data["bathroom"]["recommended"] is True
     assert data["bedroom"]["recommended"] is True
@@ -1332,3 +1364,60 @@ def test_one_request_for_two_rooms_asks_for_the_longer_time_and_counts_for_both(
     assert f"{longest} minutes" in coordinator.hass.calls[0][2]["message"]
     # The bathroom heard it: it does not send its own right after.
     assert coordinator._runtime["bathroom"]["notified"]["recommend"]
+
+
+def test_while_heating_one_request_keeps_the_time_of_the_window_room(monkeypatch):
+    # Cold outside, heating on: the bedroom's own time is all its window may
+    # stay open, so the message does not promise the bathroom's longer one.
+    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0)
+    data = _update(coordinator)
+    assert coordinator.outdoor["heating"] is True
+    assert data["bathroom"]["minutes"] > data["bedroom"]["minutes"]
+    message = coordinator.hass.calls[0][2]["message"]
+    assert f"{data['bedroom']['minutes']} minutes" in message
+    assert "Keep the door to Bathroom open too" in message
+
+
+def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "heating": {"mode": "off"}},
+        snapshots={
+            "bathroom": _snapshot(temperature=28.0, co2=700.0, occupied=True),
+            "bedroom": _snapshot(co2=1500.0, occupied=True),
+        },
+        services=["mobile_app_phone"],
+    )
+    data = _update(coordinator)
+    assert data["bathroom"]["recommended"] is True and data["bathroom"]["minutes"] is None
+    assert data["bedroom"]["minutes"] is not None
+    message = coordinator.hass.calls[0][2]["message"]
+    # Not the bedroom's few minutes: the bathroom cools for as long as it can.
+    assert "for as long as it stays cooler outside" in message
+    assert "minutes" not in message
+
+
+def test_a_room_behind_a_window_waits_while_that_room_warms_up(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 600.0)
+    now = datetime.now(UTC)
+    # The bedroom was aired and cooled by 1.5 degrees: it warms up first.
+    coordinator._runtime["bedroom"] = {
+        "warm_up": {
+            "until": (now + timedelta(minutes=14)).isoformat(),
+            "forget": (now + timedelta(hours=2)).isoformat(),
+            "temperature": 22.5,
+        }
+    }
+    data = _update(coordinator)
+    # The bathroom would open the bedroom window again: it waits as well.
+    assert data["bathroom"]["state"] == "warming_up"
+    assert data["bathroom"]["recommended"] is False
+    assert 13 <= data["bathroom"]["warm_up_minutes"] <= 14
+    # It says who it waits for, so the advice can name that room.
+    assert data["bathroom"]["warm_up_via"] is True
+    assert data["bathroom"]["warm_up_rooms"] == ["Bedroom"]
+    assert coordinator.hass.calls == []
+    # The rooms are still listed in the order of the floor plan.
+    assert list(data) == ["bathroom", "bedroom"]
+

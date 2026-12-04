@@ -439,6 +439,34 @@ def test_a_reading_that_drops_out_is_said_on_the_airing():
     assert room.result["airing"]["unmeasured"] is True
 
 
+def test_a_sensor_that_drops_out_does_not_end_a_noticed_airing():
+    # No window contact and no CO2 sensor: the airing is noticed because the
+    # room cools and dries.
+    room = Room(co2=None, window_open=None, temperature=21.0, humidity=50.0)
+    for _ in range(4):
+        room.step()
+    falling = [(20.7, 48.5), (20.4, 47.5), (20.1, 46.5), (19.9, 45.8), (19.7, 45.2),
+               (19.5, 44.6), (19.4, 44.2), (19.3, 43.8), (19.2, 43.4), (19.1, 43.0), (19.0, 42.7)]
+    kinds = []
+    for temperature, humidity in falling:
+        kinds += room.step(temperature=temperature, humidity=humidity)
+    assert "airing_started" in kinds
+    assert room.result["airing"]["source"] == "detected"
+    assert room.result["airing"]["elapsed_minutes"] >= 10
+    # The sensor misses three readings: the room is still being aired.
+    kinds = []
+    for _ in range(3):
+        kinds += room.step(temperature=None, humidity=None)
+    assert "airing_finished" not in kinds
+    assert room.result["airing"]["source"] == "detected"
+    # It comes back, still cooling: the same airing goes on.
+    kinds = []
+    for temperature, humidity in ((18.6, 42.0), (18.5, 41.8), (18.4, 41.6)):
+        kinds += room.step(temperature=temperature, humidity=humidity)
+    assert "airing_finished" not in kinds
+    assert room.result["airing"]["source"] == "detected"
+
+
 def test_a_missed_temperature_reading_does_not_hand_an_airing_to_the_clock():
     # A warm evening, aired to cool down: the thermometer decides the end.
     evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}

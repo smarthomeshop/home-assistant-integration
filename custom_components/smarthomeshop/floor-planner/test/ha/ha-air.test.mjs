@@ -47,7 +47,7 @@ test('an airing shows how far it is and when the window can close', () => {
     assert.deepEqual(notes, {
         open: { text: 'Aan het luchten, 3 van 7 min', tone: 'active' },
         noticed: { text: 'Aan het luchten, 4 min', tone: 'active' },
-        done: { text: 'Genoeg gelucht', tone: 'good' },
+        done: { text: 'Genoeg gelucht, raam dichtdoen', tone: 'good' },
         cold: { text: 'Raam dichtdoen', tone: 'urgent' },
         summer: { text: 'Ramen dicht houden', tone: 'info' },
     });
@@ -160,9 +160,9 @@ test('the plan never claims fresh air that was not measured', () => {
         damp: { has_window: true, via_names: [], route_windows: 1 },
     }), 'en', NOW);
     assert.deepEqual(notes, {
-        clock: { text: 'Time is up', tone: 'info' },
+        clock: { text: 'Time is up, close the window', tone: 'info' },
         hall: { text: 'Time is up, close the windows in Kitchen', tone: 'info' },
-        damp: { text: 'Time is up', tone: 'info' },
+        damp: { text: 'Time is up, close the window', tone: 'info' },
     });
 });
 
@@ -182,6 +182,11 @@ test('after a cut short airing the room says when it can be aired again', () => 
         counted: { text: 'Wärmt auf, in 14 Min. wieder lüften', tone: 'info' },
         open: { text: 'Wärmt nach dem Lüften auf', tone: 'info' },
     });
+    // A room aired through one that warms up waits for that room, by name.
+    const waiting = advice({ state: 'warming_up', warm_up_minutes: 9, warm_up_via: true, warm_up_rooms: ['Küche'] });
+    const shown = roomNotesWithShort(planned({ bad: waiting }, { bad: { has_window: false, via_names: ['Küche', 'Flur'], route_windows: 1 } }), 'de', NOW);
+    assert.equal(shown.bad.text, 'Warten, bis Küche wieder warm ist');
+    assert.equal(shown.bad.short, 'Später lüften');
 });
 
 test('closing asks for every window that was opened', () => {
@@ -270,7 +275,7 @@ test('a held room says only what is known about its own air', () => {
     assert.deepEqual(notes, {
         clock: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
         timed: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
-        cool: { text: 'Ya hace fresco, déjala abierta para Bathroom', tone: 'active' },
+        cool: { text: 'Ya está fresco, déjala abierta para Bathroom', tone: 'active' },
         dry: { text: 'Ya no seca, déjala abierta para Bathroom', tone: 'active' },
         fresh: { text: 'Fresco, déjala abierta para Bathroom', tone: 'active' },
     });
@@ -284,13 +289,13 @@ test('a cooling airing ends cool enough', () => {
         many: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
     }), 'nl', NOW);
     assert.deepEqual(notes, {
-        own: { text: 'Koel genoeg', tone: 'good' },
+        own: { text: 'Koel genoeg, raam dichtdoen', tone: 'good' },
         via: { text: 'Koel genoeg, raam in Kitchen dichtdoen', tone: 'good' },
         many: { text: 'Koel genoeg, ramen in Kitchen dichtdoen', tone: 'good' },
     });
     // An airing for fresh air on a warm day ends aired enough, not cool enough.
     const fresh = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 9 } });
-    assert.deepEqual(airRoomNotes(overview({ a: fresh }), 'nl', NOW), { a: { text: 'Genoeg gelucht', tone: 'good' } });
+    assert.deepEqual(airRoomNotes(overview({ a: fresh }), 'nl', NOW), { a: { text: 'Genoeg gelucht, raam dichtdoen', tone: 'good' } });
 });
 
 test('the notes drawn on the map are also there as text', () => {
@@ -321,7 +326,7 @@ test('a long line has a short form that keeps what to do', () => {
     // What to do, not only what is going on.
     assert.equal(notes.humid.short, 'Fermez la fenêtre');
     assert.equal(notes.held.short, 'Laissez ouvert pour Bathroom');
-    assert.equal(notes.plain.short, undefined);
+    assert.equal(notes.plain.short, 'Gardez-les fermées');
     // In the smallest rooms only the action is left.
     assert.equal(notes.via.tiny, 'Aérez maintenant');
     assert.equal(notes.held.tiny, 'Laissez ouvert');
@@ -337,14 +342,27 @@ test('a long line has a short form that keeps what to do', () => {
         humid: [advice({ state: 'close_window', close_reason: 'humid' }), own],
         enough: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9 } }), rooms],
         warm: [advice({ state: 'warming_up', warm_up_minutes: 12 }), own],
+        // Lines that had no short form before: they turned into columns of words.
+        warmOpen: [advice({ state: 'warming_up', warm_up_minutes: null }), own],
+        warmVia: [advice({ state: 'warming_up', warm_up_minutes: 6, warm_up_via: true, warm_up_rooms: ['Kitchen'] }), rooms],
+        wait: [advice({ state: 'wait' }), own],
+        waitUnknown: [advice({ state: 'wait', outdoor_humidity_assumed: true }), own],
+        later: [advice({ state: 'air', reason: 'cooling', minutes: null, outdoor_temperature: null }), own],
+        laterVia: [advice({ state: 'air', reason: 'cooling', minutes: null, outdoor_temperature: null }), rooms],
+        keepClosed: [advice({ state: 'keep_closed' }), own],
+        // With a window of its own, the end of an airing says to close it.
+        enoughOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9 } }), own],
+        coolOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 30, cooling: true } }), own],
+        timeUpOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9, unmeasured: true } }), own],
     };
     const actions = {
-        en: /^(Air|Keep|Close|Warming|Time to close)/, nl: /(luchten|laten|dichtdoen|Warmt|Tijd om dicht te doen)/, de: /(lüften|lassen|schließen|Wärmt|Zeit zum Schließen)/,
-        fr: /^(Aérez|Laissez|Fermez|Se réchauffe|Il est temps de fermer)/, es: /^(Ventila|Déjala|Cierra|Calentándose|Hora de cerrar)/,
+        en: /^(Air|Keep|Close|Warming|Time to close)/, nl: /([Ll]uchten|laten|dichtdoen|Warmt|Tijd om dicht te doen)/, de: /([Ll]üften|lassen|schließen|Wärmt|Zeit zum Schließen)/,
+        fr: /^(Aérez|Laissez|Gardez|Fermez|Se réchauffe|Il est temps de fermer)/, es: /^(Ventila|Déjala|Mantenlas|Cierra|Calentándose|Hora de cerrar)/,
     };
     for (const language of Object.keys(actions)) {
         const shown = roomNotesWithShort(planned(Object.fromEntries(Object.entries(states).map(([key, [room]]) => [key, room])),
             Object.fromEntries(Object.entries(states).map(([key, [, plan]]) => [key, plan]))), language, NOW);
+        assert.deepEqual(Object.keys(shown).sort(), Object.keys(states).sort(), language);
         for (const [key, note] of Object.entries(shown)) {
             assert.ok(note.short && note.short.length < note.text.length, `${language}.${key}: ${note.text}`);
             assert.match(note.short, actions[language], `${language}.${key}: ${note.short}`);

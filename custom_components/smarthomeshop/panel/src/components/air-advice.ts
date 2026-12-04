@@ -146,6 +146,12 @@ export class AirAdviceSection extends LitElement {
   @state() private _allVia: string[] = [];
   @state() private _testing = false;
   @state() private _testResult: { text: string; error?: boolean; info?: boolean; everyPhone?: boolean } | null = null;
+  /** Said to a screen reader in the settings: that it is saving, and what Forget did. */
+  @state() private _dialogStatus = '';
+  /** The room whose Forget did not work, so the error shows next to it. */
+  @state() private _forgetError = '';
+  /** Cards whose mould chip shows what the risk means. */
+  @state() private _mouldOpen: string[] = [];
   private _changedRooms = new Set<string>();
   /** The order of the cards as last shown, kept while someone works in the list. */
   private _order: string[] = [];
@@ -153,6 +159,10 @@ export class AirAdviceSection extends LitElement {
   private _pointerInGrid = false;
   private _noticeTimers = new Map<string, number>();
   private _opener: HTMLElement | null = null;
+  /** The room the settings were opened for, to return to when its button is gone. */
+  private _openerRoom = '';
+  /** Where the keyboard was when the dialog asked to discard the changes. */
+  private _discardFrom: HTMLElement | null = null;
   private _timer?: number;
   private _unsupported = false;
   private _loading = false;
@@ -266,7 +276,16 @@ export class AirAdviceSection extends LitElement {
     .btn.primary:hover { background: color-mix(in srgb, var(--shs-primary) 88%, black); color: #fff; }
     .btn.danger:hover { border-color: var(--error-color, #ef4444); color: var(--error-color, #ef4444); }
     .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+    /* Saving is the very thing to read on it, so it stays at full strength. */
+    .btn.primary[aria-disabled="true"] { opacity: 1; }
     .btn.primary[aria-disabled="true"]:hover { background: var(--shs-primary); }
+    .spinner { flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: shs-air-spin 0.8s linear infinite; }
+    @keyframes shs-air-spin { to { transform: rotate(360deg); } }
+    .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    .chip-toggle { border: 0; font: inherit; font-size: 12px; cursor: pointer; }
+    .chip-toggle:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; }
+    .chip-toggle .more { --mdc-icon-size: 14px; margin-right: -3px; }
+    .forget-error { margin: 8px 0 0; }
     .btn ha-icon { --mdc-icon-size: 15px; }
     .snooze-row { display: grid; gap: 6px; margin-top: auto; font-size: 12px; color: var(--secondary-text-color); }
     .snooze-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -289,6 +308,8 @@ export class AirAdviceSection extends LitElement {
     .dialog-head div { flex: 1; min-width: 0; }
     .dialog-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; margin: -6px -8px 0 0; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--secondary-text-color); cursor: pointer; }
     .dialog-close:hover { background: var(--secondary-background-color); color: var(--primary-text-color); }
+    .dialog-close[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+    .dialog-close[aria-disabled="true"]:hover { background: transparent; color: var(--secondary-text-color); }
     .dialog-body { flex: 1; overflow-y: auto; padding: 4px 20px 18px; }
     .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--divider-color); }
     .dialog-foot .error { flex: 1; margin: 0; }
@@ -352,13 +373,17 @@ export class AirAdviceSection extends LitElement {
       .room .actions .btn { flex: 1 1 auto; justify-content: center; }
       .link { min-height: 40px; }
       .check { min-height: 44px; }
+      .chip-toggle { min-height: 30px; }
       .icon-btn, .dialog-close { width: 40px; height: 40px; flex-basis: 40px; }
       details.room-settings summary { flex-wrap: wrap; }
       details.room-settings summary .muted { flex-basis: 100%; margin-left: 26px; }
       .outdoor .wide { display: none; }
       .outdoor .narrow { display: inline; }
     }
-    @media (prefers-reduced-motion: reduce) { .progress > span { transition: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .progress > span { transition: none; }
+      .spinner { animation: none; border-right-color: currentColor; opacity: 0.6; }
+    }
   `;
 
   connectedCallback(): void {
@@ -528,6 +553,10 @@ export class AirAdviceSection extends LitElement {
     if (!this._overview) return;
     const active = this.shadowRoot?.activeElement;
     this._opener = active instanceof HTMLElement ? active : null;
+    this._openerRoom = roomId;
+    this._discardFrom = null;
+    this._dialogStatus = '';
+    this._forgetError = '';
     this._home = clone(this._overview.settings);
     this._rooms = Object.fromEntries(this._overview.rooms.map(room => [room.room_id, clone(room.settings)]));
     this._changedRooms = new Set();
@@ -557,21 +586,53 @@ export class AirAdviceSection extends LitElement {
   private _closeSettings(force = false): void {
     if (this._saving) return;
     if (this._dirty && !force) {
+      if (!this._confirmDiscard) {
+        // Keep editing brings the keyboard back here.
+        const active = this.shadowRoot?.activeElement;
+        this._discardFrom = active instanceof HTMLElement ? active : null;
+      }
       this._confirmDiscard = true;
       void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.discard-keep')?.focus());
       return;
     }
     this._dialog = false;
     this._confirmDiscard = false;
+    this._discardFrom = null;
     this._expandRoom = '';
     void this._load();
     this._restoreFocus();
   }
 
+  /** Back to the settings: the keyboard returns to where it was, or else to Cancel. */
+  private _keepEditing(): void {
+    const from = this._discardFrom;
+    this._discardFrom = null;
+    this._confirmDiscard = false;
+    void this.updateComplete.then(() => {
+      const usable = from?.isConnected && from.offsetParent !== null;
+      (usable ? from : this.renderRoot.querySelector<HTMLElement>('.dialog-cancel'))?.focus();
+    });
+  }
+
+  /**
+   * After the settings close, the keyboard goes back to the button that
+   * opened them. A button that is gone, such as Choose a room once the room
+   * has a way to air it, gives way to the heading of its room, or else to the
+   * settings button.
+   */
   private _restoreFocus(): void {
     const opener = this._opener;
+    const roomId = this._openerRoom;
     this._opener = null;
-    void this.updateComplete.then(() => opener?.isConnected && opener.focus());
+    this._openerRoom = '';
+    void this.updateComplete.then(() => {
+      if (opener?.isConnected && opener.offsetParent !== null) {
+        opener.focus();
+        return;
+      }
+      const heading = roomId ? this.renderRoot.querySelector<HTMLElement>(`[data-room-heading="${CSS.escape(roomId)}"]`) : null;
+      (heading || this.renderRoot.querySelector<HTMLElement>('[data-air-settings]'))?.focus();
+    });
   }
 
   /** Escape closes the dialog and Tab stays inside it, as in any modal dialog. */
@@ -623,6 +684,7 @@ export class AirAdviceSection extends LitElement {
     if (!this._home || this._saving) return;
     this._saving = true;
     this._dialogError = '';
+    this._dialogStatus = this._t('Saving...');
     // Save can still be reached while saving, so the keyboard and a screen
     // reader stay on it and hear that it is saving. When the keyboard was in
     // a field, which cannot be used while saving, it moves to Save.
@@ -641,6 +703,7 @@ export class AirAdviceSection extends LitElement {
       this._expandRoom = '';
       this._restoreFocus();
     } catch {
+      this._dialogStatus = '';
       this._dialogError = this._t('Could not save the air advice settings.');
       // Keep the keyboard on Save, to try again.
       void this.updateComplete.then(() => {
@@ -700,22 +763,47 @@ export class AirAdviceSection extends LitElement {
     });
   }
 
+  /** Ask before forgetting; the keyboard goes to Cancel, the safe choice. */
+  private _startReset(roomId: string): void {
+    this._confirmReset = roomId;
+    this._forgetError = '';
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] .forget-cancel`)?.focus());
+  }
+
+  /** Not forgotten after all: back to the button that asked. */
+  private _cancelReset(roomId: string): void {
+    this._confirmReset = '';
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] .forget-start`)?.focus());
+  }
+
   private async _forget(roomId: string): Promise<void> {
     if (this._forgetting) return;
     this._forgetting = roomId;
+    this._forgetError = '';
+    let done = false;
     try {
       await this.hass.callWS({ type: 'smarthomeshop/air/reset_learning', room_id: roomId });
       this._forgotten = [...this._forgotten, roomId];
+      this._dialogStatus = this._t('This room starts learning again.');
+      done = true;
     } catch {
-      this._dialogError = this._t('That did not work. Try again in a moment.');
+      // Said next to the room it was about, by the button to try again.
+      this._forgetError = roomId;
     } finally {
       this._forgetting = '';
       this._confirmReset = '';
-      // The pressed button is gone: back to the room it was about.
+      // The pressed button is gone: back to the room it was about, or to try again.
+      const room = `details[data-room="${CSS.escape(roomId)}"]`;
       void this.updateComplete.then(() => {
-        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] summary`)?.focus();
+        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>(done ? `${room} summary` : `${room} .forget-start`)?.focus();
       });
     }
+  }
+
+  private _toggleMould(roomId: string): void {
+    this._mouldOpen = this._mouldOpen.includes(roomId)
+      ? this._mouldOpen.filter(item => item !== roomId)
+      : [...this._mouldOpen, roomId];
   }
 
   /** A clock time, in 12 or 24 hours as chosen in the Home Assistant profile. */
@@ -753,7 +841,7 @@ export class AirAdviceSection extends LitElement {
           <div class="head-side">
             ${overview.settings.enabled && overview.rooms.length ? this._renderOutdoor(overview, admin) : nothing}
             ${admin ? html`
-              <button class="icon-btn" type="button" aria-label=${this._t('Air advice settings')} title=${this._t('Air advice settings')} @click=${() => this._openSettings()}>
+              <button class="icon-btn" type="button" data-air-settings aria-label=${this._t('Air advice settings')} title=${this._t('Air advice settings')} @click=${() => this._openSettings()}>
                 <ha-icon icon="mdi:cog-outline"></ha-icon>
               </button>
             ` : nothing}
@@ -851,11 +939,14 @@ export class AirAdviceSection extends LitElement {
     const airing = advice?.airing || null;
     const percent = airReplacedPercent(advice);
     const reason = this._p(airReason(advice, this._number));
-    const effect = advice?.available && (advice.scores.humidity || advice.scores.mould || advice.effect === 'moistens')
+    const mouldNote = this._p(airMouldNote(advice));
+    // A room that is dry enough now is not told what airing would dry.
+    const effect = !mouldNote && advice?.available && (advice.scores.humidity || advice.scores.mould || advice.effect === 'moistens')
       ? airEffect(advice, room.plan)
       : null;
     const limit = this._p(airLimit(advice, overview.settings.max_temperature_drop, this._number));
-    const mouldNote = this._p(airMouldNote(advice));
+    const mould = advice?.mould_level === 'high' || advice?.mould_level === 'raised' ? advice.mould_level : '';
+    const mouldOpen = Boolean(mould) && this._mouldOpen.includes(room.room_id);
     const lastAired = airMoment(advice?.last_aired, this._now);
     const next = !airing && advice?.next_airing && Date.parse(advice.next_airing) - this._now > 60000
       ? airMoment(advice.next_airing, this._now)
@@ -899,8 +990,13 @@ export class AirAdviceSection extends LitElement {
             ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2"></ha-icon>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
             ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer"></ha-icon>${this._number(advice.temperature, 1)} °C</span>` : nothing}
             ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent"></ha-icon>${Math.round(advice.humidity)}%</span>` : nothing}
-            ${advice.mould_level === 'high' || advice.mould_level === 'raised' ? html`<span class="chip ${advice.mould_level}" title=${this._t('Estimated from the humidity in the room over the past day and how cold the walls get. Mould grows where a wall stays damp for days.')}><ha-icon icon="mdi:wall"></ha-icon>${this._t(advice.mould_level === 'high' ? 'Mould risk high' : 'Mould risk raised')}</span>` : nothing}
+            ${mould ? html`
+              <button class="chip chip-toggle ${mould}" type="button" aria-expanded=${mouldOpen ? 'true' : 'false'} aria-controls=${mouldOpen ? `air-mould-${room.room_id}` : nothing} @click=${() => this._toggleMould(room.room_id)}>
+                <ha-icon icon="mdi:wall"></ha-icon>${this._t(mould === 'high' ? 'Mould risk high' : 'Mould risk raised')}<ha-icon class="more" icon=${mouldOpen ? 'mdi:chevron-up' : 'mdi:information-outline'}></ha-icon>
+              </button>
+            ` : nothing}
           </div>
+          ${mouldOpen ? html`<p class="hint" id="air-mould-${room.room_id}"><ha-icon icon="mdi:wall"></ha-icon><span>${this._t('Estimated from the humidity in the room over the past day and how cold the walls get. Mould grows where a wall stays damp for days.')} ${this._t('To lower the risk, air when the advice asks for it and keep the room warm.')}</span></p>` : nothing}
         ` : nothing}
         <div class="facts">
           <span>${lastAired ? this._t('Last aired {when}', { when: this._p(lastAired) }) : this._t('Not aired yet')}</span>
@@ -1081,8 +1177,9 @@ export class AirAdviceSection extends LitElement {
               <h2 id="air-settings-title">${this._t('Air advice settings')}</h2>
               <p>${this._t('Advice on when and how long to air each room, from the sensors in the room and the air outside.')}</p>
             </div>
-            <button class="dialog-close" type="button" aria-label=${this._t('Close')} @click=${() => this._closeSettings()}><ha-icon icon="mdi:close"></ha-icon></button>
+            <button class="dialog-close" type="button" aria-label=${this._t('Close')} aria-disabled=${this._saving ? 'true' : 'false'} @click=${() => this._closeSettings()}><ha-icon icon="mdi:close"></ha-icon></button>
           </div>
+          <div class="sr-only" role="status" aria-live="polite">${this._dialogStatus}</div>
           <div class="dialog-body" ?inert=${this._saving}>
             <div class="group">
               <div class="switch-row">
@@ -1251,12 +1348,12 @@ export class AirAdviceSection extends LitElement {
           <div class="dialog-foot">
             ${this._confirmDiscard ? html`
               <p class="discard" role="alert">${this._t('Discard your changes?')}</p>
-              <button class="btn discard-keep" type="button" @click=${() => { this._confirmDiscard = false; }}>${this._t('Keep editing')}</button>
+              <button class="btn discard-keep" type="button" @click=${() => this._keepEditing()}>${this._t('Keep editing')}</button>
               <button class="btn danger" type="button" @click=${() => this._closeSettings(true)}>${this._t('Discard')}</button>
             ` : html`
               ${this._dialogError ? html`<p class="error" role="alert">${this._dialogError}</p>` : nothing}
-              <button class="btn" type="button" ?disabled=${this._saving} @click=${() => this._closeSettings()}>${this._t('Cancel')}</button>
-              <button class="btn primary" type="button" aria-disabled=${this._saving ? 'true' : 'false'} @click=${() => this._save()}>${this._saving ? this._t('Saving...') : this._t('Save')}</button>
+              <button class="btn dialog-cancel" type="button" ?disabled=${this._saving} @click=${() => this._closeSettings()}>${this._t('Cancel')}</button>
+              <button class="btn primary" type="button" aria-disabled=${this._saving ? 'true' : 'false'} @click=${() => this._save()}>${this._saving ? html`<span class="spinner" aria-hidden="true"></span>${this._t('Saving...')}` : this._t('Save')}</button>
             `}
           </div>
         </section>
@@ -1390,13 +1487,14 @@ export class AirAdviceSection extends LitElement {
           </div>
           <div class="actions" style="margin-top: 14px">
             ${this._forgotten.includes(id) ? html`<span class="muted">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
-              <span class="muted">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
-              <button class="btn danger" type="button" ?disabled=${this._forgetting === id} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
-              <button class="btn" type="button" ?disabled=${this._forgetting === id} @click=${() => { this._confirmReset = ''; }}>${this._t('Cancel')}</button>
+              <span class="muted" id="air-forget-${id}">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
+              <button class="btn danger" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
+              <button class="btn forget-cancel" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._cancelReset(id)}>${this._t('Cancel')}</button>
             ` : html`
-              <button class="btn" type="button" @click=${() => { this._confirmReset = id; }}>${this._t('Forget what this room learned')}</button>
+              <button class="btn forget-start" type="button" @click=${() => this._startReset(id)}>${this._t('Forget what this room learned')}</button>
             `}
           </div>
+          ${this._forgetError === id ? html`<p class="status error forget-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._t('That did not work. Try again in a moment.')}</span></p>` : nothing}
         </div>
       </details>
     `;
