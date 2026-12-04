@@ -619,9 +619,10 @@ def airing_progress(
     Returns the state ("airing", "aired_enough" or "close_window"), why the
     window should close ("cooled", "long", "limit", "heat" or "humid"), the part of the
     air that is fresh by now, the minutes still to go, whether the airing
-    runs past its planned time because the air is not fresh yet, and whether
+    runs past its planned time because the air is not fresh yet, whether
     a sensor the airing counted on stopped reporting (then the planned time
-    decides, without calling the air fresh).
+    decides, without calling the air fresh), and whether nothing at all can
+    tell when it is done (`open_ended`).
 
     The measurements decide when an airing has done its work. The clock only
     decides for what no sensor can check, and for the limits: in the heating
@@ -648,6 +649,9 @@ def airing_progress(
         # The CO2 sensor shows directly how much of the old air is gone.
         measured = (start.co2 - now.co2) / (start.co2 - OUTDOOR_CO2_PPM)
         replaced = min(1.0, max(0.0, measured))
+        replaced_from = "co2"
+    else:
+        replaced_from = "time" if replaced is not None else None
 
     # Every target a sensor can check right now: (reached, minutes to go).
     checks: list[tuple[bool, float | None]] = []
@@ -756,11 +760,15 @@ def airing_progress(
         ),
         "close_reason": close_reason,
         "replaced": None if replaced is None else round(replaced, 2),
+        # Measured by the CO2 sensor, or worked out from the time.
+        "replaced_from": replaced_from,
         "remaining_minutes": remaining,
         "extended": extended and not close_reason,
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
         "timed": timed and enough and not close_reason,
+        # No reading and no planned time can tell when this airing is done.
+        "open_ended": not checks and planned_minutes is None,
     }
 
 

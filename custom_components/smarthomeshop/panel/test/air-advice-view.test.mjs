@@ -376,10 +376,29 @@ test('a room behind a window that warms up waits for that room, by name', () => 
   const waiting = advice({ state: 'warming_up', warm_up_minutes: 9, warm_up_via: true, warm_up_rooms: ['Kitchen'] });
   // Only the room that warms up is named, and the room itself is not called warm or cold.
   assert.deepEqual(airBadge(waiting, NOW), { label: 'Wait before airing', tone: 'info' });
-  assert.deepEqual(airHeadline(waiting, route), ['Waiting for {rooms} to warm up after airing. Air again in about {minutes} minutes.', { rooms: 'Kitchen', minutes: 9 }]);
-  assert.deepEqual(airHeadline({ ...waiting, warm_up_minutes: 1 }, route), ['Waiting for {rooms} to warm up after airing. Air again in about 1 minute.', { rooms: 'Kitchen' }]);
+  assert.deepEqual(airHeadline(waiting, route), ['Wait for {rooms} to warm up after airing. Air this room in about {minutes} minutes.', { rooms: 'Kitchen', minutes: 9 }]);
+  assert.deepEqual(airHeadline({ ...waiting, warm_up_minutes: 1 }, route), ['Wait for {rooms} to warm up after airing. Air this room in about 1 minute.', { rooms: 'Kitchen' }]);
   // Its own warm-up after its own airing keeps the usual words.
   assert.deepEqual(airHeadline(advice({ state: 'warming_up', warm_up_minutes: 9 }), route), ['The room is warming up after airing. Air again in about {minutes} minutes.', { minutes: 9 }]);
+});
+
+test('a room whose window stays open for another room gives no humidity for its own time', () => {
+  const own = { effect: 'dries', minutes: 1, humidity_after: 66 };
+  assert.deepEqual(airEffect(advice(own)), ['The outdoor air is drier: after this airing the humidity is about {value}% once the room is warm again.', { value: 66 }]);
+  assert.deepEqual(airEffect(advice({ ...own, shared_minutes: 6 })), ['The outdoor air is drier, so airing dries this room.']);
+});
+
+test('rooms that share a window say the time of its one message', () => {
+  const behind = { has_window: false, via_names: ['Bedroom'], route_windows: 1, route_doors: 1 };
+  assert.deepEqual(airHeadline(advice({ minutes: 4, shared_minutes: 9 }), behind), ['Open a window in {rooms} for about {minutes} minutes and keep the door open.', { rooms: 'Bedroom', minutes: 9 }]);
+  assert.deepEqual(airHeadline(advice({ minutes: 9 }), window), ['Open a window for about {minutes} minutes.', { minutes: 9 }]);
+  // A brief airing kept open longer for the room behind it is no brief airing.
+  const brief = advice({ state: 'air_briefly', limited_by: 'dry_air', minutes: 2, shared_minutes: 9 });
+  assert.deepEqual(airBadge(brief, NOW), { label: 'Air now', tone: 'urgent' });
+  assert.equal(airLimit(brief, 2), null);
+  assert.deepEqual(airBadge({ ...brief, shared_minutes: null }, NOW), { label: 'Air briefly', tone: 'warn' });
+  // The share of fresh air measured by CO2 is not called estimated.
+  assert.deepEqual(airReplacedLabel(52, true, 'co2'), ['About {percent}% of the air is replaced.', { percent: 52 }]);
 });
 
 test('cooling through another room asks to keep every door on the way open', () => {

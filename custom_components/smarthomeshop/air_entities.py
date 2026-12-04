@@ -56,6 +56,10 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     if state == "aired_enough" and airing.get("cooling"):
         # An airing to cool the room, ended on its temperature.
         return "cool_enough"
+    if state == "warming_up" and advice.get("warm_up_via"):
+        # A room without a window waits while the room it is aired through
+        # warms up: it is not warming up itself (`warm_up_rooms` says which).
+        return "wait"
     if (
         state == "air"
         and advice.get("reason") == "cooling"
@@ -104,6 +108,7 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         attributes=(
             "reason", "effect", "blocked", "limited_by", "minutes", "humidity_after",
             "has_window", "via_names", "co2_estimated", "outdoor_humidity_assumed",
+            "warm_up_minutes", "warm_up_rooms",
         ),
     ),
     # The values below explain the advice. They are there for automations and

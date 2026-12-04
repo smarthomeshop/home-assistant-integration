@@ -2476,40 +2476,6 @@ function paintSpace(plan2, camera3, selected2, {
     include(point3);
     return point3;
   };
-  const selectedRoom = plan2.rooms.find((room) => room.id === selected2);
-  const floorOverlay = coverage2?.floorOverlay ?? (decorations ? '<g id="fp-wall-coverage-space" pointer-events="none"></g>' : "");
-  const direction2 = towardCamera(camera3);
-  const light = daylightFor(daylight2);
-  const model = paintMaquette(
-    plan2,
-    project,
-    (normal) => projectSpace(normal, 0, { ...camera3, tilt: baseTilt })[1],
-    direction2,
-    selected2,
-    floorOverlay,
-    sceneId,
-    { draft, wallMode: wallMode2, daylight: daylight2 }
-  );
-  const ceilings = plan2.rooms.filter((room) => room.ceiling || room === selectedRoom).map((room) => {
-    const outline = roomCorners(room);
-    const ceilingPoint = (point3) => project(point3, ceilingHeightAt(room, coordinates(...point3)));
-    const ridge = room.ceiling?.type === "gable";
-    const alongX = room.ceiling?.direction.startsWith("x");
-    const ridgeEnds = alongX ? [[room.x + room.width / 2, room.y], [room.x + room.width / 2, room.y + room.depth]] : [[room.x, room.y + room.depth / 2], [room.x + room.width, room.y + room.depth / 2]];
-    const [first, last] = ridgeEnds;
-    const axis = alongX ? 0 : 1;
-    const path2 = ridge ? polygonEdges(outline).flatMap(([a, b]) => {
-      const t = (first[axis] - a[axis]) / (b[axis] - a[axis]);
-      return t > 0 && t < 1 ? [a, a.map((value, i) => value + (b[i] - value) * t)] : [a];
-    }) : outline;
-    const ridges = ridge ? roomLineSpans(room, coordinates(...first), coordinates(...last)).map((span) => span.map((t) => first.map((value, i) => value + (last[i] - value) * t))) : [];
-    const dropLines = [outline[0], outline[Math.floor(outline.length / 2)], ...ridges.flat()];
-    return `<g class="fp-space-ceiling${room === selectedRoom ? " selected" : ""}">
-            ${spacePolygon("polygon", path2.map(ceilingPoint))}
-            ${ridges.map((line) => spacePolygon("polyline", line.map(ceilingPoint))).join("")}
-            ${dropLines.map((point3) => spacePolygon("polyline", [project(point3), ceilingPoint(point3)])).join("")}
-        </g>`;
-  });
   const floorWidthAt = (room, [x, y]) => {
     const corners = roomCorners(room).map((point3) => projectSpace(point3, 0, camera3));
     let left2 = -Infinity, right2 = Infinity;
@@ -2522,6 +2488,7 @@ function paintSpace(plan2, camera3, selected2, {
     });
     return Number.isFinite(left2) && Number.isFinite(right2) ? 2 * Math.min(x - left2, right2 - x) : 0;
   };
+  const tints2 = [];
   const labels = plan2.rooms.map((room) => {
     const note = roomNotes2?.get(room.haRoom ?? room.id);
     const big = Math.min(room.width, room.depth) >= 2;
@@ -2545,8 +2512,12 @@ function paintSpace(plan2, camera3, selected2, {
           const lines3 = noteLines(text3, (chars + 0.5) * noteSize * 0.56, noteSize);
           if (bare2 && lines3.length > 2) break;
           const over2 = spill(lines3);
+          if (best && best.over <= 0) {
+            if (lines3.length > best.lines.length || over2 > 0) break;
+            best = { lines: lines3, over: over2 };
+            continue;
+          }
           if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
-          if (over2 <= 0) break;
         }
         return best;
       };
@@ -2567,16 +2538,52 @@ function paintSpace(plan2, camera3, selected2, {
     const { named: named2, bare, x, y, title, lines, first } = layout2;
     const name = named2 ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
-    const floor = bare ? spacePolygon(
-      "polygon",
-      roomCorners(room).map((point3) => projectSpace(point3, 0, camera3).map((value) => +value.toFixed(3))),
-      `class="fp-space-note-floor" data-tone="${tone}"`
-    ) : "";
+    if (bare) {
+      tints2.push(spacePolygon(
+        "polygon",
+        roomCorners(room).map((point3) => projectSpace(point3, 0, camera3).map((value) => +value.toFixed(3))),
+        `class="fp-space-note-floor" data-tone="${tone}"`
+      ));
+    }
     if (lines.length === 1 && !title) {
-      return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
+      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
     }
     const rows = title ? [title, ...lines] : lines;
-    return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+  });
+  const selectedRoom = plan2.rooms.find((room) => room.id === selected2);
+  const floorOverlay = coverage2?.floorOverlay ?? (decorations ? '<g id="fp-wall-coverage-space" pointer-events="none"></g>' : "");
+  const direction2 = towardCamera(camera3);
+  const light = daylightFor(daylight2);
+  const model = paintMaquette(
+    plan2,
+    project,
+    (normal) => projectSpace(normal, 0, { ...camera3, tilt: baseTilt })[1],
+    direction2,
+    selected2,
+    floorOverlay + tints2.join(""),
+    sceneId,
+    { draft, wallMode: wallMode2, daylight: daylight2 }
+  );
+  const ceilings = plan2.rooms.filter((room) => room.ceiling || room === selectedRoom).map((room) => {
+    const outline = roomCorners(room);
+    const ceilingPoint = (point3) => project(point3, ceilingHeightAt(room, coordinates(...point3)));
+    const ridge = room.ceiling?.type === "gable";
+    const alongX = room.ceiling?.direction.startsWith("x");
+    const ridgeEnds = alongX ? [[room.x + room.width / 2, room.y], [room.x + room.width / 2, room.y + room.depth]] : [[room.x, room.y + room.depth / 2], [room.x + room.width, room.y + room.depth / 2]];
+    const [first, last] = ridgeEnds;
+    const axis = alongX ? 0 : 1;
+    const path2 = ridge ? polygonEdges(outline).flatMap(([a, b]) => {
+      const t = (first[axis] - a[axis]) / (b[axis] - a[axis]);
+      return t > 0 && t < 1 ? [a, a.map((value, i) => value + (b[i] - value) * t)] : [a];
+    }) : outline;
+    const ridges = ridge ? roomLineSpans(room, coordinates(...first), coordinates(...last)).map((span) => span.map((t) => first.map((value, i) => value + (last[i] - value) * t))) : [];
+    const dropLines = [outline[0], outline[Math.floor(outline.length / 2)], ...ridges.flat()];
+    return `<g class="fp-space-ceiling${room === selectedRoom ? " selected" : ""}">
+            ${spacePolygon("polygon", path2.map(ceilingPoint))}
+            ${ridges.map((line) => spacePolygon("polyline", line.map(ceilingPoint))).join("")}
+            ${dropLines.map((point3) => spacePolygon("polyline", [project(point3), ceilingPoint(point3)])).join("")}
+        </g>`;
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];

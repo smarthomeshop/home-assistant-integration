@@ -42,3 +42,11 @@ def test_cooling_says_cool_enough_and_a_hint_is_no_request():
     # An airing the clock ended because the outdoor air is unknown.
     assert _advice_value({"state": "aired_enough", "airing": {"timed": True}}) == "airing_time_over"
 
+
+def test_a_room_that_waits_for_another_room_says_wait_and_which_room():
+    waiting = {"state": "warming_up", "warm_up_via": True, "warm_up_rooms": ["Bedroom"], "warm_up_minutes": 11}
+    assert _advice_value(waiting) == "wait"
+    assert _advice_value({"state": "warming_up", "warm_up_via": False}) == "warming_up"
+    sensor = next(sensor for sensor in AIR_SENSORS if sensor.key == "air_advice")
+    assert {"warm_up_rooms", "warm_up_minutes"} <= set(sensor.attributes)
+

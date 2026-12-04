@@ -374,10 +374,23 @@ def test_an_airing_is_enough_once_the_co2_is_gone():
     assert progress["state"] == "airing"
     assert progress["remaining_minutes"] == 6
     assert progress["replaced"] == pytest.approx(0.46, abs=0.01)
+    assert progress["replaced_from"] == "co2"
 
     progress = airing_progress(5, 8, start, done, time_constant=4)
     assert progress["state"] == "aired_enough"
     assert progress["replaced"] == pytest.approx(0.76, abs=0.01)
+
+
+def test_an_airing_nothing_can_judge_is_open_ended():
+    # A window opened in a room without readings and without advice to air.
+    blank = Conditions(outdoor_temperature=6)
+    progress = airing_progress(30, None, blank, blank)
+    assert progress["state"] == "airing"
+    assert progress["open_ended"] is True
+    # With a planned time or a reading it is not.
+    assert airing_progress(4, 8, blank, blank)["open_ended"] is False
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=6)
+    assert airing_progress(2, None, start, start, time_constant=4)["open_ended"] is False
 
 
 def test_an_airing_is_enough_when_its_time_is_up():
@@ -388,6 +401,8 @@ def test_an_airing_is_enough_when_its_time_is_up():
     assert progress["state"] == "aired_enough"
     assert progress["remaining_minutes"] == 0
     assert progress["replaced"] == pytest.approx(0.86, abs=0.01)
+    # Without CO2 the share of fresh air is worked out from the time.
+    assert progress["replaced_from"] == "time"
 
 
 def test_the_window_should_close_when_the_room_cools_too_far():

@@ -235,14 +235,16 @@ room itself, and as entities of the room.
   when there is one. Without it the airing is recognised from the drop in
   CO2, or in cold weather from the room cooling and drying at the same time.
   The same readings tell when it ended, and a reading or two that goes
-  missing does not end it. In the settings of a room you choose the contacts of its Home Assistant area
-  (automatic), contacts you pick, or no contacts. You can also tap **Mark as
-  aired**; while a window contact reports the window open right now, nothing
-  is recorded and that airing counts by itself once the window closes. The
-  **Aired** button on a phone then answers with a short message that says so.
-  When an airing was recognised from the measurements, the room offers
-  **Window is closed** and **I did not air** to correct it, and so does a room
-  whose window contact stopped reporting.
+  missing does not end it. In the settings of a room you choose the contacts
+  of its Home Assistant area (automatic), contacts you pick, or no contacts. A
+  room without a window follows the contacts of the rooms it is aired
+  through. You can also tap **Mark as aired**; while a window contact reports
+  the window open right now, nothing is recorded and that airing counts by
+  itself once the window closes. The **Aired** button on a phone then answers
+  with a short message that says so. When an airing was recognised from the
+  measurements, the room offers **Window is closed** and **I did not air** to
+  correct it, and so does a room whose window contact stopped reporting;
+  while its contact reports the window open again, the airing goes on.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -253,10 +255,11 @@ room itself, and as entities of the room.
   itself (the room got too cold or too warm, or the window has been open long
   enough while you heat) counts for both, naming the room it is about. A
   hallway aired through two rooms closes both windows together.
-- **Cooling down in summer.** When it is warm inside and cooler outside the
-  advice is to open the windows, and to keep them closed while it is warmer
-  outside. Without an outdoor temperature it shows **Air when cooler
-  outside** as a hint: it is no request to air, so it sends no message.
+- **Cooling down in summer.** From about 26 °C inside the advice is to open
+  the windows when it is at least 2 degrees cooler outside, until the room is
+  back at 24 °C, and to keep them closed while it is not. Without an outdoor
+  temperature it shows **Air when cooler outside** as a hint: it is no request
+  to air, so it sends no message.
 - **Presence counts.** A room in use fills up faster. For a room without a
   CO2 sensor the advice estimates the stale air from how long somebody has
   been in the room. When a sensor misses a few readings, its last CO2,
@@ -300,13 +303,16 @@ A room does not ask again within the time you set, and a room without a way
 to air it gets no message to open a window. Rooms aired through the same
 window send one message: when every room that a room without a window is
 aired through asks for air itself, that room stays silent and their message
-asks you to keep the door to it open too, for as long as the room that needs
-it longest. While you heat, that message keeps the time of the room with the
-window, because the window closes then for that room's sake. A room behind
-it that needs cooling makes the message say to keep the window open while it
-is cooler outside. A phone that did not accept a message gets it again a
-minute later, as long as it still applies; the phones that got it are not
-sent it twice.
+asks you to keep the door to it open too (**Aired** on it counts for those
+rooms as well), for as long as the room that needs it longest. When the time
+of the room with the window is kept short to keep the warmth in, or by the
+longest airing, the message keeps that time, because the window closes then
+for that room's sake; while you heat, it is at most twice that room's own
+time, or 10 minutes when that is longer. A room behind it that needs cooling
+makes the message say to keep the window open while it is cooler outside. A
+message counts as sent once a phone has it. A phone that did not accept it is
+tried again on the next two updates, as long as the message still applies;
+the phones that got it are not sent it twice.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -320,8 +326,10 @@ risk**, **Last aired**, **Next airing**, **Air exchange time**, the binary
 sensors **Airing recommended** and **Airing**, and a **Mark as aired** button.
 **Air advice** shows **Airing time is over** instead of **Aired enough** when
 the clock ended an airing because its sensor stopped reporting or the outdoor
-humidity was unknown, **Cool enough** after airing to cool down, and **Air
-when cooler outside** for the hint without an outdoor temperature.
+humidity was unknown, **Cool enough** after airing to cool down, **Air when
+cooler outside** for the hint without an outdoor temperature, and **Wait
+before airing** for a room without a window while a room it is aired through
+warms up (its `warm_up_rooms` attribute names them).
 These are off at first and you can turn them on in the entity settings:
 **Airing need**, **Recommended airing time**, **Humidity at the wall**,
 **Absolute humidity**, **Dew point**, **Airing time today**, **Airings
@@ -332,7 +340,8 @@ aired (a room whose window contact reports the window open is left out, and
 the action fails when that leaves nothing), `smarthomeshop.pause_air_advice`
 pauses the advice of the rooms you name or of every room, and
 `smarthomeshop.reset_air_learning` makes the rooms you name, or every room,
-start learning again. Resetting is for administrators and automations.
+start learning again. Resetting is for administrators and automations. All
+three fail when the devices or rooms you name have no air advice.
 
 For your own automations the event `smarthomeshop_air_advice` fires with a
 `type` of `airing_recommended`, `airing_started`, `aired_enough`,

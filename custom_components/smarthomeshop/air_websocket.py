@@ -254,7 +254,13 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
-    if not await coordinator.async_end_airing(msg["room_id"], msg["aired"]):
+    try:
+        ended = await coordinator.async_end_airing(msg["room_id"], msg["aired"])
+    except HomeAssistantError:
+        # A window contact reports it open right now: the airing goes on.
+        connection.send_error(msg["id"], "window_open", "The window is still open")
+        return
+    if not ended:
         connection.send_error(msg["id"], "not_found", "No airing in this room")
         return
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))

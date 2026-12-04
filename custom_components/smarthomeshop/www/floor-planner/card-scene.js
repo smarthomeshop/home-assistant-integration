@@ -1905,40 +1905,6 @@ function paintSpace(plan, camera, selected, {
     include(point2);
     return point2;
   };
-  const selectedRoom = plan.rooms.find((room) => room.id === selected);
-  const floorOverlay = coverage2?.floorOverlay ?? (decorations ? '<g id="fp-wall-coverage-space" pointer-events="none"></g>' : "");
-  const direction = towardCamera(camera);
-  const light = daylightFor(daylight);
-  const model = paintMaquette(
-    plan,
-    project,
-    (normal) => projectSpace(normal, 0, { ...camera, tilt: baseTilt })[1],
-    direction,
-    selected,
-    floorOverlay,
-    sceneId,
-    { draft, wallMode, daylight }
-  );
-  const ceilings = plan.rooms.filter((room) => room.ceiling || room === selectedRoom).map((room) => {
-    const outline = roomCorners(room);
-    const ceilingPoint = (point2) => project(point2, ceilingHeightAt(room, coordinates(...point2)));
-    const ridge = room.ceiling?.type === "gable";
-    const alongX = room.ceiling?.direction.startsWith("x");
-    const ridgeEnds = alongX ? [[room.x + room.width / 2, room.y], [room.x + room.width / 2, room.y + room.depth]] : [[room.x, room.y + room.depth / 2], [room.x + room.width, room.y + room.depth / 2]];
-    const [first, last] = ridgeEnds;
-    const axis = alongX ? 0 : 1;
-    const path = ridge ? polygonEdges(outline).flatMap(([a, b]) => {
-      const t = (first[axis] - a[axis]) / (b[axis] - a[axis]);
-      return t > 0 && t < 1 ? [a, a.map((value, i) => value + (b[i] - value) * t)] : [a];
-    }) : outline;
-    const ridges = ridge ? roomLineSpans(room, coordinates(...first), coordinates(...last)).map((span) => span.map((t) => first.map((value, i) => value + (last[i] - value) * t))) : [];
-    const dropLines = [outline[0], outline[Math.floor(outline.length / 2)], ...ridges.flat()];
-    return `<g class="fp-space-ceiling${room === selectedRoom ? " selected" : ""}">
-            ${spacePolygon("polygon", path.map(ceilingPoint))}
-            ${ridges.map((line) => spacePolygon("polyline", line.map(ceilingPoint))).join("")}
-            ${dropLines.map((point2) => spacePolygon("polyline", [project(point2), ceilingPoint(point2)])).join("")}
-        </g>`;
-  });
   const floorWidthAt = (room, [x, y]) => {
     const corners = roomCorners(room).map((point2) => projectSpace(point2, 0, camera));
     let left2 = -Infinity, right2 = Infinity;
@@ -1951,6 +1917,7 @@ function paintSpace(plan, camera, selected, {
     });
     return Number.isFinite(left2) && Number.isFinite(right2) ? 2 * Math.min(x - left2, right2 - x) : 0;
   };
+  const tints = [];
   const labels = plan.rooms.map((room) => {
     const note = roomNotes?.get(room.haRoom ?? room.id);
     const big = Math.min(room.width, room.depth) >= 2;
@@ -1974,8 +1941,12 @@ function paintSpace(plan, camera, selected, {
           const lines3 = noteLines(text2, (chars + 0.5) * noteSize * 0.56, noteSize);
           if (bare2 && lines3.length > 2) break;
           const over2 = spill(lines3);
+          if (best && best.over <= 0) {
+            if (lines3.length > best.lines.length || over2 > 0) break;
+            best = { lines: lines3, over: over2 };
+            continue;
+          }
           if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
-          if (over2 <= 0) break;
         }
         return best;
       };
@@ -1996,16 +1967,52 @@ function paintSpace(plan, camera, selected, {
     const { named, bare, x, y, title, lines, first } = layout;
     const name = named ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
-    const floor = bare ? spacePolygon(
-      "polygon",
-      roomCorners(room).map((point2) => projectSpace(point2, 0, camera).map((value) => +value.toFixed(3))),
-      `class="fp-space-note-floor" data-tone="${tone}"`
-    ) : "";
+    if (bare) {
+      tints.push(spacePolygon(
+        "polygon",
+        roomCorners(room).map((point2) => projectSpace(point2, 0, camera).map((value) => +value.toFixed(3))),
+        `class="fp-space-note-floor" data-tone="${tone}"`
+      ));
+    }
     if (lines.length === 1 && !title) {
-      return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
+      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${first}em">${escapeText(lines[0])}</text>`;
     }
     const rows = title ? [title, ...lines] : lines;
-    return floor + name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : `${first}em`}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
+  });
+  const selectedRoom = plan.rooms.find((room) => room.id === selected);
+  const floorOverlay = coverage2?.floorOverlay ?? (decorations ? '<g id="fp-wall-coverage-space" pointer-events="none"></g>' : "");
+  const direction = towardCamera(camera);
+  const light = daylightFor(daylight);
+  const model = paintMaquette(
+    plan,
+    project,
+    (normal) => projectSpace(normal, 0, { ...camera, tilt: baseTilt })[1],
+    direction,
+    selected,
+    floorOverlay + tints.join(""),
+    sceneId,
+    { draft, wallMode, daylight }
+  );
+  const ceilings = plan.rooms.filter((room) => room.ceiling || room === selectedRoom).map((room) => {
+    const outline = roomCorners(room);
+    const ceilingPoint = (point2) => project(point2, ceilingHeightAt(room, coordinates(...point2)));
+    const ridge = room.ceiling?.type === "gable";
+    const alongX = room.ceiling?.direction.startsWith("x");
+    const ridgeEnds = alongX ? [[room.x + room.width / 2, room.y], [room.x + room.width / 2, room.y + room.depth]] : [[room.x, room.y + room.depth / 2], [room.x + room.width, room.y + room.depth / 2]];
+    const [first, last] = ridgeEnds;
+    const axis = alongX ? 0 : 1;
+    const path = ridge ? polygonEdges(outline).flatMap(([a, b]) => {
+      const t = (first[axis] - a[axis]) / (b[axis] - a[axis]);
+      return t > 0 && t < 1 ? [a, a.map((value, i) => value + (b[i] - value) * t)] : [a];
+    }) : outline;
+    const ridges = ridge ? roomLineSpans(room, coordinates(...first), coordinates(...last)).map((span) => span.map((t) => first.map((value, i) => value + (last[i] - value) * t))) : [];
+    const dropLines = [outline[0], outline[Math.floor(outline.length / 2)], ...ridges.flat()];
+    return `<g class="fp-space-ceiling${room === selectedRoom ? " selected" : ""}">
+            ${spacePolygon("polygon", path.map(ceilingPoint))}
+            ${ridges.map((line) => spacePolygon("polyline", line.map(ceilingPoint))).join("")}
+            ${dropLines.map((point2) => spacePolygon("polyline", [project(point2), ceilingPoint(point2)])).join("")}
+        </g>`;
   });
   const markers = plan.sensors.map((item, index) => {
     const { mount } = devices[item.model];
@@ -3271,7 +3278,7 @@ var airCopy = {
     brief: "Kort luchten, {minutes} min",
     via: "Luchten via {rooms}, {minutes} min",
     viaOpen: "Luchten via {rooms}",
-    noWindow: "Frisse lucht nodig",
+    noWindow: "Frisse lucht nodig, deur open laten",
     more: "Nog niet fris, raam open laten",
     airing: "Aan het luchten, {elapsed} van {planned} min",
     airingOpen: "Aan het luchten, {elapsed} min",
@@ -3305,7 +3312,6 @@ var airCopy = {
     briefOpen: "Kort luchten",
     keepIt: "Raam open laten",
     airingNow: "Aan het luchten",
-    warming: "Warmt op",
     keepFor: "Open laten voor {rooms}",
     enoughOwn: "Genoeg gelucht, raam dichtdoen",
     enoughOwnMany: "Genoeg gelucht, ramen dichtdoen",
@@ -3315,7 +3321,10 @@ var airCopy = {
     timeUpOwnMany: "Tijd is om, ramen dichtdoen",
     airLater: "Later luchten",
     keepShut: "Dicht laten",
-    warmVia: "Wacht tot {rooms} weer warm is"
+    warmVia: "Wacht tot {rooms} weer warm is",
+    warmViaMany: "Wacht tot {rooms} weer warm zijn",
+    doorOpen: "Deur open laten",
+    airIn: "Over {minutes} min luchten"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -3327,7 +3336,7 @@ var airCopy = {
     brief: "Air briefly, {minutes} min",
     via: "Air via {rooms}, {minutes} min",
     viaOpen: "Air via {rooms}",
-    noWindow: "Needs fresh air",
+    noWindow: "Needs fresh air, leave the door open",
     more: "Not fresh yet, keep it open",
     airing: "Airing, {elapsed} of {planned} min",
     airingOpen: "Airing, {elapsed} min",
@@ -3361,7 +3370,6 @@ var airCopy = {
     briefOpen: "Air briefly",
     keepIt: "Keep it open",
     airingNow: "Airing",
-    warming: "Warming up",
     keepFor: "Keep open for {rooms}",
     enoughOwn: "Aired enough, close the window",
     enoughOwnMany: "Aired enough, close the windows",
@@ -3371,7 +3379,10 @@ var airCopy = {
     timeUpOwnMany: "Time is up, close the windows",
     airLater: "Air later",
     keepShut: "Keep closed",
-    warmVia: "Wait for {rooms} to warm up"
+    warmVia: "Wait for {rooms} to warm up",
+    warmViaMany: "Wait for {rooms} to warm up",
+    doorOpen: "Leave the door open",
+    airIn: "Air in {minutes} min"
   },
   de: {
     humid: "Trocknet nicht mehr, Fenster schließen",
@@ -3383,7 +3394,7 @@ var airCopy = {
     brief: "Kurz lüften, {minutes} Min.",
     via: "Über {rooms} lüften, {minutes} Min.",
     viaOpen: "Über {rooms} lüften",
-    noWindow: "Braucht frische Luft",
+    noWindow: "Braucht frische Luft, Tür offen lassen",
     more: "Noch nicht frisch, offen lassen",
     airing: "Wird gelüftet, {elapsed} von {planned} Min.",
     airingOpen: "Wird gelüftet, {elapsed} Min.",
@@ -3417,7 +3428,6 @@ var airCopy = {
     briefOpen: "Kurz lüften",
     keepIt: "Offen lassen",
     airingNow: "Wird gelüftet",
-    warming: "Wärmt auf",
     keepFor: "Für {rooms} offen lassen",
     enoughOwn: "Genug gelüftet, Fenster schließen",
     enoughOwnMany: "Genug gelüftet, Fenster schließen",
@@ -3427,7 +3437,10 @@ var airCopy = {
     timeUpOwnMany: "Zeit ist um, Fenster schließen",
     airLater: "Später lüften",
     keepShut: "Geschlossen lassen",
-    warmVia: "Warten, bis {rooms} wieder warm ist"
+    warmVia: "Warten, bis {rooms} wieder warm ist",
+    warmViaMany: "Warten, bis {rooms} wieder warm sind",
+    doorOpen: "Tür offen lassen",
+    airIn: "In {minutes} Min. lüften"
   },
   fr: {
     humid: "N'assèche plus, fermez la fenêtre",
@@ -3439,7 +3452,7 @@ var airCopy = {
     brief: "Aérez brièvement, {minutes} min",
     via: "Aérez par {rooms}, {minutes} min",
     viaOpen: "Aérez par {rooms}",
-    noWindow: "Besoin d'air frais",
+    noWindow: "Besoin d'air frais, laissez la porte ouverte",
     more: "Pas encore frais, laissez ouvert",
     airing: "Aération, {elapsed} sur {planned} min",
     airingOpen: "Aération, {elapsed} min",
@@ -3473,7 +3486,6 @@ var airCopy = {
     briefOpen: "Aérez brièvement",
     keepIt: "Laissez ouvert",
     airingNow: "Aération",
-    warming: "Se réchauffe",
     keepFor: "Laissez ouvert pour {rooms}",
     enoughOwn: "Assez aéré, fermez la fenêtre",
     enoughOwnMany: "Assez aéré, fermez les fenêtres",
@@ -3482,8 +3494,11 @@ var airCopy = {
     timeUpOwn: "Temps écoulé, fermez la fenêtre",
     timeUpOwnMany: "Temps écoulé, fermez les fenêtres",
     airLater: "Aérez plus tard",
-    keepShut: "Gardez-les fermées",
-    warmVia: "Attendez que {rooms} se réchauffe"
+    keepShut: "N'ouvrez pas",
+    warmVia: "Attendez que {rooms} se réchauffe",
+    warmViaMany: "Attendez que {rooms} se réchauffent",
+    doorOpen: "Laissez la porte ouverte",
+    airIn: "Aérez dans {minutes} min"
   },
   es: {
     humid: "Ya no seca, cierra la ventana",
@@ -3495,7 +3510,7 @@ var airCopy = {
     brief: "Ventila brevemente, {minutes} min",
     via: "Ventila por {rooms}, {minutes} min",
     viaOpen: "Ventila por {rooms}",
-    noWindow: "Necesita aire fresco",
+    noWindow: "Necesita aire fresco, deja la puerta abierta",
     more: "Aún no está fresco, déjala abierta",
     airing: "Ventilando, {elapsed} de {planned} min",
     airingOpen: "Ventilando, {elapsed} min",
@@ -3529,7 +3544,6 @@ var airCopy = {
     briefOpen: "Ventila brevemente",
     keepIt: "Déjala abierta",
     airingNow: "Ventilando",
-    warming: "Calentándose",
     keepFor: "Déjala abierta para {rooms}",
     enoughOwn: "Ya está ventilado, cierra la ventana",
     enoughOwnMany: "Ya está ventilado, cierra las ventanas",
@@ -3538,8 +3552,11 @@ var airCopy = {
     timeUpOwn: "Tiempo cumplido, cierra la ventana",
     timeUpOwnMany: "Tiempo cumplido, cierra las ventanas",
     airLater: "Ventila más tarde",
-    keepShut: "Mantenlas cerradas",
-    warmVia: "Espera a que {rooms} se caliente"
+    keepShut: "No abras",
+    warmVia: "Espera a que {rooms} se caliente",
+    warmViaMany: "Espera a que {rooms} se calienten",
+    doorOpen: "Deja la puerta abierta",
+    airIn: "Ventila en {minutes} min"
   }
 };
 var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
@@ -3551,14 +3568,16 @@ var shortOf = {
   more: "keepIt",
   airing: "airingNow",
   airingOpen: "airingNow",
-  warm: "warming",
-  warmOpen: "warming",
+  warm: "airIn",
+  warmOpen: "airLater",
   wait: "airLater",
   waitUnknown: "airLater",
   later: "airLater",
   laterVia: "later",
   warmVia: "airLater",
+  warmViaMany: "airLater",
   keepClosed: "keepShut",
+  noWindow: "doorOpen",
   enoughOwn: "close",
   coolOwn: "close",
   timeUpOwn: "close",
@@ -3625,11 +3644,13 @@ function roomNote(advice, plan, text, now) {
       if (later && !plan?.route_missing) return rooms ? note("laterVia", "info", { rooms }) : note("later", "info");
       if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
-      const tone = advice.state === "air" ? "urgent" : "warn";
+      const minutes = advice.minutes == null ? null : advice.shared_minutes ?? advice.minutes;
+      const brief = advice.state === "air_briefly" && minutes === advice.minutes;
+      const tone = brief ? "warn" : "urgent";
       if (plan?.route_missing) return note("noWindow", tone);
-      if (rooms) return note(advice.minutes == null ? "viaOpen" : "via", tone, { rooms, minutes: advice.minutes });
-      if (advice.minutes == null) return note("airOpen", tone);
-      return note(advice.state === "air" ? "air" : "brief", tone, { minutes: advice.minutes });
+      if (rooms) return note(minutes == null ? "viaOpen" : "via", tone, { rooms, minutes });
+      if (minutes == null) return note("airOpen", tone);
+      return note(brief ? "brief" : "air", tone, { minutes });
     }
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
@@ -3653,7 +3674,9 @@ function roomNote(advice, plan, text, now) {
     case "wait":
       return note(advice.outdoor_humidity_assumed ? "waitUnknown" : "wait", "info");
     case "warming_up":
-      if (advice.warm_up_via && advice.warm_up_rooms?.length) return note("warmVia", "info", { rooms: advice.warm_up_rooms.join(", ") });
+      if (advice.warm_up_via && advice.warm_up_rooms?.length) {
+        return note(advice.warm_up_rooms.length > 1 ? "warmViaMany" : "warmVia", "info", { rooms: advice.warm_up_rooms.join(", ") });
+      }
       return advice.warm_up_minutes ? note("warm", "info", { minutes: advice.warm_up_minutes }) : note("warmOpen", "info");
     default:
       return null;

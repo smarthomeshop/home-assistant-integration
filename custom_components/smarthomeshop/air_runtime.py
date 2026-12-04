@@ -57,6 +57,9 @@ OUTDOOR_MEAN_MINUTES = 24 * 60
 HOME_KEY = "_home"
 # A phone that does not answer within this long counts as not reached.
 NOTIFY_TIMEOUT_SECONDS = 15
+# A phone that does not take a message is tried this often in all, on the
+# next updates while the message still applies.
+NOTIFY_TRIES = 3
 # During quiet hours a message about an open window still goes out when the
 # window was opened this recently: somebody was just at it.
 QUIET_HOURS_WINDOW_MINUTES = 60
@@ -562,6 +565,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         stepped.sort(key=lambda entry: position[entry[0]])
 
         speakers = _share_windows(data, self._runtime)
+        # The cards show the time of the one message per window as well.
+        _window_requests(data, now)
         for room_id, result, state, events in stepped:
             # Events tell what the room shows once the shared windows agree.
             for event in _shown_events(result, state, events):
@@ -607,50 +612,25 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         settings: dict[str, Any],
         now: datetime,
     ) -> None:
-        # A room aired through other rooms' windows says nothing while every
-        # one of those rooms asks for air itself: one message per window, and
-        # that message asks to keep the door to this room open too. The
-        # window then stays open until this room has had enough as well.
-        def asks(other_id: str) -> bool:
-            other = data.get(other_id) or {}
-            paused = dt_util.parse_datetime(str(other.get("snoozed_until") or ""))
-            return bool(other.get("recommended")) and not (paused and paused > now)
-
-        covered = {
-            room_id
-            for room_id, room in data.items()
-            if not room.get("has_window")
-            and room.get("recommended")
-            and room.get("via")
-            and all(asks(other) for other in room["via"])
-        }
-        also_for: dict[str, list[str]] = {}
-        for room_id in sorted(covered, key=lambda item: str(data[item].get("room_name") or "")):
-            for other in data[room_id]["via"]:
-                also_for.setdefault(other, []).append(room_id)
+        covered, also_for, times = _window_requests(data, now)
 
         def with_also(room_id: str, room: dict[str, Any]) -> dict[str, Any]:
             """The message of a window room, also for the rooms aired through it."""
             others = also_for.get(room_id, [])
             if not others:
                 return {**room, "also_for": []}
-            minutes = room.get("minutes")
-            capped = bool(room.get("heating")) or room.get("limited_by") in ("temperature", "maximum")
-            if minutes is not None and not capped:
-                # The window stays open until every room has had enough. While
-                # the heating is on, or when the window room's own time is cut
-                # short by the cold or the maximum, its time stands: the window
-                # closes then for its sake.
-                if any(data[other].get("minutes") is None for other in others):
-                    # A room behind it cools down: that lasts while it is
-                    # cooler outside.
-                    minutes = None
-                else:
-                    minutes = max(minutes, *(data[other]["minutes"] for other in others))
+            own, minutes = room.get("minutes"), times[room_id]
             return {
                 **room,
                 "minutes": minutes,
+                # Longer than this room asked for: not a brief airing any more.
+                "raised": minutes is None or (own is not None and minutes > own),
                 "also_for": [str(data[other].get("room_name") or "Room") for other in others],
+                # Every room behind it is aired to cool down (no time, no heating).
+                "also_cooling": all(
+                    data[other].get("minutes") is None and not data[other].get("heating")
+                    for other in others
+                ),
             }
 
         async def one(room_id: str, room: dict[str, Any]) -> bool:
@@ -668,6 +648,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # paused from the phone.
                 for other in also_for.get(room_id, []):
                     self._remember(other, None, "recommend", now.isoformat())
+                # "Aired" on this message counts for them as well.
+                for target in (state, self._runtime.get(room_id)):
+                    if isinstance(target, dict):
+                        target.setdefault("notified", {})["also_for"] = list(also_for.get(room_id, []))
             if room_id in speakers:
                 # Another room speaks for this window.
                 return sent
@@ -722,11 +706,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         except ValueError:
             last = None
         cooldown = timedelta(minutes=settings["notify"]["cooldown_minutes"])
+        since = str(room.get("recommended_since") or "")
         if last is not None and now - last < cooldown:
+            if self._missed(state, "recommend", since):
+                # Sent, but not every phone took it: try those again.
+                await self._notify_each("recommend", room, state, settings, now, since)
             return False
-        if not await self._notify_each(
-            "recommend", room, state, settings, now, str(room.get("recommended_since") or "")
-        ):
+        if last is not None and self._missed(state, "recommend", since):
+            # A reminder after the cooldown goes to every phone again.
+            self._set_missed(room["room_id"], state, None)
+        if not await self._notify_each("recommend", room, state, settings, now, since):
             return False
         self._remember(room["room_id"], state, "recommend", now.isoformat())
         return True
@@ -749,6 +738,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         notified = state.setdefault("notified", {})
         if notified.get(kind) == started:
+            if self._missed(state, kind, str(started)):
+                # Sent, but not every phone took it: try those again.
+                await self._notify_each(kind, room, state, settings, now, str(started))
             return False
         if not await self._notify_each(kind, room, state, settings, now, str(started)):
             return False
@@ -764,37 +756,51 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         now: datetime,
         message_of: str,
     ) -> bool:
-        """Send a message to every phone once; True once every phone has it.
+        """Send a message to the phones; True once it is sent.
 
-        A phone that missed it is tried again on a later update while the
-        message still applies. The phones that got it do not get it twice.
-        `message_of` tells this message apart from an earlier one of its kind.
+        It is sent once a phone has it: from then on the cooldown runs. A
+        phone that did not take it is tried again on the next updates while
+        the message still applies, `NOTIFY_TRIES` times in all; the phones
+        that got it do not get it twice. When no phone takes it at all, it
+        counts as sent after the last try, so a phone that keeps failing does
+        not get a message every minute. `message_of` tells this message apart
+        from an earlier one of its kind.
         """
-        notified = state.setdefault("notified", {})
-        partly = notified.get("partly")
-        got: list[str] = (
-            list(partly.get("to") or [])
-            if isinstance(partly, dict) and partly.get("kind") == kind and partly.get("of") == message_of
-            else []
-        )
+        missed = self._missed(state, kind, message_of)
+        got: list[str] = list(missed.get("to") or []) if missed else []
         outcome = await self._deliver(kind, room, settings, now, skip=set(got))
         if outcome is None:
             return False
         accepted, failed = outcome
         got.extend(accepted)
-        if failed:
-            if got:
-                # Some phones have it: only the others are tried again.
-                for target in (state, self._runtime.get(room["room_id"])):
-                    if isinstance(target, dict):
-                        target.setdefault("notified", {})["partly"] = {
-                            "kind": kind, "of": message_of, "to": got,
-                        }
-            return False
-        for target in (state, self._runtime.get(room["room_id"])):
-            if isinstance(target, dict) and isinstance(target.get("notified"), dict):
-                target["notified"].pop("partly", None)
-        return bool(got)
+        tries = (int(missed.get("tries") or 1) if missed else 0) + 1
+        retry = bool(failed) and tries < NOTIFY_TRIES
+        self._set_missed(
+            room["room_id"],
+            state,
+            {"kind": kind, "of": message_of, "to": got, "tries": tries} if retry else None,
+        )
+        return bool(got) or not retry
+
+    @staticmethod
+    def _missed(state: dict[str, Any], kind: str, message_of: str) -> dict[str, Any] | None:
+        """The phones still to reach with this message, when there are any."""
+        partly = (state.get("notified") or {}).get("partly")
+        if isinstance(partly, dict) and partly.get("kind") == kind and partly.get("of") == message_of:
+            return partly
+        return None
+
+    def _set_missed(
+        self, room_id: str, state: dict[str, Any], missed: dict[str, Any] | None
+    ) -> None:
+        for target in (state, self._runtime.get(room_id)):
+            if not isinstance(target, dict):
+                continue
+            notified = target.setdefault("notified", {})
+            if missed is None:
+                notified.pop("partly", None)
+            else:
+                notified["partly"] = missed
 
     async def _notify(
         self,
@@ -922,8 +928,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
 
     async def _mark_from_phone(self, room_id: str) -> None:
+        # The last request of this room also asked to keep the doors to these
+        # rooms open: they were aired with it.
+        notified = (self._runtime.get(room_id) or {}).get("notified") or {}
+        also = [str(other) for other in notified.get("also_for") or [] if other != room_id]
         try:
-            await self.async_mark_aired([room_id])
+            await self.async_mark_aired([room_id, *also])
         except HomeAssistantError:
             # The window is still open: say so on the phones, the airing
             # counts by itself once it closes.
@@ -1020,9 +1030,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return marked
 
     async def async_end_airing(self, room_id: str, aired: bool) -> bool:
-        """End a recognised airing by hand: closed just now, or no airing at all."""
+        """End a recognised airing by hand: closed just now, or no airing at all.
+
+        Raises when a window contact of the room reports it open right now: a
+        button pressed on an older card does not end an airing that a contact
+        shows is going on.
+        """
         if room_id not in self._known_rooms([room_id]):
             return False
+        shown = (self.data or {}).get(room_id) or {}
+        if window_state(self.hass, shown.get("window_entities") or []) is True:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="window_still_open",
+                translation_placeholders={"room": str(shown.get("room_name") or "Room")},
+            )
         samples = self._samples.get(room_id) or []
         state, events = end_airing(
             self._runtime.get(room_id),
@@ -1148,6 +1170,74 @@ def _shown_events(
     return kept
 
 
+def _window_requests(
+    data: dict[str, dict[str, Any]], now: datetime
+) -> tuple[set[str], dict[str, list[str]], dict[str, float | None]]:
+    """One message per window, for the rooms aired through it as well.
+
+    A room aired through other rooms' windows says nothing while every one of
+    those rooms asks for air itself: their message asks to keep the door to
+    this room open too, and the window stays open until this room has had
+    enough as well. Returns the rooms that stay silent, for each window room
+    the rooms its message speaks for, and the time that message asks for
+    (None: while it is cooler outside). That time is put on the cards of
+    those rooms as `shared_minutes` when it differs from their own.
+    """
+
+    def asks(other_id: str) -> bool:
+        other = data.get(other_id) or {}
+        paused = dt_util.parse_datetime(str(other.get("snoozed_until") or ""))
+        return bool(other.get("recommended")) and not (paused and paused > now)
+
+    covered = {
+        room_id
+        for room_id, room in data.items()
+        if not room.get("has_window")
+        and room.get("recommended")
+        and room.get("via")
+        and all(asks(other) for other in room["via"])
+    }
+    also_for: dict[str, list[str]] = {}
+    for room_id in sorted(covered, key=lambda item: str(data[item].get("room_name") or "")):
+        for other in data[room_id]["via"]:
+            also_for.setdefault(other, []).append(room_id)
+
+    times: dict[str, float | None] = {}
+    for room_id, others in also_for.items():
+        room = data[room_id]
+        minutes = room.get("minutes")
+        behind = [data[other].get("minutes") for other in others]
+        if minutes is not None and room.get("limited_by") not in ("temperature", "maximum"):
+            # The window stays open until every room has had enough. When the
+            # window room's own time is cut short by the cold or the maximum,
+            # its time stands: the window closes then for its sake.
+            if room.get("heating"):
+                # While heating, the window closes after twice the window
+                # room's own time at the latest (`airing_progress`).
+                minutes = min(
+                    max([minutes, *(other for other in behind if other is not None)]),
+                    max(10, 2 * minutes),
+                )
+            elif any(other is None for other in behind):
+                # A room behind it cools down: that lasts while it is cooler
+                # outside.
+                minutes = None
+            else:
+                minutes = max(minutes, *behind)
+        times[room_id] = minutes
+        if minutes is None:
+            continue
+        for member in [room_id, *others]:
+            shown = data[member]
+            # A room aired through more than one window gets one time per
+            # window: its card keeps its own.
+            if member != room_id and len(shown.get("via") or []) != 1:
+                continue
+            if shown.get("minutes") is not None and minutes != shown.get("minutes"):
+                shown["shared_minutes"] = minutes
+    return covered, also_for, times
+
+
 def _share_windows(
     data: dict[str, dict[str, Any]], runtime: dict[str, Any]
 ) -> dict[str, list[str]]:
@@ -1225,7 +1315,13 @@ def _share_windows(
                     # So the room warms up afterwards as if it closed itself.
                     session["group_close_reason"] = reason
             continue
-        waiting = [other for other in sharing[room_id] if before[other][0] == "airing"]
+        # A room whose airing nothing can judge, such as one without
+        # readings, does not keep the window open for the others.
+        waiting = [
+            other
+            for other in sharing[room_id]
+            if before[other][0] == "airing" and not data[other]["airing"].get("open_ended")
+        ]
         dried_out = before[room_id] == ("close_window", "humid")
         done_here = before[room_id][0] == "aired_enough" or dried_out
         if done_here and waiting:

@@ -142,7 +142,8 @@ test('a note that does not fit under the name of a big room moves to its middle,
     // Under the name the floor narrows toward the front corner; in the middle the line fits whole.
     assert.deepEqual(rows(.243), ['Slaapkamer', 'Aérez quand il fera plus frais']);
     // Shown larger, two lines instead of a narrow column of one word a line.
-    assert.deepEqual(rows(.4), ['Slaapkamer', 'Aérez quand il fera', 'plus frais']);
+    // The two lines even out: no short last line.
+    assert.deepEqual(rows(.4), ['Slaapkamer', 'Aérez quand il', 'fera plus frais']);
     // The short form is only for a note that fits nowhere whole: this one fits whole in the middle.
     Object.assign(note, { short: 'Aérez' });
     assert.deepEqual(rows(.243), ['Slaapkamer', 'Aérez quand il fera plus frais']);
@@ -243,6 +244,8 @@ test('a note too long for even its short form in the smallest room says only the
     const markup = size => paintSpace(plan({ furniture: [], rooms: [toilet] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', note]]), noteSize: size }).markup;
     assert.match(markup(.4), /<polygon points="[^"]+" class="fp-space-note-floor" data-tone="active"\/>/);
     assert.doesNotMatch(markup(.3), /fp-space-note-floor/);
+    // The tint lies on the floor, under the walls, so it never crosses a wall.
+    assert.ok(markup(.4).indexOf('fp-space-note-floor') < markup(.4).indexOf('class="fp-space-wall'));
     // At the usual size the short form still fits, with what it is for.
     assert.deepEqual(shown(.243), ['Badkamer', 'Für Slaapkamer', 'offen lassen']);
     // On the flat plan as well, rather than a column of single words.

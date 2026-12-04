@@ -171,6 +171,19 @@ def test_an_airing_noticed_by_cooling_ends_on_the_room_not_on_flat_co2():
 def test_a_fast_co2_drop_is_noticed_and_ended_by_co2():
     samples = _series([1180, 1190, 1200] + _airing(1200, 4)[1:])
     assert airing_started(samples)["signal"] == "co2"
+    start = samples[2]
+    # CO2 stops reporting while the temperature stays level: still open.
+    gap = samples + [
+        {"minute": 6 + index, "co2": None, "absolute_humidity": None, "temperature": 21.0}
+        for index in range(5)
+    ]
+    assert airing_stopped(gap, start, 12) is False
+    # Gone for longer than the advice holds it: the temperature decides again.
+    long_gap = gap + [
+        {"minute": 11 + index, "co2": None, "absolute_humidity": None, "temperature": 21.0}
+        for index in range(6)
+    ]
+    assert airing_stopped(long_gap, start, 18) is True
     # An airing stored before the signal was kept: told by its CO2 at the start.
     assert detected_by({"co2": 1200}) == "co2"
     assert detected_by({"co2": 430, "temperature": 21.0}) == "climate"

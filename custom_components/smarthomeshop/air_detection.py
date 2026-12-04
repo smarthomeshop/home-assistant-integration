@@ -28,6 +28,9 @@ MIN_HUMIDITY_DROP = 0.4
 MIN_OUTDOOR_DIFFERENCE = 5.0
 # An airing found this way never lasts longer than this.
 MAX_DETECTED_MINUTES = 60.0
+# CO2 that noticed an airing is waited for this long when its readings stop,
+# as long as the advice holds a missing CO2 reading.
+CO2_GAP_MINUTES = 10.0
 # Readings this close together count as the same level.
 CO2_NOISE = 10.0
 CO2_NOISE_SHARE = 0.02
@@ -137,12 +140,18 @@ def airing_stopped(
         return False
 
     co2 = _values(recent, "co2")
-    if detected_by(start) == "co2" and len(co2) >= 3 and start.get("co2") is not None:
-        excess = max(1.0, start["co2"] - OUTDOOR_CO2_PPM)
-        fell = co2[0][1] - co2[-1][1]
-        # Hardly falling any more, or rising again: the window is shut. That
-        # also covers a room that simply ran out of CO2 to lose.
-        return fell < 0.03 * excess
+    if detected_by(start) == "co2" and start.get("co2") is not None:
+        if len(co2) >= 3:
+            excess = max(1.0, start["co2"] - OUTDOOR_CO2_PPM)
+            fell = co2[0][1] - co2[-1][1]
+            # Hardly falling any more, or rising again: the window is shut.
+            # That also covers a room that simply ran out of CO2 to lose.
+            return fell < 0.03 * excess
+        seen = _values(samples, "co2")
+        if seen and recent[-1]["minute"] - seen[-1][0] <= CO2_GAP_MINUTES + 1e-6:
+            # The CO2 sensor missed a few readings: a level temperature says
+            # nothing about an airing that CO2 noticed, so wait for it.
+            return False
 
     temperature = _values(recent, "temperature")
     if len(temperature) >= 3:

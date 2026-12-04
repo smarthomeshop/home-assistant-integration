@@ -530,9 +530,11 @@ def step_room(
             "remaining_minutes": progress["remaining_minutes"],
             "extended": progress["extended"],
             "replaced": progress["replaced"],
+            "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],
             "unmeasured": progress["unmeasured"],
             "timed": progress["timed"],
+            "open_ended": progress["open_ended"],
             # Aired to cool the room: "cool enough" is about this, not about
             # which need was highest when it started.
             "cooling": bool(session.get("cooling")),

@@ -377,7 +377,7 @@ export class AirAdviceSection extends LitElement {
       .icon-btn, .dialog-close { width: 40px; height: 40px; flex-basis: 40px; }
       details.room-settings summary { flex-wrap: wrap; }
       details.room-settings summary .muted { flex-basis: 100%; margin-left: 26px; }
-      .outdoor .wide { display: none; }
+      .outdoor .wide { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
       .outdoor .narrow { display: inline; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -784,7 +784,6 @@ export class AirAdviceSection extends LitElement {
     try {
       await this.hass.callWS({ type: 'smarthomeshop/air/reset_learning', room_id: roomId });
       this._forgotten = [...this._forgotten, roomId];
-      this._dialogStatus = this._t('This room starts learning again.');
       done = true;
     } catch {
       // Said next to the room it was about, by the button to try again.
@@ -792,12 +791,25 @@ export class AirAdviceSection extends LitElement {
     } finally {
       this._forgetting = '';
       this._confirmReset = '';
-      // The pressed button is gone: back to the room it was about, or to try again.
+      // The pressed button is gone: to the line that says it worked, which is
+      // read out then, or back to the button to try again.
       const room = `details[data-room="${CSS.escape(roomId)}"]`;
       void this.updateComplete.then(() => {
-        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>(done ? `${room} summary` : `${room} .forget-start`)?.focus();
+        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>(done ? `${room} .forget-done` : `${room} .forget-start`)?.focus();
       });
     }
+  }
+
+  /**
+   * Whether a room has a window that opens, as its settings stand now. Saved
+   * as "from the floor plan", the plan says it; changed back to that without
+   * saving, the opening windows drawn in the plan do.
+   */
+  private _opens(room: AirRoom): boolean {
+    const saved = room.settings.window_mode;
+    const mode = this._rooms[room.room_id]?.window_mode ?? saved;
+    if (mode !== 'auto') return mode === 'window';
+    return saved === 'auto' ? room.plan.has_window : room.plan.windows > 0;
   }
 
   private _toggleMould(roomId: string): void {
@@ -927,7 +939,7 @@ export class AirAdviceSection extends LitElement {
       });
     // A phone has no room for the words, the numbers say enough next to the icon.
     const short = humidity == null ? `${degrees} °C` : `${degrees} °C, ${Math.round(humidity)}%`;
-    return html`<span class="outdoor" title=${text}><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span class="wide">${text}</span><span class="narrow" data-i18n-ignore>${short}</span></span>`;
+    return html`<span class="outdoor" title=${text}><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span class="wide">${text}</span><span class="narrow" aria-hidden="true" data-i18n-ignore>${short}</span></span>`;
   }
 
   private _renderRoom(room: AirRoom, overview: AirOverview, admin: boolean): TemplateResult {
@@ -953,7 +965,7 @@ export class AirAdviceSection extends LitElement {
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
     const through = !room.plan.has_window && room.plan.via_names.length ? room.plan.via_names.join(', ') : '';
-    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured)));
+    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null));
     // No window in the floor plan and no way to one: the advice guesses one.
     const assumed = room.plan.route_source === 'assumed' && !airing;
     const notice = this._notices[room.room_id];
@@ -992,11 +1004,13 @@ export class AirAdviceSection extends LitElement {
             ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent"></ha-icon>${Math.round(advice.humidity)}%</span>` : nothing}
             ${mould ? html`
               <button class="chip chip-toggle ${mould}" type="button" aria-expanded=${mouldOpen ? 'true' : 'false'} aria-controls=${mouldOpen ? `air-mould-${room.room_id}` : nothing} @click=${() => this._toggleMould(room.room_id)}>
-                <ha-icon icon="mdi:wall"></ha-icon>${this._t(mould === 'high' ? 'Mould risk high' : 'Mould risk raised')}<ha-icon class="more" icon=${mouldOpen ? 'mdi:chevron-up' : 'mdi:information-outline'}></ha-icon>
+                <ha-icon icon="mdi:wall"></ha-icon>${this._t(mould === 'high' ? 'Mould risk high' : 'Mould risk raised')}<ha-icon class="more" icon=${mouldOpen ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon>
               </button>
             ` : nothing}
           </div>
-          ${mouldOpen ? html`<p class="hint" id="air-mould-${room.room_id}"><ha-icon icon="mdi:wall"></ha-icon><span>${this._t('Estimated from the humidity in the room over the past day and how cold the walls get. Mould grows where a wall stays damp for days.')} ${this._t('To lower the risk, air when the advice asks for it and keep the room warm.')}</span></p>` : nothing}
+          ${mouldOpen ? html`<p class="hint" id="air-mould-${room.room_id}"><ha-icon icon="mdi:wall"></ha-icon><span>${advice.day_hours != null && advice.day_hours < 24
+            ? this._t('Estimated from the humidity in the room over the past {hours} hours and how cold the walls get. Mould grows where a wall stays damp for days.', { hours: Math.max(1, Math.round(advice.day_hours)) })
+            : this._t('Estimated from the humidity in the room over the past day and how cold the walls get. Mould grows where a wall stays damp for days.')} ${this._t('To lower the risk, air when the advice asks for it and keep the room warm.')}</span></p>` : nothing}
         ` : nothing}
         <div class="facts">
           <span>${lastAired ? this._t('Last aired {when}', { when: this._p(lastAired) }) : this._t('Not aired yet')}</span>
@@ -1372,10 +1386,7 @@ export class AirAdviceSection extends LitElement {
     if (!settings) return html``;
     // Only a room with a window that opens can air another room, as the
     // settings stand now, unsaved changes included.
-    const opens = (other: AirRoom): boolean => {
-      const mode = this._rooms[other.room_id]?.window_mode ?? other.settings.window_mode;
-      return mode === 'window' || (mode === 'auto' && other.plan.has_window);
-    };
+    const opens = (other: AirRoom): boolean => this._opens(other);
     // The rooms it is aired through now come first and say so.
     const current = new Set(room.plan.via);
     const candidates = overview.rooms
@@ -1392,7 +1403,7 @@ export class AirAdviceSection extends LitElement {
     const own = new Set(room.plan.area_contacts);
     const contacts = [...overview.options.contacts].sort((left, right) =>
       Number(own.has(right.entity_id)) - Number(own.has(left.entity_id)));
-    const windowless = settings.window_mode === 'none' || (settings.window_mode === 'auto' && !room.plan.has_window);
+    const windowless = !this._opens(room);
     const contactMode = settings.contact_mode ?? (settings.window_entities.length ? 'chosen' : 'auto');
     const names = new Map(overview.options.contacts.map(contact => [contact.entity_id, contact.name]));
     const areaNames = room.plan.area_contacts.map(entityId => names.get(entityId) || entityId);
@@ -1457,6 +1468,7 @@ export class AirAdviceSection extends LitElement {
               ${contactMode === 'auto' ? html`<span class="line">${areaNames.length
                 ? html`${this._t('Used now')}: <span data-i18n-ignore>${areaNames.join(', ')}</span>`
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
+              ${windowless && room.plan.via_names.length ? html`<span class="line">${this._t('The window contacts of {rooms} count for this room too.', { rooms: room.plan.via_names.join(', ') })}</span>` : nothing}
               <span class="line">${contactMode === 'chosen' && !contacts.length
                 ? this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')
                 : this._t('Without a contact the airing is recognised from the measurements.')}</span>
@@ -1486,7 +1498,7 @@ export class AirAdviceSection extends LitElement {
             <small class="help" id="air-room-target-${id}-help">${this._t('The room asks to be aired from about {value}%.', { value: (settings.humidity_target ?? this._home?.humidity_target ?? 60) + HUMIDITY_REQUEST_POINTS })} ${this._t('Leave blank to use the home setting.')} ${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
           </div>
           <div class="actions" style="margin-top: 14px">
-            ${this._forgotten.includes(id) ? html`<span class="muted">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
+            ${this._forgotten.includes(id) ? html`<span class="muted forget-done" tabindex="-1">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
               <span class="muted" id="air-forget-${id}">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
               <button class="btn danger" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
               <button class="btn forget-cancel" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._cancelReset(id)}>${this._t('Cancel')}</button>

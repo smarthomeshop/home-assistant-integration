@@ -391,6 +391,18 @@ def test_mark_aired_says_when_the_window_is_still_open(hass):
     assert connection.result is None
 
 
+def test_ending_an_airing_says_when_the_window_is_still_open(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+
+    async def still_open(room_id, aired):
+        raise HomeAssistantError("open")
+
+    coordinator.async_end_airing = still_open
+    connection = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bedroom", aired=True)
+    assert connection.error[0] == "window_open"
+    assert connection.result is None
+
+
 def test_a_test_message_is_sent_with_the_settings_on_screen(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
     asked: list = []

@@ -8,7 +8,7 @@ const airCopy = {
     nl: {
         humid: 'Droogt niet meer, raam dichtdoen', humidMany: 'Droogt niet meer, ramen dichtdoen', humidVia: 'Droogt niet meer, raam in {rooms} dichtdoen', humidViaMany: 'Droogt niet meer, ramen in {rooms} dichtdoen',
         air: 'Nu luchten, {minutes} min', airOpen: 'Nu luchten', brief: 'Kort luchten, {minutes} min',
-        via: 'Luchten via {rooms}, {minutes} min', viaOpen: 'Luchten via {rooms}', noWindow: 'Frisse lucht nodig',
+        via: 'Luchten via {rooms}, {minutes} min', viaOpen: 'Luchten via {rooms}', noWindow: 'Frisse lucht nodig, deur open laten',
         more: 'Nog niet fris, raam open laten',
         airing: 'Aan het luchten, {elapsed} van {planned} min', airingOpen: 'Aan het luchten, {elapsed} min',
         enough: 'Genoeg gelucht', close: 'Raam dichtdoen', keepClosed: 'Ramen dicht houden',
@@ -21,14 +21,15 @@ const airCopy = {
         later: 'Luchten zodra het buiten koeler is', laterVia: 'Via {rooms} luchten zodra het buiten koeler is', heldTime: 'Tijd is om, open laten voor {rooms}', heldCool: 'Koel genoeg, open laten voor {rooms}', cool: 'Koel genoeg', coolVia: 'Koel genoeg, raam in {rooms} dichtdoen', coolViaMany: 'Koel genoeg, ramen in {rooms} dichtdoen',
         warm: 'Warmt op, over {minutes} min weer luchten', warmOpen: 'Warmt op na het luchten',
         heldHumid: 'Droogt niet verder, open laten voor {rooms}',
-        briefOpen: 'Kort luchten', keepIt: 'Raam open laten', airingNow: 'Aan het luchten', warming: 'Warmt op', keepFor: 'Open laten voor {rooms}',
+        briefOpen: 'Kort luchten', keepIt: 'Raam open laten', airingNow: 'Aan het luchten', keepFor: 'Open laten voor {rooms}',
         enoughOwn: 'Genoeg gelucht, raam dichtdoen', enoughOwnMany: 'Genoeg gelucht, ramen dichtdoen', coolOwn: 'Koel genoeg, raam dichtdoen', coolOwnMany: 'Koel genoeg, ramen dichtdoen',
-        timeUpOwn: 'Tijd is om, raam dichtdoen', timeUpOwnMany: 'Tijd is om, ramen dichtdoen', airLater: 'Later luchten', keepShut: 'Dicht laten', warmVia: 'Wacht tot {rooms} weer warm is',
+        timeUpOwn: 'Tijd is om, raam dichtdoen', timeUpOwnMany: 'Tijd is om, ramen dichtdoen', airLater: 'Later luchten', keepShut: 'Dicht laten', warmVia: 'Wacht tot {rooms} weer warm is', warmViaMany: 'Wacht tot {rooms} weer warm zijn',
+        doorOpen: 'Deur open laten', airIn: 'Over {minutes} min luchten',
     },
     en: {
         humid: 'No longer drying, close the window', humidMany: 'No longer drying, close the windows', humidVia: 'No longer drying, close the window in {rooms}', humidViaMany: 'No longer drying, close the windows in {rooms}',
         air: 'Air now, {minutes} min', airOpen: 'Air now', brief: 'Air briefly, {minutes} min',
-        via: 'Air via {rooms}, {minutes} min', viaOpen: 'Air via {rooms}', noWindow: 'Needs fresh air',
+        via: 'Air via {rooms}, {minutes} min', viaOpen: 'Air via {rooms}', noWindow: 'Needs fresh air, leave the door open',
         more: 'Not fresh yet, keep it open',
         airing: 'Airing, {elapsed} of {planned} min', airingOpen: 'Airing, {elapsed} min',
         enough: 'Aired enough', close: 'Close the window', keepClosed: 'Keep windows closed',
@@ -41,14 +42,15 @@ const airCopy = {
         later: 'Air when cooler outside', laterVia: 'Air via {rooms} when cooler outside', heldTime: 'Time is up here, keep open for {rooms}', heldCool: 'Cool enough, keep open for {rooms}', cool: 'Cool enough', coolVia: 'Cool enough, close the window in {rooms}', coolViaMany: 'Cool enough, close the windows in {rooms}',
         warm: 'Warming up, air again in {minutes} min', warmOpen: 'Warming up after airing',
         heldHumid: 'No longer drying, keep open for {rooms}',
-        briefOpen: 'Air briefly', keepIt: 'Keep it open', airingNow: 'Airing', warming: 'Warming up', keepFor: 'Keep open for {rooms}',
+        briefOpen: 'Air briefly', keepIt: 'Keep it open', airingNow: 'Airing', keepFor: 'Keep open for {rooms}',
         enoughOwn: 'Aired enough, close the window', enoughOwnMany: 'Aired enough, close the windows', coolOwn: 'Cool enough, close the window', coolOwnMany: 'Cool enough, close the windows',
-        timeUpOwn: 'Time is up, close the window', timeUpOwnMany: 'Time is up, close the windows', airLater: 'Air later', keepShut: 'Keep closed', warmVia: 'Wait for {rooms} to warm up',
+        timeUpOwn: 'Time is up, close the window', timeUpOwnMany: 'Time is up, close the windows', airLater: 'Air later', keepShut: 'Keep closed', warmVia: 'Wait for {rooms} to warm up', warmViaMany: 'Wait for {rooms} to warm up',
+        doorOpen: 'Leave the door open', airIn: 'Air in {minutes} min',
     },
     de: {
         humid: 'Trocknet nicht mehr, Fenster schließen', humidMany: 'Trocknet nicht mehr, Fenster schließen', humidVia: 'Trocknet nicht mehr, Fenster in {rooms} schließen', humidViaMany: 'Trocknet nicht mehr, Fenster in {rooms} schließen',
         air: 'Jetzt lüften, {minutes} Min.', airOpen: 'Jetzt lüften', brief: 'Kurz lüften, {minutes} Min.',
-        via: 'Über {rooms} lüften, {minutes} Min.', viaOpen: 'Über {rooms} lüften', noWindow: 'Braucht frische Luft',
+        via: 'Über {rooms} lüften, {minutes} Min.', viaOpen: 'Über {rooms} lüften', noWindow: 'Braucht frische Luft, Tür offen lassen',
         more: 'Noch nicht frisch, offen lassen',
         airing: 'Wird gelüftet, {elapsed} von {planned} Min.', airingOpen: 'Wird gelüftet, {elapsed} Min.',
         enough: 'Genug gelüftet', close: 'Fenster schließen', keepClosed: 'Fenster geschlossen halten',
@@ -61,14 +63,15 @@ const airCopy = {
         later: 'Lüften, wenn es draußen kühler ist', laterVia: 'Über {rooms} lüften, wenn es draußen kühler ist', heldTime: 'Zeit ist um, für {rooms} offen lassen', heldCool: 'Kühl genug, für {rooms} offen lassen', cool: 'Kühl genug', coolVia: 'Kühl genug, Fenster in {rooms} schließen', coolViaMany: 'Kühl genug, Fenster in {rooms} schließen',
         warm: 'Wärmt auf, in {minutes} Min. wieder lüften', warmOpen: 'Wärmt nach dem Lüften auf',
         heldHumid: 'Trocknet nicht mehr, für {rooms} offen lassen',
-        briefOpen: 'Kurz lüften', keepIt: 'Offen lassen', airingNow: 'Wird gelüftet', warming: 'Wärmt auf', keepFor: 'Für {rooms} offen lassen',
+        briefOpen: 'Kurz lüften', keepIt: 'Offen lassen', airingNow: 'Wird gelüftet', keepFor: 'Für {rooms} offen lassen',
         enoughOwn: 'Genug gelüftet, Fenster schließen', enoughOwnMany: 'Genug gelüftet, Fenster schließen', coolOwn: 'Kühl genug, Fenster schließen', coolOwnMany: 'Kühl genug, Fenster schließen',
-        timeUpOwn: 'Zeit ist um, Fenster schließen', timeUpOwnMany: 'Zeit ist um, Fenster schließen', airLater: 'Später lüften', keepShut: 'Geschlossen lassen', warmVia: 'Warten, bis {rooms} wieder warm ist',
+        timeUpOwn: 'Zeit ist um, Fenster schließen', timeUpOwnMany: 'Zeit ist um, Fenster schließen', airLater: 'Später lüften', keepShut: 'Geschlossen lassen', warmVia: 'Warten, bis {rooms} wieder warm ist', warmViaMany: 'Warten, bis {rooms} wieder warm sind',
+        doorOpen: 'Tür offen lassen', airIn: 'In {minutes} Min. lüften',
     },
     fr: {
         humid: "N'assèche plus, fermez la fenêtre", humidMany: "N'assèche plus, fermez les fenêtres", humidVia: "N'assèche plus, fermez la fenêtre dans {rooms}", humidViaMany: "N'assèche plus, fermez les fenêtres dans {rooms}",
         air: 'Aérez maintenant, {minutes} min', airOpen: 'Aérez maintenant', brief: 'Aérez brièvement, {minutes} min',
-        via: 'Aérez par {rooms}, {minutes} min', viaOpen: 'Aérez par {rooms}', noWindow: "Besoin d'air frais",
+        via: 'Aérez par {rooms}, {minutes} min', viaOpen: 'Aérez par {rooms}', noWindow: "Besoin d'air frais, laissez la porte ouverte",
         more: 'Pas encore frais, laissez ouvert',
         airing: 'Aération, {elapsed} sur {planned} min', airingOpen: 'Aération, {elapsed} min',
         enough: 'Assez aéré', close: 'Fermez la fenêtre', keepClosed: 'Gardez les fenêtres fermées',
@@ -81,14 +84,15 @@ const airCopy = {
         later: 'Aérez quand il fera plus frais', laterVia: 'Aérez par {rooms} quand il fera plus frais', heldTime: 'Temps écoulé, laissez ouvert pour {rooms}', heldCool: 'Assez frais, laissez ouvert pour {rooms}', cool: 'Assez frais', coolVia: 'Assez frais, fermez la fenêtre dans {rooms}', coolViaMany: 'Assez frais, fermez les fenêtres dans {rooms}',
         warm: 'Se réchauffe, aérez de nouveau dans {minutes} min', warmOpen: "Se réchauffe après l'aération",
         heldHumid: "N'assèche plus, laissez ouvert pour {rooms}",
-        briefOpen: 'Aérez brièvement', keepIt: 'Laissez ouvert', airingNow: 'Aération', warming: 'Se réchauffe', keepFor: 'Laissez ouvert pour {rooms}',
+        briefOpen: 'Aérez brièvement', keepIt: 'Laissez ouvert', airingNow: 'Aération', keepFor: 'Laissez ouvert pour {rooms}',
         enoughOwn: 'Assez aéré, fermez la fenêtre', enoughOwnMany: 'Assez aéré, fermez les fenêtres', coolOwn: 'Assez frais, fermez la fenêtre', coolOwnMany: 'Assez frais, fermez les fenêtres',
-        timeUpOwn: 'Temps écoulé, fermez la fenêtre', timeUpOwnMany: 'Temps écoulé, fermez les fenêtres', airLater: 'Aérez plus tard', keepShut: 'Gardez-les fermées', warmVia: 'Attendez que {rooms} se réchauffe',
+        timeUpOwn: 'Temps écoulé, fermez la fenêtre', timeUpOwnMany: 'Temps écoulé, fermez les fenêtres', airLater: 'Aérez plus tard', keepShut: "N'ouvrez pas", warmVia: 'Attendez que {rooms} se réchauffe', warmViaMany: 'Attendez que {rooms} se réchauffent',
+        doorOpen: 'Laissez la porte ouverte', airIn: 'Aérez dans {minutes} min',
     },
     es: {
         humid: 'Ya no seca, cierra la ventana', humidMany: 'Ya no seca, cierra las ventanas', humidVia: 'Ya no seca, cierra la ventana en {rooms}', humidViaMany: 'Ya no seca, cierra las ventanas en {rooms}',
         air: 'Ventila ahora, {minutes} min', airOpen: 'Ventila ahora', brief: 'Ventila brevemente, {minutes} min',
-        via: 'Ventila por {rooms}, {minutes} min', viaOpen: 'Ventila por {rooms}', noWindow: 'Necesita aire fresco',
+        via: 'Ventila por {rooms}, {minutes} min', viaOpen: 'Ventila por {rooms}', noWindow: 'Necesita aire fresco, deja la puerta abierta',
         more: 'Aún no está fresco, déjala abierta',
         airing: 'Ventilando, {elapsed} de {planned} min', airingOpen: 'Ventilando, {elapsed} min',
         enough: 'Ya está ventilado', close: 'Cierra la ventana', keepClosed: 'Mantén las ventanas cerradas',
@@ -101,9 +105,10 @@ const airCopy = {
         later: 'Ventila cuando haga más fresco', laterVia: 'Ventila por {rooms} cuando haga más fresco', heldTime: 'Tiempo cumplido, déjala abierta para {rooms}', heldCool: 'Ya está fresco, déjala abierta para {rooms}', cool: 'Ya está fresco', coolVia: 'Ya está fresco, cierra la ventana en {rooms}', coolViaMany: 'Ya está fresco, cierra las ventanas en {rooms}',
         warm: 'Calentándose, ventila de nuevo en {minutes} min', warmOpen: 'Calentándose tras ventilar',
         heldHumid: 'Ya no seca, déjala abierta para {rooms}',
-        briefOpen: 'Ventila brevemente', keepIt: 'Déjala abierta', airingNow: 'Ventilando', warming: 'Calentándose', keepFor: 'Déjala abierta para {rooms}',
+        briefOpen: 'Ventila brevemente', keepIt: 'Déjala abierta', airingNow: 'Ventilando', keepFor: 'Déjala abierta para {rooms}',
         enoughOwn: 'Ya está ventilado, cierra la ventana', enoughOwnMany: 'Ya está ventilado, cierra las ventanas', coolOwn: 'Ya está fresco, cierra la ventana', coolOwnMany: 'Ya está fresco, cierra las ventanas',
-        timeUpOwn: 'Tiempo cumplido, cierra la ventana', timeUpOwnMany: 'Tiempo cumplido, cierra las ventanas', airLater: 'Ventila más tarde', keepShut: 'Mantenlas cerradas', warmVia: 'Espera a que {rooms} se caliente',
+        timeUpOwn: 'Tiempo cumplido, cierra la ventana', timeUpOwnMany: 'Tiempo cumplido, cierra las ventanas', airLater: 'Ventila más tarde', keepShut: 'No abras', warmVia: 'Espera a que {rooms} se caliente', warmViaMany: 'Espera a que {rooms} se calienten',
+        doorOpen: 'Deja la puerta abierta', airIn: 'Ventila en {minutes} min',
     },
 };
 
@@ -114,8 +119,9 @@ const fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values
 // The short form of a line, for a room too small on screen to show all of
 // it: always what to do, never only what is going on.
 const shortOf = {
-    air: 'airOpen', brief: 'briefOpen', via: 'viaOpen', more: 'keepIt', airing: 'airingNow', airingOpen: 'airingNow', warm: 'warming', warmOpen: 'warming',
-    wait: 'airLater', waitUnknown: 'airLater', later: 'airLater', laterVia: 'later', warmVia: 'airLater', keepClosed: 'keepShut',
+    air: 'airOpen', brief: 'briefOpen', via: 'viaOpen', more: 'keepIt', airing: 'airingNow', airingOpen: 'airingNow', warm: 'airIn', warmOpen: 'airLater',
+    wait: 'airLater', waitUnknown: 'airLater', later: 'airLater', laterVia: 'later', warmVia: 'airLater', warmViaMany: 'airLater', keepClosed: 'keepShut',
+    noWindow: 'doorOpen',
     enoughOwn: 'close', coolOwn: 'close', timeUpOwn: 'close', enoughOwnMany: 'closeMany', coolOwnMany: 'closeMany', timeUpOwnMany: 'closeMany',
     held: 'keepFor', heldTime: 'keepFor', heldCool: 'keepFor', heldHumid: 'keepFor',
     humid: 'close', humidMany: 'closeMany',
@@ -165,11 +171,15 @@ function roomNote(advice, plan, text, now) {
             // Paused advice stays off the plan as well.
             if (Date.parse(advice.snoozed_until ?? '') > now) return null;
             if (!advice.recommended) return null;
-            const tone = advice.state === 'air' ? 'urgent' : 'warn';
+            // Rooms that share a window say the time of its one message.
+            const minutes = advice.minutes == null ? null : advice.shared_minutes ?? advice.minutes;
+            // Kept open longer for a room behind its window: not brief any more.
+            const brief = advice.state === 'air_briefly' && minutes === advice.minutes;
+            const tone = brief ? 'warn' : 'urgent';
             if (plan?.route_missing) return note('noWindow', tone);
-            if (rooms) return note(advice.minutes == null ? 'viaOpen' : 'via', tone, { rooms, minutes: advice.minutes });
-            if (advice.minutes == null) return note('airOpen', tone);
-            return note(advice.state === 'air' ? 'air' : 'brief', tone, { minutes: advice.minutes });
+            if (rooms) return note(minutes == null ? 'viaOpen' : 'via', tone, { rooms, minutes });
+            if (minutes == null) return note('airOpen', tone);
+            return note(brief ? 'brief' : 'air', tone, { minutes });
         }
         case 'airing': {
             const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
@@ -206,7 +216,9 @@ function roomNote(advice, plan, text, now) {
             return note(advice.outdoor_humidity_assumed ? 'waitUnknown' : 'wait', 'info');
         case 'warming_up':
             // Aired through rooms that warm up first: it waits for them.
-            if (advice.warm_up_via && advice.warm_up_rooms?.length) return note('warmVia', 'info', { rooms: advice.warm_up_rooms.join(', ') });
+            if (advice.warm_up_via && advice.warm_up_rooms?.length) {
+                return note(advice.warm_up_rooms.length > 1 ? 'warmViaMany' : 'warmVia', 'info', { rooms: advice.warm_up_rooms.join(', ') });
+            }
             return advice.warm_up_minutes ? note('warm', 'info', { minutes: advice.warm_up_minutes }) : note('warmOpen', 'info');
         default:
             return null;

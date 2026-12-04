@@ -58,6 +58,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "keep_doors": "keep the doors open",
         "also_one": "Keep the door to {rooms} open too, so it is aired as well.",
         "also_many": "Keep the doors to {rooms} open too, so they are aired as well.",
+        "also_cool_one": "Keep the door to {rooms} open too, so it cools down as well.",
+        "also_cool_many": "Keep the doors to {rooms} open too, so they cool down as well.",
     },
     "nl": {
         "recommend_title": "{room}: tijd om te luchten",
@@ -110,6 +112,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "keep_doors": "laat de deuren openstaan",
         "also_one": "Laat ook de deur naar {rooms} openstaan, dan wordt die ook gelucht.",
         "also_many": "Laat ook de deuren naar {rooms} openstaan, dan worden die ook gelucht.",
+        "also_cool_one": "Laat ook de deur naar {rooms} openstaan, dan koelt die ook af.",
+        "also_cool_many": "Laat ook de deuren naar {rooms} openstaan, dan koelen die ook af.",
     },
     "de": {
         "recommend_title": "{room}: Zeit zum Lüften",
@@ -162,6 +166,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "keep_doors": "lassen Sie die Türen offen",
         "also_one": "Lassen Sie auch die Tür zu {rooms} offen, damit dort ebenfalls gelüftet wird.",
         "also_many": "Lassen Sie auch die Türen zu {rooms} offen, damit dort ebenfalls gelüftet wird.",
+        "also_cool_one": "Lassen Sie auch die Tür zu {rooms} offen, damit es dort ebenfalls abkühlt.",
+        "also_cool_many": "Lassen Sie auch die Türen zu {rooms} offen, damit es dort ebenfalls abkühlt.",
     },
     "fr": {
         "recommend_title": "{room} : il est temps d'aérer",
@@ -214,6 +220,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "keep_doors": "laissez les portes ouvertes",
         "also_one": "Laissez aussi la porte de {rooms} ouverte, pour l'aérer en même temps.",
         "also_many": "Laissez aussi les portes de {rooms} ouvertes, pour les aérer en même temps.",
+        "also_cool_one": "Laissez aussi la porte de {rooms} ouverte, pour la rafraîchir en même temps.",
+        "also_cool_many": "Laissez aussi les portes de {rooms} ouvertes, pour les rafraîchir en même temps.",
     },
     "es": {
         "recommend_title": "{room}: hora de ventilar",
@@ -266,6 +274,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "keep_doors": "deja las puertas abiertas",
         "also_one": "Deja también abierta la puerta de {rooms} para ventilarla a la vez.",
         "also_many": "Deja también abiertas las puertas de {rooms} para ventilarlas a la vez.",
+        "also_cool_one": "Deja también abierta la puerta de {rooms} para refrescarla a la vez.",
+        "also_cool_many": "Deja también abiertas las puertas de {rooms} para refrescarlas a la vez.",
     },
 }
 
@@ -413,8 +423,9 @@ def build_message(
 
     # Rooms aired through this window that stay quiet so it is asked once.
     also_for = [str(name) for name in room.get("also_for") or []]
+    also_kind = "also_cool" if room.get("also_cooling") else "also"
     also = (
-        " " + text["also_many" if len(also_for) > 1 else "also_one"].format(rooms=_names(also_for, text))
+        " " + text[f"{also_kind}_many" if len(also_for) > 1 else f"{also_kind}_one"].format(rooms=_names(also_for, text))
         if also_for
         else ""
     )
@@ -432,7 +443,7 @@ def build_message(
         if round(minutes) == 1
         else text["duration_many"].format(minutes=_number(minutes))
     )
-    if room.get("state") == "air_briefly":
+    if room.get("state") == "air_briefly" and not room.get("raised"):
         if room.get("limited_by") == "dry_air":
             short = text["why_dry"]
         elif room.get("limited_by") == "temperature":
