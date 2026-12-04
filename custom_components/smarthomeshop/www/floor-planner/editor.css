@@ -2524,22 +2524,24 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
 .fp-space-room-note {
   font-size: calc(var(--fp-space-label, .27px) * .9);
   font-weight: 700;
-  fill: #2f5fd0;
+  fill: #2440a8;
+  stroke: #f7f0e4;
+  stroke-width: .05px;
 }
 .fp-space-room-note[data-near-person] {
   opacity: .55;
 }
 .fp-space-room-note[data-tone=good] {
-  fill: #1f7a45;
+  fill: #155a36;
 }
 .fp-space-room-note[data-tone=warn] {
-  fill: #a85a06;
+  fill: #7e4304;
 }
 .fp-space-room-note[data-tone=urgent] {
-  fill: #b3261e;
+  fill: #9c1d16;
 }
 .fp-space-room-note[data-tone=info] {
-  fill: #0369a1;
+  fill: #0b4f7a;
 }
 .fp-space-room-note .fp-space-note-name {
   fill: #282522;

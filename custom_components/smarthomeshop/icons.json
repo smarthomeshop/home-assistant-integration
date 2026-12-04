@@ -11,7 +11,8 @@
           "keep_closed": "mdi:window-closed-variant",
           "airing": "mdi:weather-windy",
           "aired_enough": "mdi:check-circle-outline",
-          "close_window": "mdi:window-closed-variant"
+          "close_window": "mdi:window-closed-variant",
+          "warming_up": "mdi:radiator"
         }
       },
       "air_need": {
@@ -80,7 +81,7 @@
     "mark_room_aired": {
       "service": "mdi:check"
     },
-    "snooze_air_advice": {
+    "pause_air_advice": {
       "service": "mdi:pause"
     },
     "reset_air_learning": {

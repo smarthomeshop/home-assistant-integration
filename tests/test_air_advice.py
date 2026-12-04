@@ -507,3 +507,50 @@ def test_the_advice_names_what_the_airing_should_reach():
         BEDROOM,
     )
     assert "absolute_humidity" not in muggy.targets
+
+
+def test_cooling_without_an_outdoor_temperature_is_not_ruled_out():
+    # Nothing says it is warmer outside, so the advice does not claim it.
+    advice = evaluate(Conditions(temperature=28, humidity=50, co2=600), BEDROOM)
+    assert advice.state == "air"
+    assert advice.reason == "cooling"
+    assert "cooling" not in advice.blocked
+    assert advice.minutes is None
+
+
+def test_a_cooling_airing_ends_on_the_temperature_not_on_co2():
+    settings = AirSettings()
+    start = Conditions(temperature=27, co2=950, outdoor_temperature=19)
+    fresh_but_warm = Conditions(temperature=26, co2=650, outdoor_temperature=19)
+    progress = airing_progress(
+        12, None, start, fresh_but_warm, settings, 5.0, cooling=True
+    )
+    assert progress["state"] == "airing"
+    cool = Conditions(temperature=23.9, co2=650, outdoor_temperature=19)
+    progress = airing_progress(20, None, start, cool, settings, 5.0, cooling=True)
+    assert progress["state"] == "aired_enough"
+    # Without its thermometer it is never called done.
+    progress = airing_progress(
+        20, None, start, Conditions(co2=500, outdoor_temperature=19), settings, 5.0, cooling=True
+    )
+    assert progress["state"] == "airing"
+    assert progress["unmeasured"] is True
+
+
+def test_the_next_airing_with_unknown_outdoor_humidity_is_careful():
+    # Mild and possibly rainy: drying is not counted on, so no "now" for humidity.
+    conditions = Conditions(temperature=21, humidity=75, outdoor_temperature=16)
+    assert evaluate(conditions, BEDROOM).state == "wait"
+    assert minutes_until_needed(conditions) is None
+
+
+def test_the_mould_risk_uses_the_humidity_of_the_day():
+    peak = Conditions(
+        temperature=20, humidity=85, outdoor_temperature=0, outdoor_humidity=90,
+        day_absolute_humidity=7.0,
+    )
+    advice = evaluate(peak, BEDROOM)
+    assert advice.surface_humidity > advice.surface_humidity_day
+    assert advice.mould_level == "low"
+    # The peak itself still asks for air.
+    assert advice.scores["humidity"] >= 60

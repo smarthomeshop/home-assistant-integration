@@ -146,9 +146,6 @@ function ceilingMask(rooms, sensors, heightTagSensor) {
 export const sensorMarkerAttributes = (item, index) =>
     `data-sensor-marker="" tabindex="0" role="button" aria-haspopup="dialog" aria-label="${String(index + 1).padStart(2, '0')} · ${devices[item.model].name}"`;
 
-// With casing, every room outline gets a wider line in the floor colour under
-// it. The editor asks for that while the floors are see-through on top of an
-// image, where the outline alone would fade into a light plan.
 // Splits a room note into the lines that fit a room of this width, so a
 // small room never cuts it off. A number stays with the word after it
 // ("3 min"). Size is the font size in metres.
@@ -169,6 +166,9 @@ export function noteLines(text, width, size) {
     return lines;
 }
 
+// With casing, every room outline gets a wider line in the floor colour under
+// it. The editor asks for that while the floors are see-through on top of an
+// image, where the outline alone would fade into a light plan.
 export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null } = {}) {
     const selectedClass = item => selected === item.id ? ' selected' : '';
     const activeSensor = plan.sensors.find(item => item.id === selected);

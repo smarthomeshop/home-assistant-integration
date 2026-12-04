@@ -207,7 +207,8 @@
           "keep_closed": "Ramen dicht houden",
           "airing": "Aan het luchten",
           "aired_enough": "Genoeg gelucht",
-          "close_window": "Raam dichtdoen"
+          "close_window": "Raam dichtdoen",
+          "warming_up": "Warmt op na het luchten"
         }
       },
       "air_need": {
@@ -330,7 +331,7 @@
         }
       }
     },
-    "snooze_air_advice": {
+    "pause_air_advice": {
       "name": "Luchtadvies pauzeren",
       "description": "Pauzeert de verzoeken om een kamer te luchten en de meldingen daarvan een tijdje. Advies om een open raam dicht te doen blijft actief. Zonder kamer geldt het voor elke kamer.",
       "fields": {

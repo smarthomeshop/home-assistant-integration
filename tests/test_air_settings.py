@@ -119,10 +119,31 @@ def test_room_settings_are_completed_and_cleaned():
     assert room == {
         "enabled": False,
         "window_entities": ["binary_sensor.window", "binary_sensor.balcony_door"],
+        # Ticked contacts from before the choice existed were chosen ones.
+        "contact_mode": "chosen",
         "window_mode": "auto",
         "via_room_ids": ["hall", "kitchen"],
         "humidity_target": 75,
     }
+
+
+def test_a_room_chooses_where_its_window_contacts_come_from():
+    assert default_room_air_settings()["contact_mode"] == "auto"
+    assert normalise_room_air_settings({"contact_mode": "none"})["contact_mode"] == "none"
+    # An unknown choice falls back to the area, or to the contacts that are ticked.
+    assert normalise_room_air_settings({"contact_mode": "radar"})["contact_mode"] == "auto"
+    assert (
+        normalise_room_air_settings(
+            {"contact_mode": "radar", "window_entities": ["binary_sensor.window"]}
+        )["contact_mode"]
+        == "chosen"
+    )
+    # Switching to automatic keeps the ticked contacts for later.
+    kept = normalise_room_air_settings(
+        {"contact_mode": "auto", "window_entities": ["binary_sensor.window"]}
+    )
+    assert kept["contact_mode"] == "auto"
+    assert kept["window_entities"] == ["binary_sensor.window"]
 
 
 def test_rooms_keep_their_own_settings():

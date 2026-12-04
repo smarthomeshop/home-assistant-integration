@@ -32,7 +32,7 @@ mark_room_aired:
       selector:
         text:
 
-snooze_air_advice:
+pause_air_advice:
   name: Pause air advice
   description: Pauses the requests to air a room and their notifications for a while. Advice to close a window that is open stays active. Without a room it applies to every room.
   fields:

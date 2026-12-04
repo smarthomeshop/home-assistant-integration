@@ -117,12 +117,14 @@ class FloorCardScene extends HTMLElement {
     #people = [];
     #trails = [];
     #root;
+    #resize = new ResizeObserver(() => this.#sizeLabels());
 
     constructor() {
         super();
         this.attachShadow({ mode: 'open' }).adoptedStyleSheets = [styles];
         this.shadowRoot.innerHTML = '<div id="floor-planner" class="fp fp-design-center"></div>';
         this.#root = this.shadowRoot.firstElementChild;
+        this.#resize.observe(this.#root);
         this.#root.addEventListener('pointerdown', event => {
             if (this.#scene?.view !== '3d' || event.button !== 0 || !event.target.closest('svg')) return;
             this.#drag = { id: event.pointerId, x: event.clientX, y: event.clientY, camera: this.#camera };
@@ -259,6 +261,17 @@ class FloorCardScene extends HTMLElement {
         for (const svg of this.#root.querySelectorAll('svg[data-view]')) {
             svg.setAttribute('viewBox', zoomedViewBox(svg.dataset.view.split(' ').map(Number), this.#zoom));
         }
+        this.#sizeLabels();
+    }
+
+    // Names and notes in 3D never get smaller than 9 pixels on screen, as in
+    // the editor: on a phone the whole home is small, the text stays readable.
+    #sizeLabels() {
+        const svg = this.#root.querySelector('.map-3d');
+        if (!svg?.clientWidth) return;
+        const { width, height } = svg.viewBox.baseVal;
+        const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
+        if (pixelsPerUnit > 0) svg.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
     }
 
     #render() {
@@ -300,6 +313,7 @@ class FloorCardScene extends HTMLElement {
             if (!space) return;
             this.#root.innerHTML = `<svg class="map-3d" ${this.#drag ? 'data-dragging' : ''} viewBox="${zoomedViewBox(space.viewBox.split(' ').map(Number), this.#zoom)}"
                 data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? '' : liveLayer(first)}</svg>`;
+            this.#sizeLabels();
         }
         this.#paintLive();
     }

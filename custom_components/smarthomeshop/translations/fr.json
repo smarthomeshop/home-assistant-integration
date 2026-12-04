@@ -207,7 +207,8 @@
           "keep_closed": "Garder les fenêtres fermées",
           "airing": "Aération en cours",
           "aired_enough": "Assez aéré",
-          "close_window": "Fermer la fenêtre"
+          "close_window": "Fermer la fenêtre",
+          "warming_up": "Se réchauffe après l'aération"
         }
       },
       "air_need": {
@@ -330,7 +331,7 @@
         }
       }
     },
-    "snooze_air_advice": {
+    "pause_air_advice": {
       "name": "Mettre en pause le conseil d'aération",
       "description": "Met en pause pendant un moment les demandes d'aérer une pièce et leurs notifications. Le conseil de fermer une fenêtre ouverte reste actif. Sans pièce, cela s'applique à toutes les pièces.",
       "fields": {

@@ -447,3 +447,77 @@ def test_a_long_airing_is_learned_up_to_the_moment_it_was_enough():
     # Learned from start to enough, not from start to a closed window half an
     # hour later, where the offset would have doubled the time constant.
     assert learned["time_constant"] == pytest.approx(5.2, abs=0.4)
+
+
+def test_a_cooling_airing_is_not_ended_by_fresh_air():
+    # A warm summer evening: 27 degrees and some CO2 inside, cool outside.
+    evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
+    room.step()
+    assert room.result["state"] == "air"
+    assert room.result["minutes"] is None
+    room.step(window_open=True)
+    assert room.state["session"]["cooling"] is True
+    # The CO2 is long gone, the room is still warm: keep it open.
+    room.step(5, co2=600.0, temperature=26.0)
+    assert room.result["state"] == "airing"
+    # Back where cooling starts: done.
+    room.step(5, co2=500.0, temperature=23.8)
+    assert room.result["state"] == "aired_enough"
+
+
+def test_after_a_cut_short_airing_the_room_warms_up_first():
+    room = Room(co2=2000.0, occupied=True, heating=True)
+    room.step()
+    assert room.result["state"] == "air"
+    assert room.result["limited_by"] == "temperature"
+    room.step(window_open=True)
+    assert room.state["session"]["heating"] is True
+    planned = room.state["session"]["planned_minutes"]
+    room.step(planned, co2=1500.0, temperature=18.6)
+    assert room.result["state"] == "close_window"
+    room.step(window_open=False, co2=1500.0, temperature=18.6)
+    # Still stuffy, but the room cooled: it warms up before the next airing.
+    assert room.result["state"] == "warming_up"
+    assert room.result["recommended"] is False
+    assert 1 <= room.result["warm_up_minutes"] <= 20
+    assert room.result["next_airing"] is not None
+    # Warm again within half a degree: ask again right away.
+    room.step(5, temperature=19.6)
+    assert room.result["state"] == "air"
+    assert room.result["recommended"] is True
+    assert room.state["warm_up"] is None
+
+
+def test_the_next_airing_after_warming_up_counts_what_is_still_cooled():
+    room = Room(co2=2000.0, occupied=True, heating=True)
+    room.step()
+    full = room.result["minutes"]
+    room.step(window_open=True)
+    room.step(room.state["session"]["planned_minutes"], co2=1500.0, temperature=18.6)
+    room.step(window_open=False)
+    # Twenty minutes on, still more than a degree cooler than before.
+    room.step(21, temperature=18.8)
+    assert room.result["state"] == "air"
+    assert room.result["minutes"] < full
+
+
+def test_the_mould_risk_follows_the_humidity_of_the_day():
+    room = Room(humidity=55.0, heating=True)
+    for _ in range(12):
+        room.step(60)
+    calm = room.result["mould_level"]
+    # A shower: the humidity peaks, the risk of the day hardly moves.
+    room.step(humidity=85.0)
+    assert room.result["surface_humidity"] > room.result["surface_humidity_day"]
+    assert room.result["mould_level"] == calm
+
+
+def test_marking_a_room_as_aired_is_not_a_new_request_to_air():
+    room = Room(co2=1500.0)
+    room.step()
+    since = room.result["recommended_since"]
+    room.state = mark_aired(room.state, room.now, room.now.date().isoformat())
+    # The sensors still ask for air: the same request, no new event.
+    assert room.step() == []
+    assert room.result["recommended_since"] == since

@@ -22,6 +22,7 @@ from .air_physics import (
     humidity_after_full_exchange,
     minutes_to_replace,
     minutes_until_drop,
+    relative_humidity_from_absolute,
     saturation_vapour_pressure,
     surface_relative_humidity,
     surface_temperature,
@@ -66,6 +67,7 @@ STATES = (
     "airing",
     "aired_enough",
     "close_window",
+    "warming_up",
     "unknown",
 )
 
@@ -112,6 +114,10 @@ class Conditions:
     wind_speed: float | None = None
     heating: bool = False
     window_open: bool | None = None
+    # The indoor absolute humidity averaged over about a day, in g/m3. Mould
+    # needs a wall that stays damp for days, so the mould risk follows this
+    # rather than a single shower or cooking peak.
+    day_absolute_humidity: float | None = None
 
 
 @dataclass
@@ -133,6 +139,7 @@ class Advice:
     outdoor_absolute_humidity: float | None = None
     dew_point: float | None = None
     surface_humidity: float | None = None
+    surface_humidity_day: float | None = None
     surface_temperature: float | None = None
     mould_level: str | None = None
     humidity_after: float | None = None
@@ -159,6 +166,7 @@ class Advice:
             "outdoor_absolute_humidity": _rounded(self.outdoor_absolute_humidity, 1),
             "dew_point": _rounded(self.dew_point, 1),
             "surface_humidity": _rounded(self.surface_humidity, 0),
+            "surface_humidity_day": _rounded(self.surface_humidity_day, 0),
             "surface_temperature": _rounded(self.surface_temperature, 1),
             "mould_level": self.mould_level,
             "humidity_after": _rounded(self.humidity_after, 0),
@@ -290,8 +298,19 @@ def evaluate(
             advice.surface_humidity = surface_relative_humidity(
                 temperature, humidity, wall_outdoor, settings.temperature_factor
             )
-            advice.mould_level = mould_level(advice.surface_humidity)
             scores["mould"] = need_score(advice.surface_humidity, *MOULD_ANCHORS)
+            day_humidity = humidity
+            if conditions.day_absolute_humidity is not None:
+                day_humidity = min(
+                    100.0,
+                    relative_humidity_from_absolute(
+                        temperature, conditions.day_absolute_humidity
+                    ),
+                )
+            advice.surface_humidity_day = surface_relative_humidity(
+                temperature, day_humidity, wall_outdoor, settings.temperature_factor
+            )
+            advice.mould_level = mould_level(advice.surface_humidity_day)
 
     if outdoor is not None:
         outdoor_humidity = conditions.outdoor_humidity
@@ -310,11 +329,12 @@ def evaluate(
                 if airing_effect(advice.absolute_humidity, soaked) != "dries":
                     advice.effect = "neutral"
 
+    # Without an outdoor temperature cooling is not ruled out: the advice
+    # then says to open the windows once it is cooler outside.
     cooling_possible = (
         temperature is not None
-        and outdoor is not None
         and not conditions.heating
-        and outdoor <= temperature - COOLING_MARGIN
+        and (outdoor is None or outdoor <= temperature - COOLING_MARGIN)
     )
     if temperature is not None and not conditions.heating:
         cooling = need_score(
@@ -514,6 +534,7 @@ def airing_progress(
     targets: dict[str, float] | None = None,
     limited_by: str | None = None,
     outdoor_absolute: float | None = None,
+    cooling: bool = False,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -528,6 +549,10 @@ def airing_progress(
     decides for what no sensor can check, and for the limits: in the heating
     season a planned time that was cut short to keep the warmth in ends the
     airing, also when the air is not fresh yet.
+
+    An airing to cool the room (`cooling`) has no planned time and is done
+    once the room is back at the temperature where cooling starts; fresh air
+    reached on the way does not end it.
     """
     settings = settings or AirSettings()
     targets = targets or {}
@@ -549,7 +574,12 @@ def airing_progress(
     # A target whose sensor stopped reporting during the airing.
     unmeasured = False
     co2_target = targets.get("co2")
-    if co2_target is None and start.co2 is not None and start.co2 >= settings.co2_good:
+    if (
+        co2_target is None
+        and not cooling
+        and start.co2 is not None
+        and start.co2 >= settings.co2_good
+    ):
         co2_target = fresh_co2_target(settings)
     if measured_co2 and co2_target is not None and start.co2 is not None:
         reached = now.co2 <= co2_target + 50
@@ -568,6 +598,11 @@ def airing_progress(
         checks.append((reached, to_go))
     elif humidity_target is not None:
         unmeasured = True
+    if cooling:
+        if now.temperature is not None:
+            checks.append((now.temperature <= settings.cooling_from, None))
+        else:
+            unmeasured = True
 
     time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
     if unmeasured:
@@ -660,10 +695,12 @@ def minutes_until_needed(
     if temperature is not None and humidity is not None:
         indoor = absolute_humidity(temperature, humidity)
         outdoor = conditions.outdoor_temperature
+        # Unknown outdoor humidity: as in the advice itself, only count on
+        # drying when even soaked outdoor air would still dry the room.
         outdoor_humidity = (
             conditions.outdoor_humidity
             if conditions.outdoor_humidity is not None
-            else DEFAULT_OUTDOOR_HUMIDITY
+            else 100.0
         )
         dries = outdoor is None or airing_effect(
             indoor, absolute_humidity(outdoor, outdoor_humidity)

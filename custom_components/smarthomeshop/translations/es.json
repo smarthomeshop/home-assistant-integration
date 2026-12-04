@@ -207,7 +207,8 @@
           "keep_closed": "Mantener las ventanas cerradas",
           "airing": "Ventilando",
           "aired_enough": "Ventilación suficiente",
-          "close_window": "Cerrar la ventana"
+          "close_window": "Cerrar la ventana",
+          "warming_up": "Calentándose tras ventilar"
         }
       },
       "air_need": {
@@ -330,7 +331,7 @@
         }
       }
     },
-    "snooze_air_advice": {
+    "pause_air_advice": {
       "name": "Pausar consejo de ventilación",
       "description": "Pausa durante un tiempo las peticiones de ventilar una habitación y sus notificaciones. El consejo de cerrar una ventana abierta sigue activo. Sin habitación se aplica a todas.",
       "fields": {

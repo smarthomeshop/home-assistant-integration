@@ -13,6 +13,7 @@
     --ha-focus: light-dark(#604be2, #c5b5ff);
     --ha-danger: light-dark(#a52b38, #ffb1b4);
     --ha-warn: light-dark(#79470f, #ffd09a);
+    --ha-info: light-dark(#0b5680, #8fd3fb);
     --ha-ceiling: light-dark(#5940be, #c9beff);
     --ha-wall: light-dark(#087359, #8ce1bd);
     --ha-map: light-dark(#e8eef5, #20252c);
@@ -160,6 +161,7 @@ button, summary { cursor: pointer; }
 #floor-planner .fp-room-note[data-tone="good"] { fill: var(--ha-wall); }
 #floor-planner .fp-room-note[data-tone="warn"] { fill: var(--ha-warn); }
 #floor-planner .fp-room-note[data-tone="urgent"] { fill: var(--ha-danger); }
+#floor-planner .fp-room-note[data-tone="info"] { fill: var(--ha-info); }
 #floor-planner .fp-wall line:not(.fp-wall-hit) { stroke: var(--ha-room-edge); }
 #floor-planner .fp-door-gap { stroke: var(--ha-room); }
 #floor-planner .fp-cursor { stroke: var(--ha-ink); }

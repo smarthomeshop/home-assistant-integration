@@ -19,6 +19,7 @@ test('only rooms with something to do get a line', () => {
         dry: advice({ state: 'air_briefly', need: 62, recommended: true, minutes: 3 }),
         hot: advice({ state: 'air', need: 70, recommended: true }),
         waiting: advice({ state: 'wait', need: 70 }),
+        unsure: advice({ state: 'wait', need: 70, outdoor_humidity_assumed: true }),
         unknown: null,
     }), 'en', NOW);
     assert.deepEqual(notes, {
@@ -27,6 +28,9 @@ test('only rooms with something to do get a line', () => {
         damp: { text: 'Air now, 4 min', tone: 'urgent' },
         dry: { text: 'Air briefly, 3 min', tone: 'warn' },
         hot: { text: 'Air now', tone: 'urgent' },
+        // Airing would not dry it: said once, in the calm colour.
+        waiting: { text: 'Airing will not dry it now', tone: 'info' },
+        unsure: { text: 'Airing may not dry it now', tone: 'info' },
     });
 });
 
@@ -134,4 +138,69 @@ test('advice that could not be updated stays off the plan', () => {
     assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: false }, 'en', NOW), {});
     assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: true }, 'en', NOW),
         { a: { text: 'Air now, 6 min', tone: 'urgent' } });
+});
+
+const planned = (rooms, plans) => {
+    const result = overview(rooms);
+    for (const room of result.rooms) room.plan = plans[room.room_id];
+    return result;
+};
+
+test('the plan never claims fresh air that was not measured', () => {
+    const notes = airRoomNotes(planned({
+        clock: advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } }),
+        hall: advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } }),
+    }, {
+        clock: { has_window: true, via_names: [], route_windows: 1 },
+        hall: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+    }), 'en', NOW);
+    assert.deepEqual(notes, {
+        clock: { text: 'Time is up', tone: 'info' },
+        hall: { text: 'Time is up, close the windows in Kitchen', tone: 'info' },
+    });
+});
+
+test('a shared window stays open for the room that still needs it', () => {
+    const notes = airRoomNotes(overview({
+        bedroom: advice({ state: 'airing', airing: { elapsed_minutes: 6, planned_minutes: 4, waiting_for: ['Bathroom'] } }),
+    }), 'nl', NOW);
+    assert.deepEqual(notes, { bedroom: { text: 'Fris, open laten voor Bathroom', tone: 'active' } });
+});
+
+test('after a cut short airing the room says when it can be aired again', () => {
+    const notes = airRoomNotes(overview({
+        counted: advice({ state: 'warming_up', warm_up_minutes: 14 }),
+        open: advice({ state: 'warming_up', warm_up_minutes: null }),
+    }), 'de', NOW);
+    assert.deepEqual(notes, {
+        counted: { text: 'Wärmt auf, in 14 Min. wieder lüften', tone: 'info' },
+        open: { text: 'Wärmt nach dem Lüften auf', tone: 'info' },
+    });
+});
+
+test('closing asks for every window that was opened', () => {
+    const cold = advice({ state: 'close_window', close_reason: 'cooled', airing: { elapsed_minutes: 12, planned_minutes: 6 } });
+    const limit = advice({ state: 'close_window', close_reason: 'limit', airing: { elapsed_minutes: 12, planned_minutes: 6 } });
+    const notes = airRoomNotes(planned({ one: cold, two: cold, via: limit }, {
+        one: { has_window: true, via_names: [], route_windows: 1 },
+        two: { has_window: true, via_names: [], route_windows: 2 },
+        via: { has_window: false, via_names: ['Living room'], route_windows: 2 },
+    }), 'fr', NOW);
+    assert.deepEqual(notes, {
+        one: { text: 'Fermez la fenêtre', tone: 'urgent' },
+        two: { text: 'Fermez les fenêtres', tone: 'urgent' },
+        via: { text: 'Il est temps de fermer les fenêtres dans Living room', tone: 'warn' },
+    });
+});
+
+test('every line that names rooms has a form for more windows', () => {
+    for (const language of ['nl', 'en', 'de', 'fr', 'es']) {
+        const text = airText(language);
+        for (const key of ['closeVia', 'enoughVia', 'timeToCloseVia', 'timeUpVia']) {
+            assert.match(text[key], /\{rooms\}/, `${language}.${key}`);
+            assert.match(text[`${key}Many`], /\{rooms\}/, `${language}.${key}Many`);
+        }
+        assert.match(text.held, /\{rooms\}/);
+        assert.match(text.warm, /\{minutes\}/);
+    }
 });

@@ -116,7 +116,7 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         device_class=SensorDeviceClass.ENUM,
         state_class=None,
         options=MOULD_OPTIONS,
-        attributes=("surface_humidity", "surface_temperature"),
+        attributes=("surface_humidity_day", "surface_humidity", "surface_temperature"),
     ),
     AirSensor(
         "air_last_aired",
@@ -210,6 +210,9 @@ class _AirEntity(CoordinatorEntity[AirAdviceCoordinator]):
 class SmartHomeShopAirSensor(_AirEntity, SensorEntity):
     """One value of a room's air advice."""
 
+    # These change with every update and say little in the history.
+    _unrecorded_attributes = frozenset({"model", "scores"})
+
     def __init__(
         self,
         coordinator: AirAdviceCoordinator,
@@ -238,6 +241,8 @@ class SmartHomeShopAirSensor(_AirEntity, SensorEntity):
 
 class SmartHomeShopAirRecommendedBinarySensor(_AirEntity, BinarySensorEntity):
     """On while the room asks to be aired and opening a window helps."""
+
+    _unrecorded_attributes = frozenset({"need"})
 
     def __init__(self, coordinator: AirAdviceCoordinator, room: dict[str, Any]) -> None:
         super().__init__(coordinator, room, "air_recommended")

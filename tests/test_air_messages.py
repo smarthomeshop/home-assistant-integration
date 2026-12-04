@@ -63,10 +63,11 @@ def test_the_language_follows_home_assistant(language, expected):
 
 
 def test_the_buttons_are_translated():
-    assert action_titles("en") == ("Done", "Pause 1 hour")
-    assert action_titles("nl") == ("Klaar", "1 uur pauzeren")
-    assert action_titles("fr") == ("Terminé", "Pause d'une heure")
-    assert action_titles("sv") == ("Done", "Pause 1 hour")
+    # "Aired" says what the button does: it marks the room as aired.
+    assert action_titles("en") == ("Aired", "Pause 1 hour")
+    assert action_titles("nl") == ("Gelucht", "1 uur pauzeren")
+    assert action_titles("fr") == ("Aéré", "Pause d'une heure")
+    assert action_titles("sv") == ("Aired", "Pause 1 hour")
 
 
 def test_a_measured_co2_value_is_named():
@@ -83,7 +84,7 @@ def test_an_estimated_co2_value_is_not_presented_as_a_measurement():
 
 
 def test_each_reason_has_its_own_sentence():
-    _title, humid = build_message("recommend", _room(reason="humidity", humidity=71.4), "en")
+    _title, humid = build_message("recommend", _room(reason="humidity", humidity=71.4, effect="dries"), "en")
     assert humid.startswith("Humidity is 71% and the air outside is drier.")
     _title, mould = build_message("recommend", _room(reason="mould", surface_humidity=86.2), "en")
     assert mould.startswith(
@@ -100,8 +101,14 @@ def test_cooling_has_no_fixed_time():
     )
     assert text == (
         "It is cooler outside (18°). "
-        "Open the windows for as long as it stays cooler outside."
+        "Open a window for as long as it stays cooler outside."
     )
+    _title, text = build_message(
+        "recommend",
+        _room(reason="cooling", minutes=None, outdoor_temperature=17.6, route_windows=2),
+        "en",
+    )
+    assert text.endswith("Open the windows for as long as it stays cooler outside.")
 
 
 def test_a_room_without_a_window_is_aired_through_its_neighbours():
@@ -131,7 +138,7 @@ def test_the_time_counts_on_every_window_so_all_of_them_open():
     assert two.endswith("Open the windows for about 7 minutes.")
     _title, cooling = build_message(
         "recommend",
-        _room(reason="cooling", minutes=None, outdoor_temperature=17.6, via_names=["Hall"]),
+        _room(reason="cooling", minutes=None, outdoor_temperature=17.6, via_names=["Hall"], route_windows=2),
         "en",
     )
     assert cooling.endswith(
@@ -209,3 +216,40 @@ def test_missing_values_never_break_a_message():
         for language in LANGUAGES:
             title, text = build_message(kind, {"room_name": "Bad"}, language)
             assert title and text
+
+
+def test_humidity_is_only_called_drier_outside_when_it_is():
+    title, message = build_message(
+        "recommend",
+        {"room_name": "Bathroom", "reason": "humidity", "humidity": 72, "minutes": 8, "effect": None},
+        "en",
+    )
+    assert message.startswith("Humidity is 72%. Open a window")
+
+
+def test_cooling_without_an_outdoor_temperature_says_when_to_open():
+    title, message = build_message(
+        "recommend",
+        {"room_name": "Study", "reason": "cooling", "temperature": 28, "minutes": None, "outdoor_temperature": None},
+        "en",
+    )
+    assert message == "It is 28° in the room. Open a window once it is cooler outside than inside."
+
+
+def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():
+    title, message = build_message(
+        "enough",
+        {"room_name": "Bedroom", "airing": {"unmeasured": True}},
+        "en",
+    )
+    assert title == "Bedroom: airing time is over"
+    assert message == "The planned airing time is over. You can close the window."
+
+
+def test_spanish_reads_well_for_one_minute():
+    _title, message = build_message(
+        "recommend",
+        {"room_name": "Baño", "reason": "co2", "co2": 1300, "minutes": 1},
+        "es",
+    )
+    assert "durante aproximadamente 1 minuto" in message

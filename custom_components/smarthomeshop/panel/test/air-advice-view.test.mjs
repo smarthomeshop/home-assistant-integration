@@ -9,8 +9,10 @@ import {
   airMoment,
   airReason,
   airReplacedLabel,
+  airPaused,
   airReplacedPercent,
   airSnoozed,
+  airUrgency,
 } from '../src/utils/air-advice-view.ts';
 import { readFileSync } from 'node:fs';
 import { PANEL_TRANSLATIONS, panelText } from '../src/utils/panel-translations.ts';
@@ -85,7 +87,8 @@ test('the headline tells what to do', () => {
     airHeadline(advice(), { has_window: false, via_names: ['Bedroom', 'Hall'] }),
     ['Open a window in {rooms} for about {minutes} minutes and keep the doors open.', { rooms: 'Bedroom, Hall', minutes: 6 }],
   );
-  assert.equal(airHeadline(advice({ minutes: null, reason: 'cooling' }), window)[0], 'Open the windows to let cooler air in.');
+  assert.equal(airHeadline(advice({ minutes: null, reason: 'cooling' }), window)[0], 'Open a window to let cooler air in.');
+  assert.equal(airHeadline(advice({ minutes: null, reason: 'cooling' }), { ...window, route_windows: 2 })[0], 'Open the windows to let cooler air in.');
   assert.equal(airHeadline(advice({ state: 'wait' }), window)[0], 'Airing does not dry this room right now. Heating it a little or a dehumidifier helps more.');
   assert.equal(airHeadline(advice({ state: 'ok' }), window)[0], 'No need to air right now.');
   assert.deepEqual(
@@ -241,7 +244,7 @@ test('the share of replaced air is a whole percentage', () => {
 test('every sentence is translated in every language', () => {
   const sources = new Set();
   const collect = phrase => { if (phrase) sources.add(phrase[0]); };
-  const states = ['air', 'air_briefly', 'wait', 'keep_closed', 'airing', 'aired_enough', 'close_window', 'ok', 'unknown'];
+  const states = ['air', 'air_briefly', 'wait', 'keep_closed', 'airing', 'aired_enough', 'close_window', 'warming_up', 'ok', 'unknown'];
   for (const state of states) {
     sources.add(airBadge(advice({ state }), NOW).label);
     const routes = [
@@ -269,21 +272,32 @@ test('every sentence is translated in every language', () => {
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 1, planned_minutes: null } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, remaining_minutes: 1, extended: true } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), route));
+      collect(airHeadline(advice({ state, minutes: null, outdoor_temperature: null }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, waiting_for: ['Hall'] } }), route));
+      for (const warm_up_minutes of [null, 1, 12]) collect(airHeadline(advice({ state, warm_up_minutes }), route));
+      collect(airHeadline(advice({ state, outdoor_humidity_assumed: true }), route));
+      sources.add(airBadge(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), NOW).label);
       for (const close_reason of ['cooled', 'heat', 'long', 'limit']) collect(airHeadline(advice({ state, close_reason }), route));
     }
     for (const close_reason of ['cooled', 'heat', 'long', 'limit']) collect(airHeadline(advice({ state, close_reason }), window));
   }
   for (const percent of [40, 98]) collect(airReplacedLabel(percent));
+  collect(airReplacedLabel(40, true));
   sources.add(airBadge(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW).label);
   for (const reason of ['co2', 'humidity', 'mould', 'cooling']) {
     collect(airReason(advice({ reason })));
     collect(airReason(advice({ reason, co2_estimated: true })));
+    collect(airReason(advice({ reason, outdoor_temperature: null })));
   }
   for (const effect of ['dries', 'neutral', 'moistens']) {
     collect(airEffect(advice({ effect })));
     collect(airEffect(advice({ effect, humidity_after: null })));
+    collect(airEffect(advice({ effect, outdoor_humidity_assumed: true })));
+    collect(airEffect(advice({ effect, state: 'ok' })));
   }
   for (const limited_by of ['temperature', 'dry_air']) collect(airLimit(advice({ limited_by }), 2));
+  collect(airLimit(advice({ state: 'air_briefly', effect: 'moistens' }), 2));
+  collect(airLimit(advice({ state: 'air_briefly', outdoor_temperature: 30, temperature: 26 }), 2));
   collect(airLimit(advice({ limited_by: 'temperature' }), 1));
   sources.add(airBadge(advice({ state: 'close_window', close_reason: 'limit' }), NOW).label);
   for (const iso of ['2026-01-10T12:25:00Z', '2026-01-10T13:00:00Z', '2026-01-10T15:00:00Z', '2026-01-11T13:00:00Z', '2026-01-13T12:00:00Z']) collect(airMoment(iso, NOW));
@@ -312,4 +326,77 @@ test('every text of the air advice section is translated in every language', () 
     const missing = [...texts].filter(text => !PANEL_TRANSLATIONS[language][text]);
     assert.deepEqual(missing, [], language);
   }
+});
+
+test('a room that warms up after a cut short airing says when to air again', () => {
+  const warming = advice({ state: 'warming_up', warm_up_minutes: 12 });
+  assert.deepEqual(airBadge(warming, NOW), { label: 'Warming up', tone: 'info' });
+  assert.deepEqual(airHeadline(warming, window), ['The room is warming up after airing. Air again in about {minutes} minutes.', { minutes: 12 }]);
+  assert.deepEqual(airHeadline(advice({ state: 'warming_up', warm_up_minutes: 1 }), window), ['The room is warming up after airing. Air again in about 1 minute.']);
+  // Why it still needs air is said too.
+  assert.deepEqual(airReason(warming), ['CO2 is {value} ppm.', { value: 1320 }]);
+});
+
+test('an airing ended by the clock is not called aired enough', () => {
+  const ended = advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } });
+  assert.deepEqual(airBadge(ended, NOW), { label: 'Time is up', tone: 'info' });
+  assert.equal(airHeadline(ended, window)[0], 'The planned airing time is over. You can close the window.');
+  assert.deepEqual(airReplacedLabel(52, true), ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent: 52 }]);
+});
+
+test('a room keeps a shared window open for the room that still needs it', () => {
+  const held = advice({ state: 'airing', airing: { elapsed_minutes: 6, planned_minutes: 4, waiting_for: ['Bathroom'] } });
+  assert.deepEqual(airHeadline(held, window), ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms: 'Bathroom' }]);
+});
+
+test('without outdoor data nothing is claimed about the outdoor air', () => {
+  const cooling = advice({ state: 'air', reason: 'cooling', minutes: null, outdoor_temperature: null, temperature: 28 });
+  assert.equal(airHeadline(cooling, window)[0], 'Open a window once it is cooler outside than inside.');
+  assert.deepEqual(airReason(cooling), ['It is {indoor} °C inside. The outdoor temperature is unknown.', { indoor: '28.0' }]);
+  assert.deepEqual(
+    airEffect(advice({ state: 'wait', effect: 'neutral', outdoor_humidity_assumed: true })),
+    ['Outdoor humidity is unknown, so it is not certain that airing dries this room.'],
+  );
+});
+
+test('a room that needs nothing says what an airing would do', () => {
+  assert.deepEqual(
+    airEffect(advice({ state: 'ok', minutes: 5, humidity_after: 52 })),
+    ['The outdoor air is drier: an airing of about {minutes} minutes would bring the humidity to about {value}%.', { minutes: 5, value: 52 }],
+  );
+  // While the window is open it is about this airing, not a next one.
+  for (const state of ['airing', 'aired_enough', 'close_window']) {
+    assert.deepEqual(
+      airEffect(advice({ state, minutes: 5, humidity_after: 52, airing: { elapsed_minutes: 4, planned_minutes: 6 } })),
+      ['The outdoor air is drier: after this airing the humidity is about {value}% once the room is warm again.', { value: 52 }],
+    );
+  }
+});
+
+test('an unknown outdoor humidity makes waiting a maybe', () => {
+  assert.equal(airHeadline(advice({ state: 'wait', outdoor_humidity_assumed: true }), window)[0], 'Airing may not dry this room right now. Heating it a little or a dehumidifier helps more.');
+  assert.equal(airHeadline(advice({ state: 'wait' }), window)[0], 'Airing does not dry this room right now. Heating it a little or a dehumidifier helps more.');
+});
+
+test('a short advice on a hot or humid day says why', () => {
+  assert.deepEqual(airLimit(advice({ state: 'air_briefly', outdoor_temperature: 31, temperature: 26 }), 2), ['Kept short because it is warmer outside.']);
+  assert.deepEqual(airLimit(advice({ state: 'air_briefly', effect: 'moistens' }), 2), ['Kept short because the outdoor air is more humid.']);
+});
+
+test('a pause stays visible while the room needs nothing', () => {
+  const fine = advice({ state: 'ok', snoozed_until: '2026-01-10T15:00:00Z' });
+  assert.equal(airPaused(fine, NOW), true);
+  assert.equal(airSnoozed(fine, NOW), false);
+  assert.equal(airPaused(advice({ snoozed_until: '2026-01-10T11:00:00Z' }), NOW), false);
+});
+
+test('the rooms that ask for something come first', () => {
+  const order = ['ok', 'air', 'close_window', 'airing', 'aired_enough']
+    .map(state => [state, airUrgency(advice({ state }), NOW)])
+    .sort((left, right) => left[1] - right[1])
+    .map(([state]) => state);
+  assert.deepEqual(order, ['close_window', 'aired_enough', 'air', 'airing', 'ok']);
+  // A paused request waits behind the airings; no measurements go last.
+  assert.ok(airUrgency(advice({ snoozed_until: '2026-01-10T15:00:00Z' }), NOW) > airUrgency(advice({ state: 'airing' }), NOW));
+  assert.equal(airUrgency(advice({ available: false }), NOW), 9);
 });

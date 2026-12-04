@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from .air_advice import (
+    ACTION_NEED,
     AirSettings,
     Conditions,
     RoomModel,
@@ -50,6 +51,15 @@ REBOUND_MINUTES = 20.0
 # After "I did not air" the readings that fooled the recognition are ignored
 # for this long, so the same fall does not start a new airing.
 DETECT_PAUSE_MINUTES = 20.0
+# After an airing that had to stop to keep the warmth in, the room is given
+# this long to warm up again before it is asked to air once more.
+WARM_UP_MINUTES = 20.0
+# Warm again: back within this many degrees of where the airing started.
+WARM_UP_MARGIN = 0.5
+# How long a room's cooling still counts against the next airing.
+WARM_UP_MEMORY_MINUTES = 180.0
+# The mould risk follows the humidity averaged over about a day.
+DAY_HUMIDITY_MINUTES = 24 * 60.0
 # Build-up is learned over stretches of about an hour.
 BUILD_UP_HOURS = 1.0
 MAX_BUILD_UP_HOURS = 1.5
@@ -73,6 +83,8 @@ def default_room_state() -> dict[str, Any]:
         "rebound_until": None,
         "recommended_since": None,
         "detect_after": None,
+        "warm_up": None,
+        "day_humidity": None,
     }
 
 
@@ -94,6 +106,10 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["session"] = None
     if not isinstance(state["build_up"], dict):
         state["build_up"] = None
+    if not isinstance(state["warm_up"], dict):
+        state["warm_up"] = None
+    if not isinstance(state["day_humidity"], dict):
+        state["day_humidity"] = None
     estimate = raw.get("estimated_co2")
     state["estimated_co2"] = (
         float(estimate) if _is_number(estimate) and estimate >= 300 else None
@@ -113,7 +129,8 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     state["session"] = None
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
-    state["recommended_since"] = None
+    # recommended_since stays: if the sensors still ask for air, that is the
+    # same request and no new `airing_recommended` event.
     state["snoozed_until"] = None
     return state
 
@@ -151,6 +168,10 @@ def end_airing(
     }
     _finish(state, events, elapsed, ending, now)
     events[-1]["source"] = "manual"
+    if session.get("source") == "detected":
+        # The readings settle for a while after the window closed: that is
+        # not a new airing.
+        state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
     return state, events
 
 
@@ -220,6 +241,16 @@ def step_room(
     if occupied:
         state["presence_minutes"] += step
 
+    day_absolute = _day_humidity(state, now, indoor_absolute)
+    warm_up, still_cooled = _warm_up(state, now, temperature)
+    if still_cooled > 0:
+        # The room has not warmed up yet: what the last airing cooled it by
+        # counts against the next one.
+        limits = replace(
+            limits,
+            max_temperature_drop=max(0.5, limits.max_temperature_drop - still_cooled),
+        )
+
     session = state["session"]
     # A room without a CO2 sensor is judged by who was in it: the same mass
     # balance a sensor would show, fed by the radar instead.
@@ -257,6 +288,7 @@ def step_room(
         wind_speed=outdoor.get("wind_speed"),
         heating=heating,
         window_open=window_open,
+        day_absolute_humidity=day_absolute,
     )
     advice = evaluate(conditions, model, limits)
 
@@ -314,6 +346,11 @@ def step_room(
             },
             "modelled_time_constant": exchange_minutes(plain, conditions),
             "time_constant": advice.time_constant,
+            "heating": heating,
+            # Aired to cool the room: done once it is cool, not on fresh air.
+            "cooling": basis.scores.get("cooling", 0) >= ACTION_NEED
+            and "cooling" not in basis.blocked
+            and basis.minutes is None,
             "enough_sent": False,
             "close_sent": False,
         }
@@ -384,9 +421,11 @@ def step_room(
             targets=session.get("targets") if isinstance(session.get("targets"), dict) else None,
             limited_by=session.get("limited_by"),
             outdoor_absolute=outdoor_absolute,
+            cooling=bool(session.get("cooling")),
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
+        session["close_reason"] = close_reason
         if shown_state in ("aired_enough", "close_window") and not session.get("reached"):
             # What the room measured when the advice first said to close: an
             # interval of known length to learn the air exchange from.
@@ -419,6 +458,15 @@ def step_room(
     if not snoozed:
         state["snoozed_until"] = None
     recommended = advice.recommended and session is None
+    warm_up_minutes = None
+    if session is None:
+        # An airing that ended just now may have started the wait.
+        warm_up, _ = _warm_up(state, now, temperature)
+    if recommended and warm_up is not None:
+        # "Air again a little later": the room warms up first.
+        shown_state = "warming_up"
+        recommended = False
+        warm_up_minutes = max(1, math.ceil((warm_up - now).total_seconds() / 60 - 1e-6))
     if recommended:
         if state["recommended_since"] is None:
             state["recommended_since"] = now.isoformat()
@@ -431,7 +479,10 @@ def step_room(
     next_airing = None
     if session is None:
         if recommended:
-            next_airing = now
+            # The moment it was first asked for: steady while it lasts.
+            next_airing = _parse(state["recommended_since"]) or now
+        elif warm_up_minutes is not None and warm_up is not None:
+            next_airing = warm_up
         else:
             rise = state["model"]["co2_rise_per_hour"]
             if co2 is None and effective_co2 is not None and occupied:
@@ -448,7 +499,10 @@ def step_room(
                 occupied=bool(occupied),
             )
             if minutes is not None:
-                next_airing = now + timedelta(minutes=minutes)
+                # Whole minutes, so the estimate does not change every update.
+                next_airing = (now + timedelta(minutes=minutes)).replace(
+                    second=0, microsecond=0
+                )
 
     result = advice.as_dict()
     result.update(
@@ -475,6 +529,7 @@ def step_room(
             "presence_minutes": round(state["presence_minutes"]),
             "snoozed_until": state["snoozed_until"],
             "recommended_since": state["recommended_since"],
+            "warm_up_minutes": warm_up_minutes,
             "learned": is_learned(state["model"]),
             "model": dict(state["model"]),
             "volume_m3": round(volume, 1),
@@ -544,6 +599,22 @@ def _finish(
     state["minutes_today"] += elapsed
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
+    start_temperature = (session.get("start") or {}).get("temperature")
+    if (
+        session.get("heating")
+        and _is_number(start_temperature)
+        and (
+            session.get("limited_by") == "temperature"
+            or session.get("close_reason") in ("cooled", "limit")
+        )
+    ):
+        # The airing stopped to keep the warmth in: let the room warm up
+        # before it asks again, and remember where it started.
+        state["warm_up"] = {
+            "until": (now + timedelta(minutes=WARM_UP_MINUTES)).isoformat(),
+            "forget": (now + timedelta(minutes=WARM_UP_MEMORY_MINUTES)).isoformat(),
+            "temperature": start_temperature,
+        }
     events.append(
         {
             "type": "airing_finished",
@@ -553,6 +624,53 @@ def _finish(
             "learned": seen,
         }
     )
+
+
+def _warm_up(
+    state: dict[str, Any], now: datetime, temperature: float | None
+) -> tuple[datetime | None, float]:
+    """Return until when the room warms up first, and how far it is still cooled.
+
+    The first is None once the wait is over or the room is warm again. The
+    second counts against the next airing until the room is warm again.
+    """
+    record = state.get("warm_up")
+    if not isinstance(record, dict):
+        return None, 0.0
+    until = _parse(record.get("until"))
+    forget = _parse(record.get("forget"))
+    start = record.get("temperature")
+    cooled = (
+        max(0.0, start - temperature)
+        if _is_number(start) and temperature is not None
+        else 0.0
+    )
+    warm = temperature is not None and cooled <= WARM_UP_MARGIN
+    if warm or forget is None or forget <= now:
+        state["warm_up"] = None
+        return None, 0.0
+    waiting = until if until is not None and until > now else None
+    return waiting, cooled
+
+
+def _day_humidity(
+    state: dict[str, Any], now: datetime, absolute: float | None
+) -> float | None:
+    """Return the indoor absolute humidity averaged over about a day."""
+    record = state.get("day_humidity")
+    value = record.get("value") if isinstance(record, dict) else None
+    if absolute is None:
+        return value if _is_number(value) else None
+    previous = _parse(record.get("at")) if isinstance(record, dict) else None
+    if not _is_number(value) or previous is None:
+        value = absolute
+    else:
+        minutes = min(
+            DAY_HUMIDITY_MINUTES, max(0.0, (now - previous).total_seconds() / 60)
+        )
+        value += (absolute - value) * (1 - math.exp(-minutes / DAY_HUMIDITY_MINUTES))
+    state["day_humidity"] = {"value": value, "at": now.isoformat()}
+    return value
 
 
 def _detection_paused(state: dict[str, Any], now: datetime) -> bool:

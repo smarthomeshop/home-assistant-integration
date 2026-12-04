@@ -18,6 +18,8 @@ INSULATION_FACTORS = {
 HEATING_MODES = ("auto", "on", "off", "entity")
 NOTIFY_TARGETS = ("home", "all", "services")
 WINDOW_MODES = ("auto", "window", "none")
+# Window contacts: from the Home Assistant area, chosen by hand, or none at all.
+CONTACT_MODES = ("auto", "chosen", "none")
 
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
@@ -57,6 +59,7 @@ def default_room_air_settings() -> dict[str, Any]:
     return {
         "enabled": True,
         "window_entities": [],
+        "contact_mode": "auto",
         "window_mode": "auto",
         "via_room_ids": [],
         "humidity_target": None,
@@ -100,6 +103,13 @@ def normalise_room_air_settings(raw: Any) -> dict[str, Any]:
         return room
     room["enabled"] = raw.get("enabled") is not False
     room["window_entities"] = _entities(raw.get("window_entities"))
+    # Settings from before the choice existed: contacts that were ticked
+    # meant chosen ones.
+    room["contact_mode"] = _choice(
+        raw.get("contact_mode"),
+        CONTACT_MODES,
+        "chosen" if room["window_entities"] else "auto",
+    )
     room["window_mode"] = _choice(raw.get("window_mode"), WINDOW_MODES, "auto")
     via = raw.get("via_room_ids")
     room["via_room_ids"] = (
