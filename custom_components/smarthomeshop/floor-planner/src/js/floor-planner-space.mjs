@@ -169,12 +169,13 @@ export function paintSpace(plan, camera, selected, {
             const first = count => named ? 1.6 : -((title ? 1 : 0) + count - 1) * .58 + (bare ? .35 : 0);
             // Where the baseline of each note line sits on screen.
             const baselines = count => Array.from({ length: count }, (_, index) => y + (first(count) + (index + (title ? 1 : 0)) * 1.15) * noteSize);
-            // How far the widest line runs past the floor under it, measured
-            // from the top of its capitals to its baseline: a room seen at an
-            // angle is wider around its middle than its narrowest wall, and
-            // narrower toward its corners. Zero or less fits.
-            const spill = lines => Math.max(...baselines(lines.length).map((baseline, index) => lines[index].length * noteSize * .56
-                - .9 * Math.min(floorWidthAt(room, [x, baseline - .7 * noteSize]), floorWidthAt(room, [x, baseline])), 0));
+            // How far a line runs past the floor under it, measured from the
+            // top of its capitals to its baseline: a room seen at an angle is
+            // wider around its middle than its narrowest wall, and narrower
+            // toward its corners. Zero or less fits.
+            const past = (line, baseline) => line.length * noteSize * .56
+                - .9 * Math.min(floorWidthAt(room, [x, baseline - .7 * noteSize]), floorWidthAt(room, [x, baseline]));
+            const spill = lines => Math.max(...baselines(lines.length).map((baseline, index) => past(lines[index], baseline)), 0);
             // A long note wraps onto more lines at the size it is shown at. Of
             // every way to wrap it, the one that spills least, and of those the
             // one with the fewest lines. A note alone stays a line or two
@@ -191,7 +192,10 @@ export function paintSpace(plan, camera, selected, {
                 return best;
             };
             const { lines, over } = fit(text);
-            return { named, bare, x, y, title, lines, over, rows: lines.length + (title ? 1 : 0), first: +first(lines.length).toFixed(2) };
+            // The name above the note sits where the floor narrows toward the
+            // back corner; past it, it runs onto the room behind.
+            const nameOver = title ? Math.max(past(title, y + first(lines.length) * noteSize), 0) : 0;
+            return { named, bare, x, y, title, lines, over, nameOver, rows: lines.length + (title ? 1 : 0), first: +first(lines.length).toFixed(2) };
         };
         // Under the name the floor narrows toward the front corner of the
         // room, so a big room may also hold the note around its middle, where
@@ -208,7 +212,8 @@ export function paintSpace(plan, camera, selected, {
         const texts = [note.text, note.short, note.tiny].filter(Boolean);
         const candidates = [...texts.map(text => spots.map(named => arrange(named, text))),
             ...(big ? [] : texts.map(text => [arrange(false, text, true)]))];
-        const fits = candidate => candidate.over <= 1e-6 && candidate.lines.length <= 3;
+        // The name may run past the floor by about a letter on each side, as a note alone may.
+        const fits = candidate => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
         const fewest = list => list.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
         const fitting = candidates.map(list => list.filter(fits)).find(list => list.length);
         const layout = fitting ? fewest(fitting) : candidates.flat().filter(candidate => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) =>

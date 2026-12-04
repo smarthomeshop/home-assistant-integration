@@ -2537,7 +2537,8 @@ function paintSpace(plan2, camera3, selected2, {
       const title2 = named3 || bare2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
       const first2 = (count) => named3 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare2 ? 0.35 : 0);
       const baselines = (count) => Array.from({ length: count }, (_, index) => y2 + (first2(count) + (index + (title2 ? 1 : 0)) * 1.15) * noteSize);
-      const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => lines3[index].length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline])), 0));
+      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline]));
+      const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => past(lines3[index], baseline)), 0);
       const fit2 = (text3) => {
         let best = null;
         for (let chars = Math.max(8, String(text3).length); chars >= 8; chars--) {
@@ -2550,7 +2551,8 @@ function paintSpace(plan2, camera3, selected2, {
         return best;
       };
       const { lines: lines2, over } = fit2(text2);
-      return { named: named3, bare: bare2, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
+      const nameOver = title2 ? Math.max(past(title2, y2 + first2(lines2.length) * noteSize), 0) : 0;
+      return { named: named3, bare: bare2, x: x2, y: y2, title: title2, lines: lines2, over, nameOver, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
     const texts = [note.text, note.short, note.tiny].filter(Boolean);
@@ -2558,7 +2560,7 @@ function paintSpace(plan2, camera3, selected2, {
       ...texts.map((text2) => spots.map((named3) => arrange(named3, text2))),
       ...big ? [] : texts.map((text2) => [arrange(false, text2, true)])
     ];
-    const fits = (candidate) => candidate.over <= 1e-6 && candidate.lines.length <= 3;
+    const fits = (candidate) => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
     const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
     const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
     const layout2 = fitting ? fewest(fitting) : candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
