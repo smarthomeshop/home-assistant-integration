@@ -769,10 +769,10 @@ export class AirAdviceSection extends LitElement {
         ${!overview.settings.enabled ? html`
           <div class="note">
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
-            <span>${this._t('Air advice is turned off.')}</span>
+            <span>${this._t('Air advice is turned off.')}${admin ? nothing : html` ${this._t('Ask an administrator to turn it on.')}`}</span>
             ${admin
               ? html`<button class="btn" type="button" ?disabled=${Boolean(this._busy.enable)} @click=${() => this._turnOn()}>${this._t('Turn on')}</button>`
-              : html`<span>${this._t('Ask an administrator to turn it on.')}</span>`}
+              : nothing}
           </div>
         ` : !overview.rooms.length ? html`
           <div class="note">
@@ -785,10 +785,10 @@ export class AirAdviceSection extends LitElement {
         ` : !rooms.length ? html`
           <div class="note">
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
-            <span>${this._t('Air advice is turned off for every room.')}</span>
+            <span>${this._t('Air advice is turned off for every room.')}${admin ? nothing : html` ${this._t('Ask an administrator to turn it on.')}`}</span>
             ${admin
               ? html`<button class="btn" type="button" @click=${() => this._openSettings()}>${this._t('Open settings')}</button>`
-              : html`<span>${this._t('Ask an administrator to turn it on.')}</span>`}
+              : nothing}
           </div>
         ` : html`<div
           class="grid"
