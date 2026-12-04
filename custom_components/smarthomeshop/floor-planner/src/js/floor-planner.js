@@ -532,6 +532,8 @@ let liveMode = false;
 let livePeople = [];
 // One short line under the name of a room, by room id: { text, tone }.
 let roomNotes = new Map();
+// The note size the flat plan was drawn with, in metres.
+let roomNoteSize = .17;
 const openingWidth = element('fp-opening-width');
 const openingHeight = element('fp-opening-height');
 const openingDefaults = {
@@ -2748,7 +2750,7 @@ function renderBeam() {
         const stair = currentStairTrip();
         replaceMapMarkup(drawing, paintPlan(planForDrawing(plan), showCoverage, selected, number,
             focus && { ...focus, profile }, { measures: showMeasures, interactiveSensors: true, radarOptions: coverageRadarOptions,
-                casing: Boolean(plan.underlay), motion: Boolean(copy.sim_motion), roomNotes })
+                casing: Boolean(plan.underlay), motion: Boolean(copy.sim_motion), roomNotes, noteSize: roomNoteSize })
             + (stair ? paintStairPlan(stair.stair, escapeText(copy.staircase), stair.up) : '')
             + (showHeatmap ? paintCoverageHeat(heatCells(plan)) : '') + paintMirrorWedges());
     }
@@ -3836,6 +3838,7 @@ function updateView() {
     const pixelsPerMetre = height / camera.height;
     canvas.style.setProperty('--fp-label-size', `${Math.max(.238, 11 / pixelsPerMetre)}px`);
     canvas.style.setProperty('--fp-room-size', `${Math.max(.17, 9 / pixelsPerMetre)}px`);
+    sizeRoomNotes(Math.max(.17, 9 / pixelsPerMetre));
     canvas.style.setProperty('--fp-corner-radius', `${4.2 / pixelsPerMetre}px`);
     canvas.style.setProperty('--fp-draft-size', `${13 / pixelsPerMetre}px`);
     const scale = element('fp-scale');
@@ -3844,6 +3847,15 @@ function updateView() {
     scale.lastChild.textContent = `${number.format(metres)} m`;
     showZoom();
     refreshSensorTip();
+}
+
+// Room notes wrap at the size they are shown at: a new size draws them again.
+function sizeRoomNotes(size) {
+    if (Math.abs(size - roomNoteSize) <= roomNoteSize * .04) return;
+    roomNoteSize = size;
+    if (view !== '2d' || !roomNotes.size) return;
+    beamKey = null;
+    renderBeam();
 }
 
 // The camera that shows the whole plan.

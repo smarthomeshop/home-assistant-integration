@@ -169,7 +169,7 @@ export function noteLines(text, width, size) {
 // With casing, every room outline gets a wider line in the floor colour under
 // it. The editor asks for that while the floors are see-through on top of an
 // image, where the outline alone would fade into a light plan.
-export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null } = {}) {
+export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null, noteSize = .17 } = {}) {
     const selectedClass = item => selected === item.id ? ' selected' : '';
     const activeSensor = plan.sensors.find(item => item.id === selected);
     const activeRoom = plan.rooms.find(room => room.id === selected) ?? (activeSensor && roomForDevice(plan.rooms, activeSensor));
@@ -182,7 +182,8 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
         const measures = room.outline ? `${number.format(roomArea(room))} m²` : `${number.format(room.width)} × ${number.format(room.depth)} m`;
         const label = room.outline ? roomLabelPosition(room) : null;
         const note = roomNotes?.get(room.haRoom ?? room.id);
-        const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4, .17) : [];
+        // Notes wrap at the size they are shown at, which grows on a small screen.
+        const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4, noteSize) : [];
         const noteText = y => !lines.length ? ''
             : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(lines[0])}</text>`
             : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${lines.map((line, index) =>
@@ -191,7 +192,7 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
         return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
             ${label ? `<g class="fp-room-label" text-anchor="middle" transform="translate(${label.x - room.x} ${label.y - room.y})">
                 <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures}</text>${noteText('.56')}
-            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - .31}" height="${Math.max(1.5, Math.min(room.depth - .25, 1.2 + lines.length * .22))}" overflow="hidden">
+            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - .31}" height="${Math.max(1.5, Math.min(room.depth - .25, (1.2 + lines.length * .22) * noteSize / .17))}" overflow="hidden">
                 <text y=".34">${escapeText(room.name)}</text>
                 <text class="fp-room-size" y=".64">${measures}</text>${noteText('.94')}
             </svg>`}

@@ -113,6 +113,7 @@ class FloorCardScene extends HTMLElement {
     #liveFrame = 0;
     #daylight;
     #floors = [];
+    #planSizes = new Map();
     #sceneKey = '';
     #people = [];
     #trails = [];
@@ -264,9 +265,13 @@ class FloorCardScene extends HTMLElement {
         this.#sizeLabels();
     }
 
-    // Names and notes in 3D never get smaller than 9 pixels on screen, as in
-    // the editor: on a phone the whole home is small, the text stays readable.
+    // Names and notes never get smaller than 9 pixels on screen, as in the
+    // editor: on a phone the whole home is small, the text stays readable.
     #sizeLabels() {
+        if (this.#scene?.view === '2d') {
+            this.#sizePlanLabels();
+            return;
+        }
         const svg = this.#root.querySelector('.map-3d');
         if (!svg?.clientWidth) return;
         const { width, height } = svg.viewBox.baseVal;
@@ -275,6 +280,26 @@ class FloorCardScene extends HTMLElement {
         svg.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
         // Notes are a little smaller than names, but never below 9 pixels either.
         svg.style.setProperty('--fp-space-note', `${Math.max(.27 * .9, 9 / pixelsPerUnit)}px`);
+    }
+
+    // On the flat plan names stay 11 and notes 9 pixels or more. Notes wrap at
+    // their size, so a new size draws the plan again.
+    #sizePlanLabels() {
+        let redraw = false;
+        for (const svg of this.#root.querySelectorAll('figure[data-floor] > svg[data-view]')) {
+            const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number);
+            const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
+            if (!(pixelsPerUnit > 0)) continue;
+            const sizes = { label: Math.max(.238, 11 / pixelsPerUnit), note: Math.max(.17, 9 / pixelsPerUnit) };
+            svg.style.setProperty('--fp-label-size', `${sizes.label}px`);
+            svg.style.setProperty('--fp-room-size', `${sizes.note}px`);
+            const floor = svg.parentElement.dataset.floor;
+            const drawn = this.#planSizes.get(floor)?.note ?? .17;
+            if (Math.abs(sizes.note - drawn) <= drawn * .04) continue;
+            this.#planSizes.set(floor, sizes);
+            redraw ||= Boolean(this.#scene.notes);
+        }
+        if (redraw) this.#render();
     }
 
     #render() {
@@ -296,13 +321,15 @@ class FloorCardScene extends HTMLElement {
                 const lower = staircase?.lower === floor.id;
                 const stair = staircase && (lower || staircase.upper === floor.id) ? paintStairPlan(staircase, labels.stairs, lower) : '';
                 // Every figure needs its own pattern ids.
-                const drawing = paintPlan(floor.plan, false, selected, number, null, { roomNotes }).replaceAll('fp-slope-clearance', `fp-slope-clearance-${index}`);
+                const sizes = this.#planSizes.get(String(floor.level));
+                const drawing = paintPlan(floor.plan, false, selected, number, null, { roomNotes, noteSize: sizes?.note ?? .17 }).replaceAll('fp-slope-clearance', `fp-slope-clearance-${index}`);
                 return `<figure data-floor="${floor.level}"><figcaption>${escapeText(floor.label)}</figcaption>
-                    <svg viewBox="${zoomedViewBox(view, this.#zoom)}" data-view="${view.join(' ')}" role="img" aria-label="${escapeText(floor.label)} · 2D">
+                    <svg viewBox="${zoomedViewBox(view, this.#zoom)}" data-view="${view.join(' ')}" role="img" aria-label="${escapeText(floor.label)} · 2D"${sizes ? ` style="--fp-label-size:${sizes.label}px;--fp-room-size:${sizes.note}px"` : ''}>
                         <defs><pattern id="card-grid-${index}" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 1V0H1" fill="none" stroke="var(--ha-grid-major)" stroke-width=".7" vector-effect="non-scaling-stroke"/></pattern></defs>
                         <rect x="-500" y="-500" width="1000" height="1000" fill="url(#card-grid-${index})" opacity=".42"/>${drawing}${stair}${liveLayer(floor)}
                     </svg></figure>`;
             }).join('')}</div>`;
+            this.#sizePlanLabels();
         } else {
             const [first] = floors;
             const stacked = floors.length > 1;

@@ -53,6 +53,14 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     const bathroom = paintPlan(plan({ furniture: [], rooms: [{ ...room, width: 1.8 }] }), false, null, number, null,
         { roomNotes: new Map([['room', { text: 'Air via Slaapkamer, 3 min', tone: 'urgent' }]]) });
     assert.match(bathroom, /<text class="fp-room-note" data-tone="urgent" y="[.\d]+"><tspan x="0" dy="0">Air via<\/tspan><tspan x="0" dy="1.2em">Slaapkamer,<\/tspan><tspan x="0" dy="1.2em">3 min<\/tspan><\/text>/);
+    // Shown larger on a small screen, the note wraps at that size and its label gets taller.
+    const wide = { roomNotes: new Map([['room', { text: 'Cool enough, keep open for Keuken', tone: 'good' }]]) };
+    const lines = markup => (markup.match(/<tspan x="0"/g) ?? []).length;
+    const normal = paintPlan(plan({ furniture: [], rooms: [{ ...room, width: 3.4 }] }), false, null, number, null, wide);
+    const larger = paintPlan(plan({ furniture: [], rooms: [{ ...room, width: 3.4 }] }), false, null, number, null, { ...wide, noteSize: .4 });
+    assert.ok(lines(larger) > lines(normal));
+    const height = markup => Number(markup.match(/<svg class="fp-room-label"[^>]*height="([.\d]+)"/)[1]);
+    assert.ok(height(larger) > height(normal));
 });
 
 test('a room note wraps on words and keeps a number with its unit', () => {

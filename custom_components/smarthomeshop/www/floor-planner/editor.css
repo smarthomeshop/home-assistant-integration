@@ -6152,6 +6152,15 @@ body.fp-design-body {
 .fp-design-center svg.fp-room-label > .fp-room-size {
   y: calc(var(--fp-label-size, .238px) + var(--fp-room-size, .17px) + .12px);
 }
+.fp-design-center svg.fp-room-label > .fp-room-note {
+  y: calc(var(--fp-label-size, .238px) + var(--fp-room-size, .17px) * 2 + .2px);
+}
+.fp-design-center g.fp-room-label > .fp-room-size {
+  y: calc(var(--fp-room-size, .17px) + .11px);
+}
+.fp-design-center g.fp-room-label > .fp-room-note {
+  y: calc(var(--fp-room-size, .17px) * 2 + .22px);
+}
 .fp-design-center .fp-legend {
   position: absolute;
   left: 16px;

@@ -1551,6 +1551,9 @@ body.fp-design-body { margin: 0; padding: 0; overflow: hidden; background: #2025
 .fp-design-center .fp-undo-notice { inset: auto auto 142px 16px; }
 .fp-design-center svg.fp-room-label > text:first-child { y: calc(var(--fp-label-size, .238px) + .04px); }
 .fp-design-center svg.fp-room-label > .fp-room-size { y: calc(var(--fp-label-size, .238px) + var(--fp-room-size, .17px) + .12px); }
+.fp-design-center svg.fp-room-label > .fp-room-note { y: calc(var(--fp-label-size, .238px) + var(--fp-room-size, .17px) * 2 + .2px); }
+.fp-design-center g.fp-room-label > .fp-room-size { y: calc(var(--fp-room-size, .17px) + .11px); }
+.fp-design-center g.fp-room-label > .fp-room-note { y: calc(var(--fp-room-size, .17px) * 2 + .22px); }
 .fp-design-center .fp-legend { position: absolute; left: 16px; bottom: 90px; width: auto; max-width: 42%; border: 0; background: #252b34; color: #cbd3df; border-radius: 6px; font-size: 11px; }
 .fp-design-center .fp-legend-limit { display: none; }
 .fp-design-center .fp-scale { bottom: 30px; left: 18px; }
