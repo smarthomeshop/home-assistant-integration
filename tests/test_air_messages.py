@@ -88,9 +88,14 @@ def test_each_reason_has_its_own_sentence():
     assert humid.startswith("Humidity is 71% and the air outside is drier.")
     _title, mould = build_message("recommend", _room(reason="mould", surface_humidity=86.2), "en")
     assert mould.startswith(
-        "Near the coldest wall the humidity is probably about 86%. "
+        "Over the past day the humidity near the coldest wall was about 86%. "
         "If it stays that high, mould can grow."
     )
+    # The risk is judged on the day average, so the text names that number.
+    _title, day = build_message(
+        "recommend", _room(reason="mould", surface_humidity=91.0, surface_humidity_day=82.4), "en"
+    )
+    assert "was about 82%" in day
     _title, unknown = build_message("recommend", _room(reason=None), "en")
     assert unknown.startswith("The air is getting stale.")
 
@@ -234,6 +239,8 @@ def test_cooling_without_an_outdoor_temperature_says_when_to_open():
         "en",
     )
     assert message == "It is 28° in the room. Open a window once it is cooler outside than inside."
+    # Not "time to air": nobody knows yet whether it is cooler outside.
+    assert title == "Study: air once it is cooler outside"
 
 
 def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():
@@ -253,3 +260,62 @@ def test_spanish_reads_well_for_one_minute():
         "es",
     )
     assert "durante aproximadamente 1 minuto" in message
+
+
+def test_aired_enough_after_cooling_says_the_room_is_cool():
+    title, message = build_message(
+        "enough", _room(airing_reason="cooling", temperature=22.46), "en"
+    )
+    assert title == "Bedroom: cool enough"
+    assert message == "The room is down to 22.5°. You can close the window."
+    # A sensor that went quiet still wins: then only the clock is known.
+    title, _message = build_message(
+        "enough", _room(airing_reason="cooling", airing={"unmeasured": True}), "en"
+    )
+    assert title == "Bedroom: airing time is over"
+
+
+def test_a_shared_window_closing_for_another_room_names_that_room():
+    airing = {"cooled": 0.4, "elapsed_minutes": 12}
+    _title, cooled = build_message(
+        "close",
+        _room(
+            close_reason="cooled",
+            airing=airing,
+            close_from={"room_name": "Bathroom", "cooled": 2.06},
+        ),
+        "en",
+    )
+    assert cooled == "Bathroom has cooled by 2.1°. Close the window to keep the warmth in."
+    _title, limit = build_message(
+        "close",
+        _room(close_reason="limit", airing=airing, close_from={"room_name": "Bathroom", "cooled": None}),
+        "nl",
+    )
+    assert limit == (
+        "Doe het raam nu dicht, zodat Bathroom niet te ver afkoelt. Lucht straks nog een keer."
+    )
+    # Heat is about outside, not about the other room.
+    _title, heat = build_message(
+        "close",
+        _room(close_reason="heat", airing=airing, close_from={"room_name": "Bathroom"}),
+        "en",
+    )
+    assert heat.startswith("It is warmer outside than inside now.")
+
+
+def test_the_test_message_is_translated():
+    for language in LANGUAGES:
+        title, text = messages.test_message(language)
+        assert title.startswith("SmartHomeShop")
+        assert text
+    assert messages.test_message("nl") == (
+        "SmartHomeShop: testbericht",
+        "Meldingen van luchtadvies komen aan op deze telefoon.",
+    )
+
+
+def test_percentages_have_no_space_in_any_language():
+    for language in LANGUAGES:
+        for key, sentence in messages._TEXT[language].items():
+            assert " %" not in sentence, (language, key)

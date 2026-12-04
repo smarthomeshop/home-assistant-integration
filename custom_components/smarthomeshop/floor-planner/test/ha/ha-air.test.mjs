@@ -196,11 +196,56 @@ test('closing asks for every window that was opened', () => {
 test('every line that names rooms has a form for more windows', () => {
     for (const language of ['nl', 'en', 'de', 'fr', 'es']) {
         const text = airText(language);
-        for (const key of ['closeVia', 'enoughVia', 'timeToCloseVia', 'timeUpVia']) {
+        for (const key of ['closeVia', 'enoughVia', 'timeToCloseVia', 'timeUpVia', 'coolVia']) {
             assert.match(text[key], /\{rooms\}/, `${language}.${key}`);
             assert.match(text[`${key}Many`], /\{rooms\}/, `${language}.${key}Many`);
         }
         assert.match(text.held, /\{rooms\}/);
+        assert.match(text.heldTime, /\{rooms\}/);
+        assert.match(text.heldCool, /\{rooms\}/);
+        assert.match(text.laterVia, /\{rooms\}/);
         assert.match(text.warm, /\{minutes\}/);
     }
+});
+
+test('cooling while the outdoor temperature is unknown is not an air now', () => {
+    const notes = airRoomNotes(planned({
+        study: advice({ state: 'air', recommended: true, reason: 'cooling', minutes: null, outdoor_temperature: null }),
+        hall: advice({ state: 'air', recommended: true, reason: 'cooling', minutes: null, outdoor_temperature: null }),
+        known: advice({ state: 'air', recommended: true, reason: 'cooling', minutes: null, outdoor_temperature: 18 }),
+    }, {
+        study: { has_window: true, via_names: [], route_windows: 1 },
+        hall: { has_window: false, via_names: ['Kitchen'], route_windows: 1 },
+        known: { has_window: true, via_names: [], route_windows: 1 },
+    }), 'en', NOW);
+    assert.deepEqual(notes, {
+        study: { text: 'Air when cooler outside', tone: 'info' },
+        hall: { text: 'Air via Kitchen when cooler outside', tone: 'info' },
+        known: { text: 'Air now', tone: 'urgent' },
+    });
+});
+
+test('a held room says only what is known about its own air', () => {
+    const notes = airRoomNotes(overview({
+        clock: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, unmeasured: true, waiting_for: ['Bathroom'] } }),
+        cool: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 30, waiting_for: ['Bathroom'] } }),
+    }), 'es', NOW);
+    assert.deepEqual(notes, {
+        clock: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
+        cool: { text: 'Ya hace fresco, déjala abierta para Bathroom', tone: 'active' },
+    });
+});
+
+test('a cooling airing ends cool enough', () => {
+    const cool = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 30 } });
+    const notes = airRoomNotes(planned({ own: cool, via: cool, many: cool }, {
+        own: { has_window: true, via_names: [], route_windows: 1 },
+        via: { has_window: false, via_names: ['Kitchen'], route_windows: 1 },
+        many: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+    }), 'nl', NOW);
+    assert.deepEqual(notes, {
+        own: { text: 'Koel genoeg', tone: 'good' },
+        via: { text: 'Koel genoeg, raam in Kitchen dichtdoen', tone: 'good' },
+        many: { text: 'Koel genoeg, ramen in Kitchen dichtdoen', tone: 'good' },
+    });
 });

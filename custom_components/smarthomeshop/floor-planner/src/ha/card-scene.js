@@ -271,7 +271,10 @@ class FloorCardScene extends HTMLElement {
         if (!svg?.clientWidth) return;
         const { width, height } = svg.viewBox.baseVal;
         const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
-        if (pixelsPerUnit > 0) svg.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
+        if (!(pixelsPerUnit > 0)) return;
+        svg.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
+        // Notes are a little smaller than names, but never below 9 pixels either.
+        svg.style.setProperty('--fp-space-note', `${Math.max(.27 * .9, 9 / pixelsPerUnit)}px`);
     }
 
     #render() {

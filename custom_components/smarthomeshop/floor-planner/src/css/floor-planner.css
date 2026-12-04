@@ -564,7 +564,7 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron { transform: rotate(180d
 .fp-space-room-label { transition: opacity .25s ease; }
 .fp-space-room-label[data-near-person] { opacity: .16; }
 /* Notes are smaller than names, so they get darker ink and a solid halo to stay readable on any floor. */
-.fp-space-room-note { font-size: calc(var(--fp-space-label, .27px) * .9); font-weight: 700; fill: #2440a8; stroke: #f7f0e4; stroke-width: .05px; }
+.fp-space-room-note { font-size: var(--fp-space-note, calc(var(--fp-space-label, .27px) * .9)); font-weight: 700; fill: #2440a8; stroke: #f7f0e4; stroke-width: .05px; }
 .fp-space-room-note[data-near-person] { opacity: .55; }
 .fp-space-room-note[data-tone="good"] { fill: #155a36; }
 .fp-space-room-note[data-tone="warn"] { fill: #7e4304; }

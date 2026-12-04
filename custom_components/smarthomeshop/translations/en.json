@@ -207,6 +207,7 @@
           "keep_closed": "Keep windows closed",
           "airing": "Airing",
           "aired_enough": "Aired enough",
+          "airing_time_over": "Airing time is over",
           "close_window": "Close the window",
           "warming_up": "Warming up after airing"
         }
@@ -319,7 +320,7 @@
     },
     "mark_room_aired": {
       "name": "Mark room as aired",
-      "description": "Records that a room was aired, for rooms without a window contact.",
+      "description": "Records that a room was aired. While an airing is going on, it finishes that airing.",
       "fields": {
         "device_id": {
           "name": "Room",
@@ -394,6 +395,14 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_air_room": {
+      "message": "Choose a SmartHomeShop room to mark as aired."
+    },
+    "window_still_open": {
+      "message": "The window for {room} is still open. The airing counts by itself once it is closed."
     }
   }
 }

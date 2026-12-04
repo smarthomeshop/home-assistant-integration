@@ -35,8 +35,19 @@ from .room_entities import _remove_entity_from_registry, _remove_room_device_if_
 
 GRAMS_PER_CUBIC_METRE = "g/m³"
 # "unknown" is how Home Assistant itself shows a sensor without a value.
-ADVICE_OPTIONS = [state for state in STATES if state != "unknown"]
+# "airing_time_over" is only shown here: the clock ended an airing whose
+# sensors went quiet, so nobody knows the air is fresh.
+ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + ["airing_time_over"]
 MOULD_OPTIONS = ["low", "raised", "high"]
+
+
+def _advice_state(advice: dict[str, Any]) -> str | None:
+    state = advice.get("state")
+    if state == "unknown":
+        return None
+    if state == "aired_enough" and (advice.get("airing") or {}).get("unmeasured"):
+        return "airing_time_over"
+    return state
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -68,7 +79,7 @@ class AirSensor:
 AIR_SENSORS: tuple[AirSensor, ...] = (
     AirSensor(
         "air_advice",
-        lambda advice: advice.get("state") if advice.get("state") != "unknown" else None,
+        _advice_state,
         device_class=SensorDeviceClass.ENUM,
         state_class=None,
         options=ADVICE_OPTIONS,

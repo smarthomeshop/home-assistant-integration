@@ -207,6 +207,7 @@
           "keep_closed": "Fenster geschlossen halten",
           "airing": "Wird gelüftet",
           "aired_enough": "Genug gelüftet",
+          "airing_time_over": "Lüftzeit ist um",
           "close_window": "Fenster schließen",
           "warming_up": "Wärmt nach dem Lüften auf"
         }
@@ -319,7 +320,7 @@
     },
     "mark_room_aired": {
       "name": "Raum als gelüftet markieren",
-      "description": "Hält fest, dass ein Raum gelüftet wurde, für Räume ohne Fensterkontakt.",
+      "description": "Hält fest, dass ein Raum gelüftet wurde. Läuft gerade ein Lüften, wird es damit beendet.",
       "fields": {
         "device_id": {
           "name": "Raum",
@@ -394,6 +395,14 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_air_room": {
+      "message": "Wählen Sie einen SmartHomeShop-Raum, der als gelüftet markiert werden soll."
+    },
+    "window_still_open": {
+      "message": "Das Fenster für {room} ist noch offen. Das Lüften zählt von selbst, sobald es geschlossen ist."
     }
   }
 }

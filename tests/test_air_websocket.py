@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import State
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.smarthomeshop import air_websocket
 from custom_components.smarthomeshop.air_runtime import (
@@ -192,6 +193,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
         "route_missing": False,
         "route_windows": 1,
         "route_doors": 0,
+        "door_neighbours": ["bathroom"],
         "area_contacts": ["binary_sensor.bed_window"],
     }
     # The bathroom has no window: it is aired through the bedroom.
@@ -199,6 +201,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
     assert bathroom["plan"]["has_window"] is False
     assert bathroom["plan"]["via"] == ["bedroom"]
     assert bathroom["plan"]["via_names"] == ["Bedroom"]
+    assert bathroom["plan"]["door_neighbours"] == ["bedroom"]
     assert bathroom["settings"]["enabled"] is True
 
 
@@ -360,3 +363,40 @@ def test_everyone_can_end_an_airing_that_was_recognised(hass):
     del hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
     idle = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bedroom", aired=True)
     assert idle.error[0] == "not_ready"
+
+
+def test_mark_aired_says_when_the_window_is_still_open(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+
+    async def still_open(room_ids):
+        raise HomeAssistantError("open")
+
+    coordinator.async_mark_aired = still_open
+    connection = _call(air_websocket.ws_mark_aired, hass, _Connection(admin=False), room_id="bedroom")
+    assert connection.error[0] == "window_open"
+    assert connection.result is None
+
+
+def test_a_test_message_is_sent_with_the_settings_on_screen(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    asked: list = []
+
+    async def test_notification(notify):
+        asked.append(notify)
+        return {"sent": ["mobile_app_phone"], "failed": [], "reason": None}
+
+    coordinator.async_test_notification = test_notification
+    refused = _call(air_websocket.ws_test_notify, hass, _Connection(admin=False))
+    assert refused.error[0] == "unauthorized"
+    assert asked == []
+
+    connection = _call(
+        air_websocket.ws_test_notify,
+        hass,
+        _Connection(),
+        notify={"enabled": True, "targets": "services", "services": ["mobile_app_phone", "bad name"]},
+    )
+    assert connection.result == {"sent": ["mobile_app_phone"], "failed": [], "reason": None}
+    # Checked like a save: only valid service names get through.
+    assert asked[0]["targets"] == "services"
+    assert asked[0]["services"] == ["mobile_app_phone"]

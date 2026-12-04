@@ -554,3 +554,50 @@ def test_the_mould_risk_uses_the_humidity_of_the_day():
     assert advice.mould_level == "low"
     # The peak itself still asks for air.
     assert advice.scores["humidity"] >= 60
+
+
+def test_cooling_with_more_humid_air_outside_is_not_called_brief():
+    # Cooling has no time, so "only briefly" would have nothing to say.
+    advice = evaluate(
+        Conditions(
+            temperature=27, humidity=45, co2=600,
+            outdoor_temperature=19, outdoor_humidity=95,
+        ),
+        BEDROOM,
+    )
+    assert advice.reason == "cooling"
+    assert advice.minutes is None
+    assert advice.state == "air"
+
+
+def test_an_estimated_co2_target_is_not_a_sensor_that_went_quiet():
+    # No CO2 sensor at all: the target was estimated from presence.
+    start = Conditions(temperature=20, humidity=55, outdoor_temperature=6)
+    now = Conditions(temperature=19.8, humidity=54, co2=900, co2_estimated=True, outdoor_temperature=6)
+    progress = airing_progress(4, 8, start, now, time_constant=4, targets={"co2": 650})
+    assert progress["unmeasured"] is False
+    assert progress["state"] == "airing"
+    progress = airing_progress(8, 8, start, now, time_constant=4, targets={"co2": 650})
+    assert progress["state"] == "aired_enough"
+    assert progress["unmeasured"] is False
+
+
+def test_a_still_day_still_moves_some_air():
+    calm = Conditions(temperature=20, outdoor_temperature=20, wind_speed=0.0)
+    breeze = Conditions(temperature=20, outdoor_temperature=20, wind_speed=advice_module.MIN_WIND_M_S)
+    minutes = advice_module.exchange_minutes(BEDROOM, calm)
+    assert minutes is not None
+    assert minutes == advice_module.exchange_minutes(BEDROOM, breeze)
+
+
+def test_the_mould_need_follows_the_day_not_a_shower():
+    shower = Conditions(
+        temperature=20, humidity=88, outdoor_temperature=0, outdoor_humidity=90,
+        day_absolute_humidity=7.0,
+    )
+    advice = evaluate(shower, BEDROOM)
+    # The peak asks for air through the humidity score, not the mould one.
+    assert advice.scores["mould"] == need_score(
+        advice.surface_humidity_day, *advice_module.MOULD_ANCHORS
+    )
+    assert advice.reason != "mould"

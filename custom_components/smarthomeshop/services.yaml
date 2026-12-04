@@ -14,7 +14,7 @@ apply_battery_recommendation:
 
 mark_room_aired:
   name: Mark room as aired
-  description: Records that a room was aired, for rooms without a window contact.
+  description: Records that a room was aired. While an airing is going on, it finishes that airing.
   fields:
     device_id:
       name: Room

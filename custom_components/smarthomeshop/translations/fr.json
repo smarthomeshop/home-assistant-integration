@@ -207,6 +207,7 @@
           "keep_closed": "Garder les fenêtres fermées",
           "airing": "Aération en cours",
           "aired_enough": "Assez aéré",
+          "airing_time_over": "Temps d'aération écoulé",
           "close_window": "Fermer la fenêtre",
           "warming_up": "Se réchauffe après l'aération"
         }
@@ -319,7 +320,7 @@
     },
     "mark_room_aired": {
       "name": "Marquer la pièce comme aérée",
-      "description": "Enregistre qu'une pièce a été aérée, pour les pièces sans contact de fenêtre.",
+      "description": "Enregistre qu'une pièce a été aérée. Si une aération est en cours, elle est terminée.",
       "fields": {
         "device_id": {
           "name": "Pièce",
@@ -394,6 +395,14 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_air_room": {
+      "message": "Choisissez une pièce SmartHomeShop à marquer comme aérée."
+    },
+    "window_still_open": {
+      "message": "La fenêtre pour {room} est encore ouverte. L'aération compte d'elle-même une fois la fenêtre fermée."
     }
   }
 }

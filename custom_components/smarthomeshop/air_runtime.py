@@ -19,7 +19,7 @@ import voluptuous as vol
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -33,7 +33,7 @@ from homeassistant.util.unit_conversion import SpeedConverter, TemperatureConver
 
 from .air_geometry import airing_capacity, airing_routes, room_volume
 from .air_learning import default_model
-from .air_messages import action_titles, build_message
+from .air_messages import action_titles, build_message, test_message
 from .air_room import end_airing, mark_aired, normalise_room_state, step_room
 from .air_settings import advice_limits, default_room_air_settings, in_quiet_hours
 from .const import DOMAIN, LOGGER, SIGNAL_AIR_CHANGED, SIGNAL_ROOMS_CHANGED
@@ -62,6 +62,10 @@ NOTIFY_TIMEOUT_SECONDS = 15
 QUIET_HOURS_WINDOW_MINUTES = 60
 # When rooms share a window and one says close, this reason wins.
 _CLOSE_PRIORITY = ("heat", "cooled", "limit", "long")
+# A thermostat that stopped heating a moment ago still means heating season.
+HEATING_HOLD_MINUTES = 120
+# The message that belongs to each state of an airing.
+_AIRING_KIND = {"aired_enough": "enough", "close_window": "close"}
 
 _INVALID = {"", "unknown", "unavailable", "none", "null", "nan"}
 _ROOM_PREFIX = "room:"
@@ -182,7 +186,7 @@ def is_heating(
                     # Thermostats often stay in heat mode all summer: it only
                     # counts while it heats or the weather says heating season.
                     action = str(state.attributes.get("hvac_action") or "").lower()
-                    return action == "heating" or cold or reference is None
+                    return action in ("heating", "preheating") or cold or reference is None
                 if value in ("auto", "heat_cool"):
                     # The thermostat decides by itself: go by the weather.
                     return cold or reference is None
@@ -324,6 +328,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._remove_state_listener: Any = None
         self._remove_keepalive_listener: Any = None
         self._unsubscribe: list[Any] = []
+        # The notifications of the last update, sent next to the updates.
+        self._sending: Any = None
         self.data = {}
 
     async def async_setup(self) -> None:
@@ -363,6 +369,27 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self._remove_state_listener = async_track_state_change_event(
                 self.hass, sorted(entity_ids), self._changed
             )
+
+    def _hold_heating(self, heating: bool, choice: dict[str, Any], now: datetime) -> bool:
+        """Keep a thermostat that heats on and off in the heating season.
+
+        It stops between bursts on a mild day; without this the advice would
+        switch between heating and not heating during one airing.
+        """
+        entity = str(choice.get("entity") or "")
+        if choice.get("mode") != "entity" or not entity.startswith("climate."):
+            return heating
+        home = self._runtime.get(HOME_KEY)
+        if not isinstance(home, dict):
+            home = self._runtime[HOME_KEY] = {}
+        if heating:
+            home["heating_seen"] = now.isoformat()
+            return True
+        try:
+            seen = datetime.fromisoformat(str(home.get("heating_seen")))
+        except ValueError:
+            return False
+        return now - seen < timedelta(minutes=HEATING_HOLD_MINUTES)
 
     def _outdoor_mean(self, temperature: float | None, now: datetime) -> float | None:
         """Return the outdoor temperature averaged over about a day."""
@@ -405,6 +432,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             outdoor["mean_temperature"],
             outdoor["temperature"],
         )
+        heating = self._hold_heating(heating, settings["heating"], now)
         self.outdoor = {**outdoor, "heating": heating}
 
         by_id = {str(room["id"]): room for room in rooms}
@@ -486,17 +514,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             data[room_id] = result
             stepped.append((room_id, result, state, events))
 
-        silent = _share_windows(data, self._runtime)
+        speakers = _share_windows(data, self._runtime)
         for room_id, result, state, events in stepped:
-            for event in events:
+            # Events tell what the room shows once the shared windows agree.
+            for event in _shown_events(result, state, events):
                 happened = True
                 self._handle_event(event, result)
-            if await self._notify_recommendation(result, state, settings, now):
-                happened = True
-            if room_id not in silent and await self._notify_airing(
-                result, state, settings, now
-            ):
-                happened = True
 
         for room_id in [
             key for key in self._runtime if key != HOME_KEY and key not in by_id
@@ -505,7 +528,71 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self._samples.pop(room_id, None)
         self._refresh_listener(tracked)
         await self.store.async_set_air_runtime(self._runtime, immediate=happened)
+        self._start_notifications(data, speakers, settings, now)
         return data
+
+    def _start_notifications(
+        self,
+        data: dict[str, dict[str, Any]],
+        speakers: dict[str, list[str]],
+        settings: dict[str, Any],
+        now: datetime,
+    ) -> None:
+        """Send the messages of this update without holding it up.
+
+        A phone may take up to its time limit to answer; the advice, the
+        events and the panel do not wait for that. While the messages of an
+        earlier update are still on their way, nothing new starts: what is
+        due then goes out on the next update, so nothing is sent twice.
+        """
+        if not settings["notify"]["enabled"] or not data:
+            return
+        if isinstance(self._sending, asyncio.Task) and not self._sending.done():
+            return
+        self._sending = self.hass.async_create_task(
+            self._send_notifications(data, speakers, settings, now)
+        )
+
+    async def _send_notifications(
+        self,
+        data: dict[str, dict[str, Any]],
+        speakers: dict[str, list[str]],
+        settings: dict[str, Any],
+        now: datetime,
+    ) -> None:
+        async def one(room_id: str, room: dict[str, Any]) -> bool:
+            state = self._runtime.get(room_id)
+            if not isinstance(state, dict):
+                return False
+            sent = await self._notify_recommendation(room, state, settings, now)
+            if room_id in speakers:
+                # Another room speaks for this window.
+                return sent
+            if not await self._notify_airing(room, state, settings, now):
+                return sent
+            # The rooms aired through this window heard it too.
+            kind = _AIRING_KIND.get(room["state"])
+            for other_id, voices in speakers.items():
+                other = data.get(other_id) or {}
+                started = (other.get("airing") or {}).get("started")
+                if room_id in voices and started and _AIRING_KIND.get(other.get("state")) == kind:
+                    self._remember(other_id, None, kind, started)
+            return True
+
+        results = await asyncio.gather(*(one(room_id, room) for room_id, room in data.items()))
+        if any(results):
+            await self.store.async_set_air_runtime(self._runtime, immediate=True)
+
+    def _remember(
+        self, room_id: str, state: dict[str, Any] | None, kind: str, value: str
+    ) -> None:
+        """Note a message as sent, also in a room state an update replaced meanwhile."""
+        for target in (state, self._runtime.get(room_id)):
+            if isinstance(target, dict):
+                notified = target.get("notified")
+                if not isinstance(notified, dict):
+                    notified = target["notified"] = {}
+                notified[kind] = value
 
     def _handle_event(self, event: dict[str, Any], room: dict[str, Any]) -> None:
         kind = event["type"]
@@ -543,7 +630,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         if not await self._notify("recommend", room, settings, now):
             return False
-        notified["recommend"] = now.isoformat()
+        self._remember(room["room_id"], state, "recommend", now.isoformat())
         return True
 
     async def _notify_airing(
@@ -558,7 +645,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         Tried again every update while it still applies, so a message held
         back by quiet hours or an empty house still arrives once it can.
         """
-        kind = {"aired_enough": "enough", "close_window": "close"}.get(room["state"])
+        kind = _AIRING_KIND.get(room["state"])
         started = (room.get("airing") or {}).get("started")
         if kind is None or not started:
             return False
@@ -567,7 +654,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         if not await self._notify(kind, room, settings, now):
             return False
-        notified[kind] = started
+        self._remember(room["room_id"], state, kind, started)
         return True
 
     async def _notify(
@@ -622,6 +709,34 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         return True
 
+    async def async_test_notification(self, notify: dict[str, Any]) -> dict[str, Any]:
+        """Send a test message to the phones the advice would use right now.
+
+        Quiet hours do not apply: the user asked for it. When no phone would
+        get a message, the answer says why instead.
+        """
+        targets = notify_targets(self.hass, notify)
+        if not targets:
+            if notify.get("targets") == "home" and mobile_notify_services(self.hass):
+                reason = "nobody_home"
+            else:
+                reason = "no_phones"
+            return {"sent": [], "failed": [], "reason": reason}
+        title, message = test_message(self.hass.config.language)
+        payload = {
+            "title": title,
+            "message": message,
+            "data": {"tag": "shs-air-test", "group": "shs-air"},
+        }
+        results = await asyncio.gather(
+            *(self._send(service, payload) for service in targets)
+        )
+        return {
+            "sent": [service for service, ok in zip(targets, results) if ok],
+            "failed": [service for service, ok in zip(targets, results) if not ok],
+            "reason": None,
+        }
+
     def _clear_notification(self, room_id: str, settings: dict[str, Any]) -> None:
         if not settings["notify"]["enabled"]:
             return
@@ -642,13 +757,18 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     def _notification_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
         if action.startswith(ACTION_DONE):
-            self.hass.async_create_task(
-                self.async_mark_aired([action[len(ACTION_DONE):]])
-            )
+            self.hass.async_create_task(self._mark_from_phone(action[len(ACTION_DONE):]))
         elif action.startswith(ACTION_SNOOZE):
             self.hass.async_create_task(
                 self.async_snooze([action[len(ACTION_SNOOZE):]], 1.0)
             )
+
+    async def _mark_from_phone(self, room_id: str) -> None:
+        try:
+            await self.async_mark_aired([room_id])
+        except HomeAssistantError:
+            # The window is still open: the airing counts once it closes.
+            pass
 
     def _known_rooms(self, room_ids: list[str] | None) -> list[str]:
         known = [str(room["id"]) for room in self.store.get_rooms() if room.get("id")]
@@ -657,7 +777,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return [room_id for room_id in room_ids if room_id in known]
 
     async def async_mark_aired(self, room_ids: list[str]) -> list[str]:
-        """Record that rooms were aired, for homes without window contacts."""
+        """Record that rooms were aired; finish an airing that is going on.
+
+        Raises when a window contact still reports the only room named open:
+        that airing counts by itself once the window closes.
+        """
         now = dt_util.utcnow()
         local_date = dt_util.as_local(now).date().isoformat()
         done = self._known_rooms(room_ids)
@@ -666,6 +790,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             str(room.get("id")): str(room.get("name") or "Room")
             for room in self.store.get_rooms()
         }
+        still_open: list[str] = []
         for room_id in done:
             state = normalise_room_state(self._runtime.get(room_id))
             session = state["session"]
@@ -676,6 +801,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     and ((self.data or {}).get(room_id) or {}).get("window_open") is True
                 ):
                     # The window is still open: this airing counts once it closes.
+                    still_open.append(room_id)
                     continue
                 # An airing is going on: finish it instead of adding another.
                 samples = self._samples.get(room_id) or []
@@ -685,7 +811,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             else:
                 state = mark_aired(state, now, local_date)
                 events = [
-                    {"type": "airing_finished", "source": "manual", "counted": True}
+                    {
+                        "type": "airing_finished",
+                        # Marked by hand: how long the window was open is not known.
+                        "minutes": 0,
+                        "source": "manual",
+                        "counted": True,
+                        "learned": False,
+                    }
                 ]
             self._runtime[room_id] = state
             self._samples.pop(room_id, None)
@@ -694,9 +827,15 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     EVENT_AIR_ADVICE,
                     {"room_id": room_id, "room_name": names[room_id], **_event_payload(event)},
                 )
-        if done:
+        if done and len(still_open) < len(done):
             await self.store.async_set_air_runtime(self._runtime, immediate=True)
             await self.async_refresh()
+        if still_open and len(still_open) == len(done):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="window_still_open",
+                translation_placeholders={"room": names.get(still_open[0], "Room")},
+            )
         return done
 
     async def async_end_airing(self, room_id: str, aired: bool) -> bool:
@@ -787,16 +926,43 @@ def _just_opened(kind: str, room: dict[str, Any], now: datetime) -> bool:
     return now - started <= timedelta(minutes=QUIET_HOURS_WINDOW_MINUTES)
 
 
+def _shown_events(
+    room: dict[str, Any], state: dict[str, Any], events: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the events of a room as it is shown after sharing windows.
+
+    A room held open for another one is not aired enough yet: that event
+    comes once it is. A room closed for another one gets its close event.
+    """
+    session = state.get("session") if isinstance(state, dict) else None
+    shown = room["state"]
+    kept: list[dict[str, Any]] = []
+    for event in events:
+        if event["type"] == "aired_enough" and shown != "aired_enough":
+            if isinstance(session, dict):
+                session["enough_sent"] = False
+            continue
+        if event["type"] == "close_window":
+            event = {**event, "close_reason": room.get("close_reason")}
+        kept.append(event)
+    if shown == "close_window" and isinstance(session, dict) and not session.get("close_sent"):
+        session["close_sent"] = True
+        kept.append({"type": "close_window", "close_reason": room.get("close_reason")})
+    return kept
+
+
 def _share_windows(
     data: dict[str, dict[str, Any]], runtime: dict[str, Any]
-) -> set[str]:
+) -> dict[str, list[str]]:
     """Make rooms aired through the same window agree on it.
 
     A room with a window and a room aired through it both follow that window.
     When one of them says close because of a limit (heat, cooled, too long),
-    that counts for all of them. Otherwise a room that is aired enough keeps
-    the window open while another one still needs it. Returns the rooms that
-    send no message about it, so the window is mentioned once.
+    that counts for every room at that window. Otherwise a room that is aired
+    enough keeps the window open while a room aired through it still needs
+    it. Returns, for each room without a window of its own, the rooms whose
+    window it is aired through: they send the message, so a window is
+    mentioned once and every room with a window speaks for its own.
     """
     airing = [
         room_id for room_id, room in data.items() if room.get("airing") is not None
@@ -805,60 +971,67 @@ def _share_windows(
         room_id: {room_id} if data[room_id].get("has_window") else set(data[room_id].get("via") or [])
         for room_id in airing
     }
-    groups: list[list[str]] = []
-    for room_id in airing:
-        joined = [group for group in groups if any(windows[room_id] & windows[other] for other in group)]
-        merged = [room_id]
-        for group in joined:
-            merged.extend(group)
-            groups.remove(group)
-        groups.append(merged)
+    sharing = {
+        room_id: [
+            other for other in airing if other != room_id and windows[room_id] & windows[other]
+        ]
+        for room_id in airing
+    }
+    # Judge every room on what the rooms showed before any of them changed.
+    before = {
+        room_id: (data[room_id]["state"], data[room_id].get("close_reason"))
+        for room_id in airing
+    }
 
-    silent: set[str] = set()
-    for group in groups:
-        if len(group) < 2:
-            continue
-        rooms = [data[room_id] for room_id in group]
-        closing = [room for room in rooms if room["state"] == "close_window"]
+    def rank(room_id: str) -> int:
+        reason = before[room_id][1]
+        return _CLOSE_PRIORITY.index(reason) if reason in _CLOSE_PRIORITY else len(_CLOSE_PRIORITY)
+
+    for room_id in airing:
+        room = data[room_id]
+        nearby = [room_id, *sharing[room_id]]
+        closing = [other for other in nearby if before[other][0] == "close_window"]
         if closing:
-            reason = min(
-                (room.get("close_reason") for room in closing),
-                key=lambda value: _CLOSE_PRIORITY.index(value) if value in _CLOSE_PRIORITY else len(_CLOSE_PRIORITY),
-            )
-            for room in rooms:
-                if room["state"] != "close_window":
-                    room["state"] = "close_window"
-                    room["close_reason"] = reason
-        else:
-            waiting = [room for room in rooms if room["state"] == "airing"]
-            for room in rooms:
-                if room["state"] == "aired_enough" and waiting:
-                    # Fresh here, but the window is still doing its work elsewhere.
-                    room["state"] = "airing"
-                    room["airing"] = {
-                        **room["airing"],
-                        "waiting_for": [other["room_name"] for other in waiting],
-                        "remaining_minutes": max(
-                            (
-                                other["airing"].get("remaining_minutes")
-                                for other in waiting
-                                if other["airing"].get("remaining_minutes") is not None
-                            ),
-                            default=None,
-                        ),
-                    }
-        # One message for the window: from the room it belongs to, if it airs.
-        speaker = next((room_id for room_id in group if data[room_id].get("has_window")), group[0])
-        kind = {"aired_enough": "enough", "close_window": "close"}.get(data[speaker]["state"])
-        for room_id in group:
-            if room_id == speaker:
-                continue
-            silent.add(room_id)
-            started = (data[room_id].get("airing") or {}).get("started")
-            state = runtime.get(room_id)
-            if kind and started and isinstance(state, dict):
-                state.setdefault("notified", {})[kind] = started
-    return silent
+            # The most pressing reason wins, from this room itself when it can.
+            origin = min(closing, key=lambda other: (rank(other), other != room_id))
+            reason = before[origin][1]
+            room["state"] = "close_window"
+            room["close_reason"] = reason
+            if origin != room_id:
+                room["close_from"] = {
+                    "room_name": data[origin]["room_name"],
+                    "cooled": (data[origin].get("airing") or {}).get("cooled"),
+                }
+                session = (runtime.get(room_id) or {}).get("session")
+                if isinstance(session, dict):
+                    # So the room warms up afterwards as if it closed itself.
+                    session["group_close_reason"] = reason
+            continue
+        waiting = [other for other in sharing[room_id] if before[other][0] == "airing"]
+        if before[room_id][0] == "aired_enough" and waiting:
+            # Done here, but the window is still doing its work elsewhere.
+            room["state"] = "airing"
+            room["airing"] = {
+                **room["airing"],
+                "waiting_for": [data[other]["room_name"] for other in waiting],
+                "remaining_minutes": max(
+                    (
+                        data[other]["airing"].get("remaining_minutes")
+                        for other in waiting
+                        if data[other]["airing"].get("remaining_minutes") is not None
+                    ),
+                    default=None,
+                ),
+            }
+
+    speakers: dict[str, list[str]] = {}
+    for room_id in airing:
+        if data[room_id].get("has_window"):
+            continue
+        voices = [other for other in sharing[room_id] if data[other].get("has_window")]
+        if voices:
+            speakers[room_id] = voices
+    return speakers
 
 
 def _room_ids_from_call(hass: HomeAssistant, call: ServiceCall) -> list[str] | None:
@@ -887,7 +1060,9 @@ def _register_services(hass: HomeAssistant, coordinator: AirAdviceCoordinator) -
     async def _mark_aired(call: ServiceCall) -> None:
         room_ids = _room_ids_from_call(hass, call)
         if not room_ids or not await coordinator.async_mark_aired(room_ids):
-            raise ServiceValidationError("Choose a SmartHomeShop room to mark as aired")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_air_room"
+            )
 
     async def _snooze(call: ServiceCall) -> None:
         await coordinator.async_snooze(

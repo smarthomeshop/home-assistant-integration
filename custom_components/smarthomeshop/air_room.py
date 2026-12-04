@@ -157,7 +157,13 @@ def end_airing(
         state["session"] = None
         state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
         events.append(
-            {"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False}
+            {
+                "type": "airing_finished",
+                "minutes": 0,
+                "source": "manual",
+                "counted": False,
+                "learned": False,
+            }
         )
         return state, events
     started = _parse(session.get("started")) or now
@@ -243,7 +249,12 @@ def step_room(
 
     day_absolute = _day_humidity(state, now, indoor_absolute)
     warm_up, still_cooled = _warm_up(state, now, temperature)
-    if still_cooled > 0:
+    running = state["session"]
+    if isinstance(running, dict) and _is_number(running.get("max_drop")):
+        # Set when the airing started: the cooling of this airing itself does
+        # not shrink what it may cool.
+        limits = replace(limits, max_temperature_drop=running["max_drop"])
+    elif still_cooled > 0:
         # The room has not warmed up yet: what the last airing cooled it by
         # counts against the next one.
         limits = replace(
@@ -347,6 +358,7 @@ def step_room(
             "modelled_time_constant": exchange_minutes(plain, conditions),
             "time_constant": advice.time_constant,
             "heating": heating,
+            "max_drop": limits.max_temperature_drop,
             # Aired to cool the room: done once it is cool, not on fresh air.
             "cooling": basis.scores.get("cooling", 0) >= ACTION_NEED
             and "cooling" not in basis.blocked
@@ -565,6 +577,7 @@ def _finish(
                 "minutes": round(elapsed),
                 "source": session.get("source"),
                 "counted": False,
+                "learned": False,
             }
         )
         return
@@ -606,14 +619,23 @@ def _finish(
         and (
             session.get("limited_by") == "temperature"
             or session.get("close_reason") in ("cooled", "limit")
+            # Closed for a room aired through the same window.
+            or session.get("group_close_reason") in ("cooled", "limit")
         )
     ):
         # The airing stopped to keep the warmth in: let the room warm up
-        # before it asks again, and remember where it started.
+        # before it asks again, and remember where it started. An earlier
+        # airing the room has not warmed up from yet keeps its higher start.
+        baseline = start_temperature
+        previous = state.get("warm_up")
+        if isinstance(previous, dict) and _is_number(previous.get("temperature")):
+            forget = _parse(previous.get("forget"))
+            if forget is not None and forget > now:
+                baseline = max(baseline, previous["temperature"])
         state["warm_up"] = {
             "until": (now + timedelta(minutes=WARM_UP_MINUTES)).isoformat(),
             "forget": (now + timedelta(minutes=WARM_UP_MEMORY_MINUTES)).isoformat(),
-            "temperature": start_temperature,
+            "temperature": baseline,
         }
     events.append(
         {

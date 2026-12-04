@@ -393,7 +393,9 @@ def test_an_airing_can_be_ended_by_hand():
     assert state["session"] is None
     assert state["airings_today"] == 0
     assert state["last_aired"] is None
-    assert events == [{"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False}]
+    assert events == [
+        {"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False, "learned": False}
+    ]
 
     # Nothing going on: nothing to end.
     assert end_airing(default_room_state(), room.now, latest=None, aired=True)[1] == []
@@ -521,3 +523,39 @@ def test_marking_a_room_as_aired_is_not_a_new_request_to_air():
     # The sensors still ask for air: the same request, no new event.
     assert room.step() == []
     assert room.result["recommended_since"] == since
+
+
+def test_a_second_cold_airing_keeps_the_first_start_temperature():
+    room = Room(co2=2000.0, occupied=True, heating=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(room.state["session"]["planned_minutes"], co2=1500.0, temperature=18.6)
+    room.step(window_open=False)
+    assert room.state["warm_up"]["temperature"] == 20.0
+    # Not warm again yet, but stuffy: a shorter airing from 18.8 degrees.
+    room.step(21, temperature=18.8)
+    assert room.result["state"] == "air"
+    room.step(window_open=True)
+    room.step(room.state["session"]["planned_minutes"], co2=1300.0, temperature=18.2)
+    room.step(window_open=False)
+    # The room still has to get back to where the first airing started.
+    assert room.state["warm_up"]["temperature"] == 20.0
+    # Half a degree back up is not warm again.
+    room.step(25, temperature=18.7)
+    assert room.state["warm_up"] is not None
+
+
+def test_the_cooling_allowance_is_set_when_an_airing_starts():
+    room = Room(co2=2000.0, occupied=True, heating=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(room.state["session"]["planned_minutes"], co2=1500.0, temperature=18.6)
+    room.step(window_open=False)
+    room.step(21, temperature=18.8)
+    room.step(window_open=True)
+    allowance = room.state["session"]["max_drop"]
+    # 1.2 degrees still cooled from the last airing counts against this one.
+    assert allowance == pytest.approx(0.8)
+    # Cooling during this airing does not shrink what it may cool.
+    room.step(1, temperature=18.6)
+    assert room.state["session"]["max_drop"] == allowance

@@ -207,6 +207,7 @@
           "keep_closed": "Mantener las ventanas cerradas",
           "airing": "Ventilando",
           "aired_enough": "Ventilación suficiente",
+          "airing_time_over": "Tiempo de ventilación cumplido",
           "close_window": "Cerrar la ventana",
           "warming_up": "Calentándose tras ventilar"
         }
@@ -319,7 +320,7 @@
     },
     "mark_room_aired": {
       "name": "Marcar habitación como ventilada",
-      "description": "Registra que una habitación se ha ventilado, para habitaciones sin sensor de ventana.",
+      "description": "Registra que una habitación se ha ventilado. Si hay una ventilación en curso, la termina.",
       "fields": {
         "device_id": {
           "name": "Habitación",
@@ -394,6 +395,14 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_air_room": {
+      "message": "Elige una habitación de SmartHomeShop para marcarla como ventilada."
+    },
+    "window_still_open": {
+      "message": "La ventana de {room} sigue abierta. La ventilación cuenta sola en cuanto se cierre."
     }
   }
 }

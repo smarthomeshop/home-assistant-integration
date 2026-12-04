@@ -2208,6 +2208,13 @@ var airCopy = {
     held: "Fris, open laten voor {rooms}",
     wait: "Luchten droogt nu niet",
     waitUnknown: "Luchten droogt nu misschien niet",
+    later: "Luchten zodra het buiten koeler is",
+    laterVia: "Via {rooms} luchten zodra het buiten koeler is",
+    heldTime: "Tijd is om, open laten voor {rooms}",
+    heldCool: "Koel genoeg, open laten voor {rooms}",
+    cool: "Koel genoeg",
+    coolVia: "Koel genoeg, raam in {rooms} dichtdoen",
+    coolViaMany: "Koel genoeg, ramen in {rooms} dichtdoen",
     warm: "Warmt op, over {minutes} min weer luchten",
     warmOpen: "Warmt op na het luchten"
   },
@@ -2238,6 +2245,13 @@ var airCopy = {
     held: "Fresh, keep open for {rooms}",
     wait: "Airing will not dry it now",
     waitUnknown: "Airing may not dry it now",
+    later: "Air when cooler outside",
+    laterVia: "Air via {rooms} when cooler outside",
+    heldTime: "Time is up here, keep open for {rooms}",
+    heldCool: "Cool enough, keep open for {rooms}",
+    cool: "Cool enough",
+    coolVia: "Cool enough, close the window in {rooms}",
+    coolViaMany: "Cool enough, close the windows in {rooms}",
     warm: "Warming up, air again in {minutes} min",
     warmOpen: "Warming up after airing"
   },
@@ -2268,6 +2282,13 @@ var airCopy = {
     held: "Frisch, für {rooms} offen lassen",
     wait: "Lüften trocknet gerade nicht",
     waitUnknown: "Lüften trocknet gerade vielleicht nicht",
+    later: "Lüften, wenn es draußen kühler ist",
+    laterVia: "Über {rooms} lüften, wenn es draußen kühler ist",
+    heldTime: "Zeit ist um, für {rooms} offen lassen",
+    heldCool: "Kühl genug, für {rooms} offen lassen",
+    cool: "Kühl genug",
+    coolVia: "Kühl genug, Fenster in {rooms} schließen",
+    coolViaMany: "Kühl genug, Fenster in {rooms} schließen",
     warm: "Wärmt auf, in {minutes} Min. wieder lüften",
     warmOpen: "Wärmt nach dem Lüften auf"
   },
@@ -2298,6 +2319,13 @@ var airCopy = {
     held: "Frais, laissez ouvert pour {rooms}",
     wait: "Aérer ne sèche pas maintenant",
     waitUnknown: "Aérer ne sèche peut-être pas maintenant",
+    later: "Aérez quand il fera plus frais",
+    laterVia: "Aérez par {rooms} quand il fera plus frais",
+    heldTime: "Temps écoulé, laissez ouvert pour {rooms}",
+    heldCool: "Assez frais, laissez ouvert pour {rooms}",
+    cool: "Assez frais",
+    coolVia: "Assez frais, fermez la fenêtre dans {rooms}",
+    coolViaMany: "Assez frais, fermez les fenêtres dans {rooms}",
     warm: "Se réchauffe, réaérez dans {minutes} min",
     warmOpen: "Se réchauffe après l'aération"
   },
@@ -2325,9 +2353,16 @@ var airCopy = {
     timeUp: "Tiempo cumplido",
     timeUpVia: "Tiempo cumplido, cierra la ventana en {rooms}",
     timeUpViaMany: "Tiempo cumplido, cierra las ventanas en {rooms}",
-    held: "Fresco, déjala abierta por {rooms}",
+    held: "Fresco, déjala abierta para {rooms}",
     wait: "Ventilar no seca ahora",
     waitUnknown: "Puede que ventilar no seque ahora",
+    later: "Ventila cuando haga más fresco",
+    laterVia: "Ventila por {rooms} cuando haga más fresco",
+    heldTime: "Tiempo cumplido, déjala abierta para {rooms}",
+    heldCool: "Ya hace fresco, déjala abierta para {rooms}",
+    cool: "Ya hace fresco",
+    coolVia: "Ya hace fresco, cierra la ventana en {rooms}",
+    coolViaMany: "Ya hace fresco, cierra las ventanas en {rooms}",
     warm: "Calentándose, ventila de nuevo en {minutes} min",
     warmOpen: "Calentándose tras ventilar"
   }
@@ -2346,18 +2381,25 @@ function roomNote(advice, plan, text, now) {
       if (!advice.recommended || Date.parse(advice.snoozed_until ?? "") > now) return null;
       const tone = advice.state === "air" ? "urgent" : "warn";
       if (plan?.route_missing) return { text: text.noWindow, tone };
+      if (advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null) {
+        return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: "info" };
+      }
       if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
       if (advice.minutes == null) return { text: text.airOpen, tone };
       return { text: fill(advice.state === "air" ? text.air : text.brief, { minutes: advice.minutes }), tone };
     }
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
-      if (airing?.waiting_for?.length) return { text: fill(text.held, { rooms: airing.waiting_for.join(", ") }), tone: "active" };
+      if (airing?.waiting_for?.length) {
+        const held = airing.unmeasured ? text.heldTime : advice.airing_reason === "cooling" ? text.heldCool : text.held;
+        return { text: fill(held, { rooms: airing.waiting_for.join(", ") }), tone: "active" };
+      }
       if (airing?.extended) return { text: text.more, tone: "active" };
       return { text: airing?.planned_minutes ? fill(text.airing, { elapsed, planned: airing.planned_minutes }) : fill(text.airingOpen, { elapsed }), tone: "active" };
     }
     case "aired_enough":
       if (airing?.unmeasured) return { text: closeLine(text.timeUp, "timeUpVia"), tone: "info" };
+      if (advice.airing_reason === "cooling") return { text: closeLine(text.cool, "coolVia"), tone: "good" };
       return { text: closeLine(text.enough, "enoughVia"), tone: "good" };
     case "close_window":
       if (advice.close_reason === "limit") return { text: closeLine(text.timeToClose, "timeToCloseVia"), tone: "warn" };

@@ -10002,6 +10002,7 @@ function sizeSpaceLabels() {
   if (!(pixelsPerUnit > 0)) return;
   detailedSpacePeople = pixelsPerUnit >= 50;
   space.style.setProperty("--fp-space-label", `${Math.max(0.27, 9 / pixelsPerUnit)}px`);
+  space.style.setProperty("--fp-space-note", `${Math.max(0.27 * 0.9, 9 / pixelsPerUnit)}px`);
   space.style.setProperty("--fp-space-pin", `${Math.max(0.29, 8 / pixelsPerUnit)}px`);
   space.style.setProperty("--fp-space-number", `${Math.max(0.19, 8 / pixelsPerUnit)}px`);
 }

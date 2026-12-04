@@ -2522,7 +2522,7 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
   opacity: .16;
 }
 .fp-space-room-note {
-  font-size: calc(var(--fp-space-label, .27px) * .9);
+  font-size: var(--fp-space-note, calc(var(--fp-space-label, .27px) * .9));
   font-weight: 700;
   fill: #2440a8;
   stroke: #f7f0e4;

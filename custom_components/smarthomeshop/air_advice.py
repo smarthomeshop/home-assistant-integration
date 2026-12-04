@@ -45,6 +45,8 @@ PRESENCE_ANCHORS = (60.0, 180.0, 360.0)
 
 # Wind assumed when the weather does not report any, in metres per second.
 DEFAULT_WIND_M_S = 1.5
+# The least air movement counted at an open window, in metres per second.
+MIN_WIND_M_S = 0.5
 # Temperature difference assumed when the outdoor temperature is unknown.
 DEFAULT_TEMPERATURE_DIFFERENCE = 8.0
 # Outdoor relative humidity assumed when only the temperature is known.
@@ -220,6 +222,9 @@ def exchange_minutes(model: RoomModel, conditions: Conditions) -> float | None:
     if outdoor is None:
         outdoor = indoor - DEFAULT_TEMPERATURE_DIFFERENCE
     wind = conditions.wind_speed if conditions.wind_speed is not None else DEFAULT_WIND_M_S
+    # Some air always moves through an open window, also on a still day
+    # with the same temperature inside and out.
+    wind = max(MIN_WIND_M_S, wind)
     airflow = window_airflow(
         model.opening_area_m2, model.opening_height_m, indoor, outdoor, wind
     )
@@ -298,7 +303,6 @@ def evaluate(
             advice.surface_humidity = surface_relative_humidity(
                 temperature, humidity, wall_outdoor, settings.temperature_factor
             )
-            scores["mould"] = need_score(advice.surface_humidity, *MOULD_ANCHORS)
             day_humidity = humidity
             if conditions.day_absolute_humidity is not None:
                 day_humidity = min(
@@ -311,6 +315,9 @@ def evaluate(
                 temperature, day_humidity, wall_outdoor, settings.temperature_factor
             )
             advice.mould_level = mould_level(advice.surface_humidity_day)
+            # Mould needs damp that lasts: one shower is a matter for the
+            # humidity score, the day average is one for the mould score.
+            scores["mould"] = need_score(advice.surface_humidity_day, *MOULD_ANCHORS)
 
     if outdoor is not None:
         outdoor_humidity = conditions.outdoor_humidity
@@ -386,8 +393,12 @@ def evaluate(
             and outdoor is not None
             and outdoor > temperature
         )
+        # Briefly needs a time: cooling has none and goes on while it helps,
+        # whatever the humidity outside does.
         advice.state = (
-            "air_briefly" if worsens or advice.limited_by == "dry_air" else "air"
+            "air_briefly"
+            if (worsens or advice.limited_by == "dry_air") and advice.minutes is not None
+            else "air"
         )
     elif top_blocked >= ACTION_NEED:
         advice.reason = max(blocked, key=lambda reason: scores[reason])
@@ -584,8 +595,13 @@ def airing_progress(
     if measured_co2 and co2_target is not None and start.co2 is not None:
         reached = now.co2 <= co2_target + 50
         checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
-    elif targets.get("co2") is not None:
+    elif targets.get("co2") is not None and start.co2 is not None:
+        # The sensor measured the start and went quiet since.
         unmeasured = True
+    elif targets.get("co2") is not None:
+        # Never measured, only estimated from presence: the time decides, as
+        # planned, and no sensor stopped reporting.
+        checks.append((planned_minutes is not None and elapsed_minutes >= planned_minutes, None))
     humidity_target = targets.get("absolute_humidity")
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)

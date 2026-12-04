@@ -207,6 +207,7 @@
           "keep_closed": "Ramen dicht houden",
           "airing": "Aan het luchten",
           "aired_enough": "Genoeg gelucht",
+          "airing_time_over": "Luchttijd is om",
           "close_window": "Raam dichtdoen",
           "warming_up": "Warmt op na het luchten"
         }
@@ -319,7 +320,7 @@
     },
     "mark_room_aired": {
       "name": "Kamer als gelucht markeren",
-      "description": "Legt vast dat een kamer is gelucht, voor kamers zonder raamcontact.",
+      "description": "Legt vast dat een kamer is gelucht. Loopt er een luchtbeurt, dan wordt die afgerond.",
       "fields": {
         "device_id": {
           "name": "Kamer",
@@ -394,6 +395,14 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_air_room": {
+      "message": "Kies een SmartHomeShop-kamer om als gelucht te markeren."
+    },
+    "window_still_open": {
+      "message": "Het raam voor {room} staat nog open. De luchtbeurt telt vanzelf zodra het dicht is."
     }
   }
 }

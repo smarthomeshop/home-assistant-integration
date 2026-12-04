@@ -181,27 +181,31 @@ entities of the room.
   the air inside, and the advice tells you that opening a window does not help.
 - **Mould risk.** From the temperature inside and outside it estimates how
   damp the air gets against the coldest spot of an outer wall. Mould grows
-  where that stays above about 80% for a long time, so the risk follows the
-  average of the last day: one hot shower does not raise it. Tell it how well
-  your home is insulated.
+  where that stays above about 80% for a long time, so the risk, and the
+  advice to air for it, follow the average of the last day: one hot shower
+  does not raise it. Tell it how well your home is insulated.
 - **How long.** A few minutes with frost, longer in summer. The time counts
   on every window of the room that opens, so the advice asks you to open all
   of them. While you heat, the time is kept short so the room cools down by no
   more than two degrees (you choose that number). In hard frost that can be a
   single minute. Heating counts while it is cold outside, or you link the
   switch or thermostat that tells. A thermostat that stays in heat mode all
-  summer only counts while it is heating or while it is cold outside.
+  summer only counts while it is heating or while it is cold outside, and
+  one that pauses between bursts still counts for two hours after it last
+  heated.
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
   up. When the air is still stale it asks you to keep the window open a little
   longer, except while you heat: then it asks you to close the window and air
   again a bit later. When a sensor stops reporting during an airing, the room
   says the planned time is over instead of calling the air fresh. An airing
-  to cool the room ends when the room is cool enough, not on CO2.
+  to cool the room ends when the room is cool enough, not on CO2, and says
+  so.
 - **Warming up.** When an airing had to stop early so the room would not cool
   down too far, the room warms up first: for about 20 minutes, or until it is
   within half a degree of where it started. Then it asks again, with a shorter
-  time as long as the room is still cooler than before.
+  time as long as the room is still cooler than before. Another short airing
+  in between does not reset where it started.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due.
@@ -210,18 +214,22 @@ entities of the room.
   CO2, or in cold weather from the room cooling and drying at the same time.
   In the settings of a room you choose the contacts of its Home Assistant area
   (automatic), contacts you pick, or no contacts. You can also tap **Mark as
-  aired**. When an airing was recognised from the measurements, the room
-  offers **Window is closed** and **I did not air** to correct it.
+  aired**; while a window contact still reports the window open, that airing
+  counts by itself once the window closes. When an airing was recognised from
+  the measurements, the room offers **Window is closed** and **I did not air**
+  to correct it, and so does a room whose window contact stopped reporting.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
   leave open. When no such room can be found, the advice asks you to choose
-  one in the settings. Rooms aired through the same window agree on it: one
-  room does not say close while the other still needs fresh air, and a reason
-  to close for the warmth counts for both.
+  one in the settings; the rooms a door leads to are listed first. Rooms aired
+  through the same window agree on it: one room does not say close while the
+  other still needs fresh air, and a reason to close counts for both, naming
+  the room it is about.
 - **Cooling down in summer.** When it is warm inside and cooler outside the
   advice is to open the windows, and to keep them closed while it is warmer
-  outside.
+  outside. Without an outdoor temperature it asks you to air once it is
+  cooler outside.
 - **Presence counts.** A room in use fills up faster. For a room without a
   CO2 sensor the advice estimates the stale air from how long somebody has
   been in the room.
@@ -239,11 +247,12 @@ phone through the Home Assistant app:
   **Aired** button, which records the airing (the advice keeps following the
   sensors), and a **Pause 1 hour** button. On the Dashboard you can pause a
   room for 1, 2, 4 or 8 hours, and resume it.
-- **Aired enough**, when the air is fresh again. When a sensor stopped
-  reporting it says that the airing time is over instead.
+- **Aired enough**, when the air is fresh again, or **Cool enough** after
+  airing to cool down. When a sensor stopped reporting it says that the
+  airing time is over instead.
 - **Close the window**, when the room cools down too far, when the time that
-  was kept short for the warmth is up, or when the window has been open too
-  long while the heating is on.
+  was kept short for the warmth is up, when the window has been open too long
+  while the heating is on, or when it gets warmer outside than inside.
 
 Messages go to the phones of the people who are at home, to every phone or to
 the phones you pick. "People who are at home" needs a phone linked to a
@@ -254,14 +263,17 @@ when they end, if it still applies. Only when the window was opened less than
 an hour ago it comes right away, so a window you just opened is not forgotten.
 A room does not ask again within the time you set, and a room without a way
 to air it gets no message to open a window. Rooms aired through the same window
-send one message. A message that could not be delivered is tried again a
-minute later.
+send one message. A message that no phone accepted is tried again a minute
+later. **Send a test message** in the settings shows which phones get the
+messages right now, with the settings as they are on screen.
 
 ### Entities, actions and events
 
 Each room gets these entities on its room device: **Air advice**, **Mould
 risk**, **Last aired**, **Next airing**, **Air exchange time**, the binary
 sensors **Airing recommended** and **Airing**, and a **Mark as aired** button.
+**Air advice** shows **Airing time is over** instead of **Aired enough** when
+the clock ended an airing whose sensor stopped reporting.
 These are off at first and you can turn them on in the entity settings:
 **Airing need**, **Recommended airing time**, **Humidity at the wall**,
 **Absolute humidity**, **Dew point**, **Airing time today**, **Airings
@@ -279,7 +291,8 @@ For your own automations the event `smarthomeshop_air_advice` fires with a
 `room_name`. `airing_started` and `airing_finished` tell the `source`
 (`window`, `detected` or `manual`); `close_window` tells the `close_reason`
 (`cooled`, `limit`, `long` or `heat`); `airing_finished` also tells the
-`minutes`, whether the airing `counted` and whether the room `learned` from it.
+`minutes`, whether the airing `counted` and whether the room `learned` from it
+(an airing marked by hand has `minutes` 0 and `learned` false).
 
 ```yaml
 triggers:

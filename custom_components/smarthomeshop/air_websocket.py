@@ -8,6 +8,7 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -15,6 +16,7 @@ from .air_geometry import (
     airing_capacity,
     airing_routes,
     floor_area,
+    room_neighbours,
     room_opening,
     room_volume,
 )
@@ -26,7 +28,11 @@ from .air_runtime import (
     mobile_notify_services,
     phones_linked,
 )
-from .air_settings import default_room_air_settings, normalise_room_air_settings
+from .air_settings import (
+    default_room_air_settings,
+    normalise_air_settings,
+    normalise_room_air_settings,
+)
 from .const import DOMAIN, SIGNAL_AIR_CHANGED
 
 # Contacts a user may pick by hand for a room: a balcony door airs as well.
@@ -70,6 +76,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
     advice = (coordinator.data or {}) if coordinator else {}
     stored_rooms = [room for room in store.get_rooms() if room.get("id")]
     routes = airing_routes(stored_rooms, settings["rooms"])
+    neighbours = room_neighbours(stored_rooms)
     names = {str(room["id"]): str(room.get("name") or "Room") for room in stored_rooms}
     by_id = {str(room["id"]): room for room in stored_rooms}
 
@@ -99,6 +106,8 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
                     "route_missing": route.missing,
                     "route_windows": 0 if route.missing else route_opening.count,
                     "route_doors": route.doors_away,
+                    # Rooms a door leads to: the likely ones to air through.
+                    "door_neighbours": neighbours.get(room_id, []),
                     "area_contacts": area_window_entities(hass, room.get("haAreaId")),
                 },
             }
@@ -201,7 +210,13 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
 async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """Record that a room was aired."""
     coordinator = _coordinator(hass)
-    if coordinator is None or not await coordinator.async_mark_aired([msg["room_id"]]):
+    try:
+        done = coordinator is not None and await coordinator.async_mark_aired([msg["room_id"]])
+    except HomeAssistantError:
+        # The window is still open: that airing counts by itself once it closes.
+        connection.send_error(msg["id"], "window_open", "The window is still open")
+        return
+    if not done:
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
     connection.send_result(msg["id"], air_overview(hass))
@@ -268,6 +283,30 @@ async def ws_reset_air_learning(hass: HomeAssistant, connection, msg: dict[str, 
     connection.send_result(msg["id"], air_overview(hass))
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/test_notify",
+        vol.Optional("notify"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_test_notify(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Send a test message with the notification settings on screen."""
+    if not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
+    store = hass.data[DOMAIN]["store"]
+    notify = store.get_air_settings()["notify"]
+    if isinstance(msg.get("notify"), dict):
+        # Settings not saved yet are checked the same way as when saving.
+        notify = normalise_air_settings({"notify": msg["notify"]})["notify"]
+    connection.send_result(msg["id"], await coordinator.async_test_notification(notify))
+
+
 @callback
 def async_register_air_websocket(hass: HomeAssistant) -> None:
     """Register the air advice commands."""
@@ -279,5 +318,6 @@ def async_register_air_websocket(hass: HomeAssistant) -> None:
         ws_end_airing,
         ws_snooze_air,
         ws_reset_air_learning,
+        ws_test_notify,
     ):
         websocket_api.async_register_command(hass, command)
