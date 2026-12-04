@@ -699,7 +699,7 @@ export class SmartHomeShopHomePresenceCard extends LitElement {
                 focus: this._focusedRoomId, floorNames, locale: this.hass?.language, notes: this._airNotes,
                 dark: (this.hass?.themes as (HomeAssistant['themes'] & { darkMode?: boolean }) | undefined)?.darkMode
                   ?? window.matchMedia('(prefers-color-scheme: dark)').matches,
-                labels: { map: cardText(this.hass, 'Live floor plan'), stairs: cardText(this.hass, 'Stairs'), empty: cardText(this.hass, 'No rooms in this view') } }}
+                labels: { map: cardText(this.hass, 'Live floor plan'), stairs: cardText(this.hass, 'Stairs'), empty: cardText(this.hass, 'No rooms in this view'), notes: cardText(this.hass, 'Air advice per room') } }}
               .presence=${{ ...this._presence, houses: Object.fromEntries(this._rooms.map(room => [room.id, room.house])) }}
             ></shs-floor-card-scene>` : html`<canvas role="img" aria-label=${cardText(this.hass, 'Live 3D home presence view')}></canvas>`}
           </div>

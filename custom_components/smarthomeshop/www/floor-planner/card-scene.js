@@ -811,9 +811,10 @@ function paintPlan(plan, showCoverage, selected, number2, focus = null, { measur
     const noteWidth = (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - 0.4;
     let lines = note?.text ? noteLines(note.text, noteWidth, noteSize) : [];
     const tall2 = (count) => !label && (1.2 + count * 0.22) * noteSize / 0.17 > room.depth - 0.25;
-    if (note?.short && (tall2(lines.length) || lines.length > 3)) {
-      const brief = noteLines(note.short, noteWidth, noteSize);
-      if (brief.length < lines.length) lines = brief;
+    for (const brief of [note?.short, note?.tiny]) {
+      if (!brief || !(tall2(lines.length) || lines.length > 3)) continue;
+      const shorter = noteLines(brief, noteWidth, noteSize);
+      if (shorter.length < lines.length) lines = shorter;
     }
     const noteText = (y) => !lines.length ? "" : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(lines[0])}</text>` : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${lines.map((line, index) => `<tspan x="0" dy="${index ? "1.2em" : "0"}">${escapeText(line)}</tspan>`).join("")}</text>`;
     const name = room.name.length > 24 && label ? room.name.slice(0, 23) + "..." : room.name;
@@ -1981,7 +1982,7 @@ function paintSpace(plan, camera, selected, {
       return { named: named2, bare, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
-    const texts = note.short ? [note.text, note.short] : [note.text];
+    const texts = [note.text, note.short, note.tiny].filter(Boolean);
     const candidates = [
       ...texts.map((text) => spots.map((named2) => arrange(named2, text))),
       ...big ? [] : texts.map((text) => [arrange(false, text, true)])
@@ -3292,7 +3293,13 @@ var airCopy = {
     coolVia: "Koel genoeg, raam in {rooms} dichtdoen",
     coolViaMany: "Koel genoeg, ramen in {rooms} dichtdoen",
     warm: "Warmt op, over {minutes} min weer luchten",
-    warmOpen: "Warmt op na het luchten"
+    warmOpen: "Warmt op na het luchten",
+    heldHumid: "Droogt niet verder, open laten voor {rooms}",
+    briefOpen: "Kort luchten",
+    keepIt: "Raam open laten",
+    airingNow: "Aan het luchten",
+    warming: "Warmt op",
+    keepFor: "Open laten voor {rooms}"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -3333,7 +3340,13 @@ var airCopy = {
     coolVia: "Cool enough, close the window in {rooms}",
     coolViaMany: "Cool enough, close the windows in {rooms}",
     warm: "Warming up, air again in {minutes} min",
-    warmOpen: "Warming up after airing"
+    warmOpen: "Warming up after airing",
+    heldHumid: "No longer drying, keep open for {rooms}",
+    briefOpen: "Air briefly",
+    keepIt: "Keep it open",
+    airingNow: "Airing",
+    warming: "Warming up",
+    keepFor: "Keep open for {rooms}"
   },
   de: {
     humid: "Trocknet nicht mehr, Fenster schließen",
@@ -3374,7 +3387,13 @@ var airCopy = {
     coolVia: "Kühl genug, Fenster in {rooms} schließen",
     coolViaMany: "Kühl genug, Fenster in {rooms} schließen",
     warm: "Wärmt auf, in {minutes} Min. wieder lüften",
-    warmOpen: "Wärmt nach dem Lüften auf"
+    warmOpen: "Wärmt nach dem Lüften auf",
+    heldHumid: "Trocknet nicht mehr, für {rooms} offen lassen",
+    briefOpen: "Kurz lüften",
+    keepIt: "Offen lassen",
+    airingNow: "Wird gelüftet",
+    warming: "Wärmt auf",
+    keepFor: "Für {rooms} offen lassen"
   },
   fr: {
     humid: "N'assèche plus, fermez la fenêtre",
@@ -3415,7 +3434,13 @@ var airCopy = {
     coolVia: "Assez frais, fermez la fenêtre dans {rooms}",
     coolViaMany: "Assez frais, fermez les fenêtres dans {rooms}",
     warm: "Se réchauffe, aérez de nouveau dans {minutes} min",
-    warmOpen: "Se réchauffe après l'aération"
+    warmOpen: "Se réchauffe après l'aération",
+    heldHumid: "N'assèche plus, laissez ouvert pour {rooms}",
+    briefOpen: "Aérez brièvement",
+    keepIt: "Laissez ouvert",
+    airingNow: "Aération",
+    warming: "Se réchauffe",
+    keepFor: "Laissez ouvert pour {rooms}"
   },
   es: {
     humid: "Ya no seca, cierra la ventana",
@@ -3456,57 +3481,114 @@ var airCopy = {
     coolVia: "Ya hace fresco, cierra la ventana en {rooms}",
     coolViaMany: "Ya hace fresco, cierra las ventanas en {rooms}",
     warm: "Calentándose, ventila de nuevo en {minutes} min",
-    warmOpen: "Calentándose tras ventilar"
+    warmOpen: "Calentándose tras ventilar",
+    heldHumid: "Ya no seca, déjala abierta para {rooms}",
+    briefOpen: "Ventila brevemente",
+    keepIt: "Déjala abierta",
+    airingNow: "Ventilando",
+    warming: "Calentándose",
+    keepFor: "Déjala abierta para {rooms}"
   }
 };
 var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
 var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+var shortOf = {
+  air: "airOpen",
+  brief: "briefOpen",
+  via: "viaOpen",
+  more: "keepIt",
+  airing: "airingNow",
+  airingOpen: "airingNow",
+  warm: "warming",
+  held: "keepFor",
+  heldTime: "keepFor",
+  heldCool: "keepFor",
+  heldHumid: "keepFor",
+  humid: "close",
+  humidMany: "closeMany",
+  enoughVia: "closeVia",
+  timeToCloseVia: "closeVia",
+  timeUpVia: "closeVia",
+  coolVia: "closeVia",
+  humidVia: "closeVia",
+  enoughViaMany: "closeViaMany",
+  timeToCloseViaMany: "closeViaMany",
+  timeUpViaMany: "closeViaMany",
+  coolViaMany: "closeViaMany",
+  humidViaMany: "closeViaMany"
+};
+var tinyOf = {
+  via: "airOpen",
+  viaOpen: "airOpen",
+  laterVia: "later",
+  held: "keepIt",
+  heldTime: "keepIt",
+  heldCool: "keepIt",
+  heldHumid: "keepIt",
+  closeVia: "close",
+  enoughVia: "close",
+  timeToCloseVia: "close",
+  timeUpVia: "close",
+  coolVia: "close",
+  humidVia: "close",
+  closeViaMany: "closeMany",
+  enoughViaMany: "closeMany",
+  timeToCloseViaMany: "closeMany",
+  timeUpViaMany: "closeMany",
+  coolViaMany: "closeMany",
+  humidViaMany: "closeMany"
+};
 function roomNote(advice, plan, text, now) {
   if (!advice) return null;
   const airing = advice.airing;
   const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
   const many = (plan?.route_windows ?? 1) > 1 ? "Many" : "";
-  const note = (template, tone, values = {}) => {
-    const cut = template.indexOf(", ");
-    return cut > 0 ? { text: fill(template, values), tone, short: fill(template.slice(0, cut), values) } : { text: fill(template, values), tone };
+  const note = (key, tone, values = {}) => {
+    const form = (name) => name ? fill(text[name], values) : "";
+    const result = { text: fill(text[key], values), tone };
+    const short2 = form(shortOf[key]);
+    if (short2 && short2.length < result.text.length) result.short = short2;
+    const tiny = form(tinyOf[key]);
+    if (tiny && tiny.length < (result.short ?? result.text).length) result.tiny = tiny;
+    return result;
   };
-  const closeNote = (own, through, tone) => rooms ? note(text[through + many], tone, { rooms }) : note(own, tone);
+  const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
   switch (advice.state) {
     case "air":
     case "air_briefly": {
       const later = advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null;
-      if (later && !plan?.route_missing) return rooms ? note(text.laterVia, "info", { rooms }) : note(text.later, "info");
+      if (later && !plan?.route_missing) return rooms ? note("laterVia", "info", { rooms }) : note("later", "info");
       if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
       const tone = advice.state === "air" ? "urgent" : "warn";
-      if (plan?.route_missing) return note(text.noWindow, tone);
-      if (rooms) return note(advice.minutes == null ? text.viaOpen : text.via, tone, { rooms, minutes: advice.minutes });
-      if (advice.minutes == null) return note(text.airOpen, tone);
-      return note(advice.state === "air" ? text.air : text.brief, tone, { minutes: advice.minutes });
+      if (plan?.route_missing) return note("noWindow", tone);
+      if (rooms) return note(advice.minutes == null ? "viaOpen" : "via", tone, { rooms, minutes: advice.minutes });
+      if (advice.minutes == null) return note("airOpen", tone);
+      return note(advice.state === "air" ? "air" : "brief", tone, { minutes: advice.minutes });
     }
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
-        const held = airing.unmeasured || airing.timed ? text.heldTime : advice.airing_reason === "cooling" ? text.heldCool : text.held;
+        const held = airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: airing.waiting_for.join(", ") });
       }
-      if (airing?.extended) return note(text.more, "active");
-      return airing?.planned_minutes ? note(text.airing, "active", { elapsed, planned: airing.planned_minutes }) : note(text.airingOpen, "active", { elapsed });
+      if (airing?.extended) return note("more", "active");
+      return airing?.planned_minutes ? note("airing", "active", { elapsed, planned: airing.planned_minutes }) : note("airingOpen", "active", { elapsed });
     }
     case "aired_enough":
-      if (airing?.unmeasured || airing?.timed) return closeNote(text.timeUp, "timeUpVia", "info");
-      if (advice.airing_reason === "cooling") return closeNote(text.cool, "coolVia", "good");
-      return closeNote(text.enough, "enoughVia", "good");
+      if (airing?.unmeasured || airing?.timed) return closeNote("timeUp", "timeUpVia", "info");
+      if (airing?.cooling) return closeNote("cool", "coolVia", "good");
+      return closeNote("enough", "enoughVia", "good");
     case "close_window":
-      if (advice.close_reason === "limit") return closeNote(text.timeToClose, "timeToCloseVia", "warn");
-      if (advice.close_reason === "humid") return closeNote(many ? text.humidMany : text.humid, "humidVia", "warn");
-      return closeNote(many ? text.closeMany : text.close, "closeVia", "urgent");
+      if (advice.close_reason === "limit") return closeNote("timeToClose", "timeToCloseVia", "warn");
+      if (advice.close_reason === "humid") return closeNote(many ? "humidMany" : "humid", "humidVia", "warn");
+      return closeNote(many ? "closeMany" : "close", "closeVia", "urgent");
     case "keep_closed":
-      return note(text.keepClosed, "info");
+      return note("keepClosed", "info");
     case "wait":
-      return note(advice.outdoor_humidity_assumed ? text.waitUnknown : text.wait, "info");
+      return note(advice.outdoor_humidity_assumed ? "waitUnknown" : "wait", "info");
     case "warming_up":
-      return advice.warm_up_minutes ? note(text.warm, "info", { minutes: advice.warm_up_minutes }) : note(text.warmOpen, "info");
+      return advice.warm_up_minutes ? note("warm", "info", { minutes: advice.warm_up_minutes }) : note("warmOpen", "info");
     default:
       return null;
   }
@@ -3815,7 +3897,7 @@ var FloorCardScene = class extends HTMLElement {
     }
     const liveLayer = (floor) => `<g data-live-floor="${escapeText(floor.id)}"></g>`;
     const spoken = airNotesSpoken(floors.flatMap((floor) => floor.plan.rooms), notes);
-    const notesList = spoken.length ? `<ul class="fp-visually-hidden">${spoken.map((line) => `<li>${escapeText(line)}</li>`).join("")}</ul>` : "";
+    const notesList = spoken.length ? `<ul class="fp-visually-hidden"${labels.notes ? ` aria-label="${escapeText(labels.notes)}"` : ""}>${spoken.map((line) => `<li>${escapeText(line)}</li>`).join("")}</ul>` : "";
     const selected = floors.flatMap((floor) => floor.plan.rooms).find((room) => roomKey(room) === focus)?.id;
     const staircase = scope.startsWith("room:") ? null : plan.staircase;
     if (view === "2d") {

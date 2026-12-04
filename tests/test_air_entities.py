@@ -29,7 +29,10 @@ def test_every_advice_state_has_a_name_and_an_icon():
 
 
 def test_cooling_says_cool_enough_and_a_hint_is_no_request():
-    assert _advice_value({"state": "aired_enough", "airing_reason": "cooling", "airing": {}}) == "cool_enough"
+    assert _advice_value({"state": "aired_enough", "airing": {"cooling": True}}) == "cool_enough"
+    # The highest need when it started was cooling, but the airing was for
+    # fresh air: it ends aired enough.
+    assert _advice_value({"state": "aired_enough", "airing_reason": "cooling", "airing": {}}) == "aired_enough"
     hint = {"state": "air", "reason": "cooling", "recommended": False, "outdoor_temperature": None, "minutes": None}
     assert _advice_value(hint) == "air_when_cooler"
     # A cooling request that is paused is still a request, not the hint.

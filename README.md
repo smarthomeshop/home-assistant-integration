@@ -187,11 +187,13 @@ room itself, and as entities of the room.
   does not raise it. In the first day the risk waits for six hours of
   readings and then says how many hours it is based on; time without readings
   does not count. A room that is dry again is not asked to air for a risk of
-  earlier that day. Tell it how well your home is insulated.
+  earlier that day; when the risk is still high while the room is dry, the
+  card says where it comes from. Tell it how well your home is insulated.
 - **How long.** A few minutes with frost, longer in summer. The time counts
   on every window of the room that opens, so the advice asks you to open all
   of them. While you heat, the time is kept short so the room cools down by no
-  more than two degrees (you choose that number). In hard frost that can be a
+  more than two degrees (you choose that number), and the room asks you to
+  close the window once it has cooled that much. In hard frost that can be a
   single minute. Heating counts while it is cold outside, or you link the
   switch or thermostat that tells. A thermostat that is heating counts in
   heat, auto or heat and cool mode. One that stays in such a mode all summer
@@ -210,7 +212,8 @@ room itself, and as entities of the room.
   comfortable humidity you set, an airing dries the room as far as it can:
   once the room is about as humid as the air outside, longer would not help
   and the room asks you to close the window. A room that shares that window
-  and still needs fresh air keeps it open, and the drier room waits for it.
+  and still needs fresh air keeps it open, and the drier room waits for it: it
+  says it cannot get any drier now, without a message to close.
   A room asks to be aired from about 8 points above that comfortable
   humidity; the settings show the exact level.
 - **Warming up.** When an airing had to stop early so the room would not cool
@@ -220,7 +223,9 @@ room itself, and as entities of the room.
   in between does not reset where it started.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
-  moisture build up again. From that it tells you when the next airing is due.
+  moisture build up again. From that it tells you when the next airing is due,
+  from the rise of CO2 and humidity. The mould risk is not part of that
+  forecast: it follows a whole day, not the last hours.
 - **No window contacts needed.** A window contact in the room's area is used
   when there is one. Without it the airing is recognised from the drop in
   CO2, or in cold weather from the room cooling and drying at the same time.
@@ -248,12 +253,13 @@ room itself, and as entities of the room.
   outside** as a hint: it is no request to air, so it sends no message.
 - **Presence counts.** A room in use fills up faster. For a room without a
   CO2 sensor the advice estimates the stale air from how long somebody has
-  been in the room. When a CO2 sensor misses a few readings, its last value
-  stands for ten minutes and the estimate carries on from there, so a stuffy
-  room does not look fresh for a moment.
+  been in the room. When a sensor misses a few readings, its last CO2,
+  temperature or humidity value stands for ten minutes, so a stuffy room does
+  not look fresh for a moment and an airing still ends on the measurements.
+  After that the CO2 estimate carries on.
 - **Steady advice.** Once a room asks for air it keeps asking until it is
   clearly better, so CO2 that hovers around the limit does not ask again and
-  again.
+  again. The hint to air once it is cooler outside stays put the same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
 from your own outdoor temperature and humidity sensors. Open the settings with
@@ -273,8 +279,9 @@ phone through the Home Assistant app:
   humidity is unknown, it says that the airing time is over instead.
 - **Close the window**, when the room cools down too far, when the time that
   was kept short for the warmth is up, when the window has been open too long
-  while the heating is on, when it gets warmer outside than inside, or when
-  the air outside is too humid to dry the room any further.
+  while the heating is on, when it gets warmer outside than inside (a short
+  airing for fresh air on a hot day first gets its minutes), or when the room
+  is as humid as the air outside, so airing does not dry it any further.
 
 Messages go to the phones of the people who are at home, to every phone or to
 the phones you pick. "People who are at home" needs a phone linked to a
@@ -287,7 +294,8 @@ A room does not ask again within the time you set, and a room without a way
 to air it gets no message to open a window. Rooms aired through the same
 window send one message: when every room that a room without a window is
 aired through asks for air itself, that room stays silent and their message
-asks you to keep the door to it open too. A message that no phone accepted is
+asks you to keep the door to it open too, for as long as the room that needs
+it longest. A message that no phone accepted is
 tried again a minute later.
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -325,7 +333,8 @@ advised time. `airing_started` and `airing_finished` tell the `source`
 (`cooled`, `limit`, `long`, `heat` or `humid`); `airing_finished` also tells
 how long the window was open in `aired_minutes`, whether the airing `counted`
 and whether the room `learned` from it (an airing marked by hand has
-`aired_minutes` 0 and `learned` false).
+`aired_minutes` 0 and `learned` false). A paused room fires no
+`airing_recommended`: it fires when the pause ends and the room still asks.
 
 ```yaml
 triggers:
@@ -338,6 +347,20 @@ actions:
     data:
       message: "{{ trigger.event.data.room_name }} needs fresh air."
 ```
+
+### What it does not know
+
+- **Inner doors.** A room aired through another room counts on the doors on
+  the way being open, as the advice asks. It cannot see whether they are.
+- **Cross ventilation and wind direction.** Windows on opposite sides of the
+  home air a room faster than one window. The advice does not plan for that
+  or for where the wind comes from, but it learns how fast each room really
+  airs, so a draught you always make, or a window you always tilt, ends up
+  in the times it gives.
+- **Stairs.** Air is not followed from one floor to another: the floor plan
+  only finds the way to a window through doors on the same floor.
+- **Other sensors in the room.** Temperature, humidity and CO2 of a room come
+  only from the SmartHomeShop sensors linked to it.
 
 The advice is an aid for a healthy home. It does not replace mechanical
 ventilation and it is not a safety system for gas or smoke.

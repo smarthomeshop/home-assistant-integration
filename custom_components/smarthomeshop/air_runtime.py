@@ -602,7 +602,23 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         also_for: dict[str, list[str]] = {}
         for room_id in sorted(covered, key=lambda item: str(data[item].get("room_name") or "")):
             for other in data[room_id]["via"]:
-                also_for.setdefault(other, []).append(str(data[room_id].get("room_name") or "Room"))
+                also_for.setdefault(other, []).append(room_id)
+
+        def with_also(room_id: str, room: dict[str, Any]) -> dict[str, Any]:
+            """The message of a window room, also for the rooms aired through it."""
+            others = also_for.get(room_id, [])
+            if not others:
+                return {**room, "also_for": []}
+            minutes = room.get("minutes")
+            longer = [data[other]["minutes"] for other in others if data[other].get("minutes") is not None]
+            if minutes is not None and longer:
+                # The window stays open until every room has had enough.
+                minutes = max(minutes, *longer)
+            return {
+                **room,
+                "minutes": minutes,
+                "also_for": [str(data[other].get("room_name") or "Room") for other in others],
+            }
 
         async def one(room_id: str, room: dict[str, Any]) -> bool:
             state = self._runtime.get(room_id)
@@ -611,10 +627,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             sent = (
                 False
                 if room_id in covered
-                else await self._notify_recommendation(
-                    {**room, "also_for": also_for.get(room_id, [])}, state, settings, now
-                )
+                else await self._notify_recommendation(with_also(room_id, room), state, settings, now)
             )
+            if sent:
+                # The rooms this message spoke for heard it too: they do not
+                # send their own right after, for example when this room is
+                # paused from the phone.
+                for other in also_for.get(room_id, []):
+                    self._remember(other, None, "recommend", now.isoformat())
             if room_id in speakers:
                 # Another room speaks for this window.
                 return sent
@@ -1008,8 +1028,9 @@ def _shown_events(
 ) -> list[dict[str, Any]]:
     """Return the events of a room as it is shown after sharing windows.
 
-    A room held open for another one is not aired enough yet: that event
-    comes once it is. A room closed for another one gets its close event.
+    A room held open for another one is not aired enough yet, and is not told
+    to close: those events come once it is shown so. A room closed for
+    another one gets its close event.
     """
     session = state.get("session") if isinstance(state, dict) else None
     shown = room["state"]
@@ -1018,6 +1039,10 @@ def _shown_events(
         if event["type"] == "aired_enough" and shown != "aired_enough":
             if isinstance(session, dict):
                 session["enough_sent"] = False
+            continue
+        if event["type"] == "close_window" and shown != "close_window":
+            if isinstance(session, dict):
+                session["close_sent"] = False
             continue
         if event["type"] == "close_window":
             event = {**event, "close_reason": room.get("close_reason")}
@@ -1106,13 +1131,16 @@ def _share_windows(
                     session["group_close_reason"] = reason
             continue
         waiting = [other for other in sharing[room_id] if before[other][0] == "airing"]
-        done_here = before[room_id][0] == "aired_enough" or before[room_id] == ("close_window", "humid")
+        dried_out = before[room_id] == ("close_window", "humid")
+        done_here = before[room_id][0] == "aired_enough" or dried_out
         if done_here and waiting:
             # Done here, but the window is still doing its work elsewhere.
             room["state"] = "airing"
             room["close_reason"] = None
             room["airing"] = {
                 **room["airing"],
+                # Not fresh-and-done: this room cannot get any drier now.
+                "humid": dried_out,
                 "waiting_for": [data[other]["room_name"] for other in waiting],
                 "remaining_minutes": max(
                     (

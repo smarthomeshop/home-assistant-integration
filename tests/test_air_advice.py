@@ -734,3 +734,48 @@ def test_without_the_outdoor_air_a_humidity_airing_ends_on_time_without_calling_
     assert progress["timed"] is False
 
 
+def test_the_hint_to_air_once_cooler_stays_steady():
+    def hints(temperature, was_hinting):
+        advice = evaluate(Conditions(temperature=temperature, humidity=50, co2=600), BEDROOM, was_hinting=was_hinting)
+        return advice.state == "air" and advice.reason == "cooling" and not advice.recommended
+
+    # Find where the hint starts, then just under it.
+    start = next(value / 10 for value in range(240, 300) if hints(value / 10, False))
+    assert hints(start, False) is True
+    assert hints(start - 0.1, False) is False
+    # Once shown, a reading just under it does not take it away.
+    assert hints(start - 0.1, True) is True
+
+
+def test_a_drying_airing_without_the_outdoor_temperature_is_not_cut_to_minutes():
+    advice = evaluate(Conditions(temperature=21, humidity=82, co2=700), BEDROOM)
+    assert advice.reason == "humidity"
+    assert advice.minutes is not None
+    known = evaluate(
+        Conditions(temperature=21, humidity=82, co2=700, outdoor_temperature=5, outdoor_humidity=80), BEDROOM
+    )
+    # A good airing, not the shortest one.
+    assert advice.minutes >= 0.75 * known.minutes
+
+
+def test_a_brief_airing_in_the_heat_gets_its_minutes_first():
+    start = Conditions(temperature=26, humidity=50, co2=1500, outdoor_temperature=29)
+    now = Conditions(temperature=26.2, humidity=50, co2=1100, outdoor_temperature=29)
+    # Asked to air briefly for fresh air: not closed for the heat at once.
+    assert airing_progress(1, 3, start, now)["state"] == "airing"
+    # Past its minutes the heat closes it.
+    late = airing_progress(4, 3, start, now)
+    assert (late["state"], late["close_reason"]) == ("close_window", "heat")
+
+
+def test_the_next_airing_follows_humidity_and_co2_not_the_mould_risk():
+    def forecast(outdoor):
+        conditions = Conditions(
+            temperature=20, humidity=55, co2=650, outdoor_temperature=outdoor, outdoor_humidity=80
+        )
+        return minutes_until_needed(conditions, humidity_rise_per_hour=0.5)
+
+    # A colder wall raises the mould risk, not the moment the room asks for
+    # air: that risk follows a whole day, not the rise of the last hours.
+    assert forecast(-5) is not None
+    assert forecast(-5) == pytest.approx(forecast(8))

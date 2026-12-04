@@ -190,11 +190,13 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
         const noteWidth = (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4;
         let lines = note?.text ? noteLines(note.text, noteWidth, noteSize) : [];
         // A note taller than its room, or longer than three lines, says only
-        // what to do; the card and the dashboard say the rest.
+        // what to do, and in the smallest rooms only the action; the card and
+        // the dashboard say the rest.
         const tall = count => !label && (1.2 + count * .22) * noteSize / .17 > room.depth - .25;
-        if (note?.short && (tall(lines.length) || lines.length > 3)) {
-            const brief = noteLines(note.short, noteWidth, noteSize);
-            if (brief.length < lines.length) lines = brief;
+        for (const brief of [note?.short, note?.tiny]) {
+            if (!brief || !(tall(lines.length) || lines.length > 3)) continue;
+            const shorter = noteLines(brief, noteWidth, noteSize);
+            if (shorter.length < lines.length) lines = shorter;
         }
         const noteText = y => !lines.length ? ''
             : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(lines[0])}</text>`

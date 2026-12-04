@@ -53,7 +53,8 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     airing = advice.get("airing") or {}
     if state == "aired_enough" and (airing.get("unmeasured") or airing.get("timed")):
         return "airing_time_over"
-    if state == "aired_enough" and advice.get("airing_reason") == "cooling":
+    if state == "aired_enough" and airing.get("cooling"):
+        # An airing to cool the room, ended on its temperature.
         return "cool_enough"
     if (
         state == "air"

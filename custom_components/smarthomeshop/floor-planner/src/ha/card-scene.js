@@ -4,7 +4,8 @@
 //
 //   scene    { plan, rooms, focus, scope, view, spacing, locale, labels,
 //              floorNames, roomNames, dark, notes? }
-//            notes: by room id one short line under the room name, { text, tone }
+//            notes: by room id one short line under the room name, { text, tone },
+//                   with `short` and `tiny` forms for small rooms
 //   presence { people, rooms, houses, trails? }
 //   control('rotate' | 'fit' | 'zoom-in' | 'zoom-out')
 import plannerCss from '../css/floor-planner.css?inline';
@@ -321,7 +322,9 @@ class FloorCardScene extends HTMLElement {
         const liveLayer = floor => `<g data-live-floor="${escapeText(floor.id)}"></g>`;
         // The notes as text next to the picture, for whoever cannot see it.
         const spoken = airNotesSpoken(floors.flatMap(floor => floor.plan.rooms), notes);
-        const notesList = spoken.length ? `<ul class="fp-visually-hidden">${spoken.map(line => `<li>${escapeText(line)}</li>`).join('')}</ul>` : '';
+        const notesList = spoken.length
+            ? `<ul class="fp-visually-hidden"${labels.notes ? ` aria-label="${escapeText(labels.notes)}"` : ''}>${spoken.map(line => `<li>${escapeText(line)}</li>`).join('')}</ul>`
+            : '';
         const selected = floors.flatMap(floor => floor.plan.rooms).find(room => roomKey(room) === focus)?.id;
         const staircase = scope.startsWith('room:') ? null : plan.staircase;
         if (view === '2d') {

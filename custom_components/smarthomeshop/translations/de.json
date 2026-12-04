@@ -207,7 +207,7 @@
           "keep_closed": "Fenster geschlossen halten",
           "airing": "Wird gelüftet",
           "aired_enough": "Genug gelüftet",
-          "airing_time_over": "Lüftzeit ist um",
+          "airing_time_over": "Lüftungszeit ist um",
           "close_window": "Fenster schließen",
           "warming_up": "Wärmt nach dem Lüften auf",
           "cool_enough": "Kühl genug",
@@ -339,8 +339,8 @@
       "description": "Pausiert die Aufforderungen zum Lüften eines Raums und ihre Benachrichtigungen eine Weile. Der Hinweis, ein offenes Fenster zu schließen, bleibt aktiv. Ohne Raum gilt es für jeden Raum.",
       "fields": {
         "device_id": {
-          "name": "Raum",
-          "description": "Die SmartHomeShop-Räume, die ruhen sollen."
+          "name": "Räume",
+          "description": "Die SmartHomeShop-Räume, die ruhen sollen. Wählen Sie einen oder mehrere, oder keinen für alle Räume."
         },
         "room_id": {
           "name": "Raum-ID",
@@ -357,8 +357,8 @@
       "description": "Vergisst, was ein Raum darüber gelernt hat, wie schnell er lüftet und abkühlt und wie schnell CO2 und Feuchtigkeit darin ansteigen. Ohne Raum gilt es für jeden Raum. Nur für Administratoren.",
       "fields": {
         "device_id": {
-          "name": "Raum",
-          "description": "Die SmartHomeShop-Räume, die neu lernen sollen."
+          "name": "Räume",
+          "description": "Die SmartHomeShop-Räume, die neu lernen sollen. Wählen Sie einen oder mehrere, oder keinen für alle Räume."
         },
         "room_id": {
           "name": "Raum-ID",

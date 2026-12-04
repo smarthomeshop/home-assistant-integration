@@ -205,7 +205,7 @@ export function paintSpace(plan, camera, selected, {
         // by about a letter on each side at most, so it reads as a line across
         // the middle of the room rather than a column of single words.
         const spots = big ? [true, false] : [false];
-        const texts = note.short ? [note.text, note.short] : [note.text];
+        const texts = [note.text, note.short, note.tiny].filter(Boolean);
         const candidates = [...texts.map(text => spots.map(named => arrange(named, text))),
             ...(big ? [] : texts.map(text => [arrange(false, text, true)]))];
         const fits = candidate => candidate.over <= 1e-6 && candidate.lines.length <= 3;

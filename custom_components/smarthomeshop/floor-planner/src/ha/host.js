@@ -23,7 +23,7 @@ import {
 import { coverageEstimateCopy, editorLabels, pageText, pickerCopy } from './host-copy.js';
 import { hasRobotVacuum, loadVacuumMap, vacuumMaps } from './ha-vacuum.js';
 import { presenceLightsState, removePresenceLights, savePresenceLights } from './ha-automation.js';
-import { airRoomNotes } from './ha-air.js';
+import { airNotesSpoken, airRoomNotes } from './ha-air.js';
 import { validProject } from '../js/floor-planner-building.mjs';
 import { EntityReportReceiptTracker, latestIndependentReportTimestamp } from '../../../panel/src/utils/whole-home.ts';
 
@@ -47,7 +47,9 @@ const template = `<style>
     .fp-ha-actions button, .fp-ha-actions .detections { display:none; }
     iframe { display:block; border:0; width:100%; flex:1; min-height:0; background:var(--primary-background-color,#f4f6f8); }
     [hidden] { display:none; }
+    .fp-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 </style><div class="fp-ha-actions"><div class="fp-ha-status"><p class="detections" role="status"></p><p class="save-status" role="status"></p></div>
+    <ul class="fp-visually-hidden air-notes" hidden></ul>
     <button class="secondary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><path d="m10 10 5-5"/></svg><span></span></button>
     <button class="save" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 3h10l3 3v11H3V3zm2 0v5h7V3m-7 14v-5h8v5"/></svg><span></span></button>
 </div>`;
@@ -67,6 +69,7 @@ class FloorPlannerPage extends HTMLElement {
     #radarButton;
     #saveStatus;
     #detections;
+    #notesList;
     #frame;
     // The language the editor in the frame was opened in.
     #frameLanguage;
@@ -162,6 +165,7 @@ class FloorPlannerPage extends HTMLElement {
             this.#radarButton = this.shadowRoot.querySelector('.secondary');
             this.#saveStatus = this.shadowRoot.querySelector('.save-status');
             this.#detections = this.shadowRoot.querySelector('.detections');
+            this.#notesList = this.shadowRoot.querySelector('.air-notes');
             this.#saveButton.addEventListener('click', () => void this.#save());
             this.#radarButton.setAttribute('aria-haspopup', 'dialog');
             // With unsaved changes in the editor the radar tools open
@@ -498,6 +502,20 @@ class FloorPlannerPage extends HTMLElement {
         if (same(this.#sentNotes, notes)) return;
         this.#sentNotes = notes;
         this.#editor.setRoomNotes(notes);
+        this.#renderNotesList(notes);
+    }
+
+    // The notes drawn into the plan, as a list a screen reader can read: one
+    // line per room shown, with its name.
+    #renderNotesList(notes) {
+        const list = this.#notesList;
+        if (!list) return;
+        const project = this.#saved ? withoutHiddenRooms(this.#saved) : null;
+        const rooms = project ? (project.floors?.map(floor => floor.plan) ?? [project]).flatMap(plan => plan?.rooms ?? []) : [];
+        const lines = airNotesSpoken(rooms, notes);
+        list.hidden = !lines.length;
+        list.setAttribute('aria-label', this.#text.airNotes);
+        list.replaceChildren(...lines.map(line => Object.assign(list.ownerDocument.createElement('li'), { textContent: line })));
     }
 
     // The people on the plan and the detection line under it.

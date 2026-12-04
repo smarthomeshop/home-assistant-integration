@@ -339,8 +339,8 @@
       "description": "Pauses the requests to air a room and their notifications for a while. Advice to close a window that is open stays active. Without a room it applies to every room.",
       "fields": {
         "device_id": {
-          "name": "Room",
-          "description": "The SmartHomeShop rooms to keep quiet."
+          "name": "Rooms",
+          "description": "The SmartHomeShop rooms to keep quiet. Choose one or more, or none for every room."
         },
         "room_id": {
           "name": "Room ID",
@@ -357,8 +357,8 @@
       "description": "Forgets what a room learned about how fast it airs and cools down, and how fast CO2 and moisture build up in it. Without a room it applies to every room. Administrators only.",
       "fields": {
         "device_id": {
-          "name": "Room",
-          "description": "The SmartHomeShop rooms to start learning again."
+          "name": "Rooms",
+          "description": "The SmartHomeShop rooms to start learning again. Choose one or more, or none for every room."
         },
         "room_id": {
           "name": "Room ID",

@@ -42,8 +42,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled_from": "{other} has cooled by {cooled}°. Close {the_window} to keep the warmth in.",
         "close_limit_from": "Close {the_window} now so {other} does not cool down too far. Air again a little later.",
         "mould_hours": "Over the past {hours} hours the humidity near the coldest wall was about {surface}%. If it stays that high, mould can grow.",
-        "close_humid": "The air outside is now about as humid as the room, so airing longer does not dry it. Close {the_window}.",
-        "close_humid_from": "The air outside is now about as humid as {other}, so airing longer does not dry it. Close {the_window}.",
+        "close_humid": "The room is now about as humid as the air outside, so airing longer does not dry it. Close {the_window}.",
         "open_title": "{room}: the window is still open",
         "still_open": "This airing counts by itself once the window is closed.",
         "test_title": "SmartHomeShop: test message",
@@ -95,8 +94,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled_from": "{other} is {cooled}° afgekoeld. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_limit_from": "Doe {the_window} nu dicht, zodat {other} niet te ver afkoelt. Lucht straks nog een keer.",
         "mould_hours": "De afgelopen {hours} uur was de luchtvochtigheid bij de koudste muur ongeveer {surface}%. Blijft dat zo, dan kan er schimmel groeien.",
-        "close_humid": "De buitenlucht is nu ongeveer even vochtig als de kamer, dus langer luchten droogt niet meer. Doe {the_window} dicht.",
-        "close_humid_from": "De buitenlucht is nu ongeveer even vochtig als {other}, dus langer luchten droogt niet meer. Doe {the_window} dicht.",
+        "close_humid": "De kamer is nu ongeveer even vochtig als de buitenlucht, dus langer luchten droogt niet meer. Doe {the_window} dicht.",
         "open_title": "{room}: het raam staat nog open",
         "still_open": "Deze luchtbeurt telt vanzelf mee zodra het raam dicht is.",
         "test_title": "SmartHomeShop: testbericht",
@@ -116,7 +114,7 @@ _TEXT: dict[str, dict[str, str]] = {
     "de": {
         "recommend_title": "{room}: Zeit zum Lüften",
         "enough_title": "{room}: genug gelüftet",
-        "time_title": "{room}: Lüftzeit ist um",
+        "time_title": "{room}: Lüftungszeit ist um",
         "close_title": "{room}: {the_window} schließen",
         "co2": "CO2 liegt bei {co2} ppm.",
         "stale": "Die Luft wird stickig.",
@@ -138,7 +136,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_cold": "länger würde den Raum zu stark auskühlen.",
         "enough": "Die Luft ist wieder frisch. Sie können {the_window} schließen.",
         "enough_co2": "CO2 ist auf {co2} ppm gesunken. Sie können {the_window} schließen.",
-        "enough_time": "Die geplante Lüftzeit ist vorbei. Sie können {the_window} schließen.",
+        "enough_time": "Die geplante Lüftungszeit ist vorbei. Sie können {the_window} schließen.",
         "close_cooled": "Der Raum ist um {cooled}° abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_long": "Seit {elapsed} Minuten gelüftet, während die Heizung läuft. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_heat": "Draußen ist es jetzt wärmer als drinnen. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
@@ -148,8 +146,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled_from": "{other} ist um {cooled}° abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_limit_from": "Schließen Sie {the_window} jetzt, damit {other} nicht zu stark auskühlt. Lüften Sie etwas später noch einmal.",
         "mould_hours": "In den vergangenen {hours} Stunden lag die Luftfeuchtigkeit an der kältesten Wand bei etwa {surface}%. Bleibt das so, kann sich Schimmel bilden.",
-        "close_humid": "Die Außenluft ist jetzt etwa so feucht wie der Raum, längeres Lüften trocknet ihn nicht mehr. Schließen Sie {the_window}.",
-        "close_humid_from": "Die Außenluft ist jetzt etwa so feucht wie {other}, längeres Lüften trocknet nicht mehr. Schließen Sie {the_window}.",
+        "close_humid": "Der Raum ist jetzt etwa so feucht wie die Außenluft, längeres Lüften trocknet ihn nicht mehr. Schließen Sie {the_window}.",
         "open_title": "{room}: das Fenster ist noch offen",
         "still_open": "Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
         "test_title": "SmartHomeShop: Testnachricht",
@@ -201,8 +198,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled_from": "{other} a perdu {cooled}°. Fermez {the_window} pour garder la chaleur.",
         "close_limit_from": "Fermez {the_window} maintenant pour que {other} ne refroidisse pas trop. Aérez de nouveau un peu plus tard.",
         "mould_hours": "Ces dernières {hours} heures, l'humidité près du mur le plus froid était d'environ {surface}%. Si cela dure, de la moisissure peut se former.",
-        "close_humid": "L'air extérieur est maintenant à peu près aussi humide que la pièce : aérer plus longtemps ne l'assèche plus. Fermez {the_window}.",
-        "close_humid_from": "L'air extérieur est maintenant à peu près aussi humide que {other} : aérer plus longtemps n'assèche plus. Fermez {the_window}.",
+        "close_humid": "La pièce est maintenant à peu près aussi humide que l'air extérieur : aérer plus longtemps ne l'assèche plus. Fermez {the_window}.",
         "open_title": "{room} : la fenêtre est encore ouverte",
         "still_open": "Cette aération compte d'elle-même dès que la fenêtre est fermée.",
         "test_title": "SmartHomeShop : message de test",
@@ -254,8 +250,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled_from": "{other} se ha enfriado {cooled}°. Cierra {the_window} para conservar el calor.",
         "close_limit_from": "Cierra {the_window} ahora para que {other} no se enfríe demasiado. Vuelve a ventilar un poco más tarde.",
         "mould_hours": "En las últimas {hours} horas, la humedad junto a la pared más fría fue de un {surface}%. Si sigue así, puede aparecer moho.",
-        "close_humid": "El aire de fuera ya está casi tan húmedo como la habitación, así que ventilar más no la seca. Cierra {the_window}.",
-        "close_humid_from": "El aire de fuera ya está casi tan húmedo como {other}, así que ventilar más no seca. Cierra {the_window}.",
+        "close_humid": "La habitación ya está casi tan húmeda como el aire de fuera, así que ventilar más no la seca. Cierra {the_window}.",
         "open_title": "{room}: la ventana sigue abierta",
         "still_open": "Esta ventilación cuenta sola en cuanto cierres la ventana.",
         "test_title": "SmartHomeShop: mensaje de prueba",
@@ -291,6 +286,12 @@ def _number(value: Any, digits: int = 0) -> str:
     if value is None:
         return "?"
     return f"{value:.{digits}f}" if digits else str(round(value))
+
+
+def _warmer_outside(room: dict[str, Any]) -> bool:
+    """Tell whether it is warmer outside than in the room, as measured."""
+    outdoor, indoor = room.get("outdoor_temperature"), room.get("temperature")
+    return outdoor is not None and indoor is not None and outdoor > indoor
 
 
 def _names(names: list[str], text: dict[str, str]) -> str:
@@ -340,8 +341,8 @@ def build_message(
             # the air is fresh.
             title = text["time_title"].format(room=name)
             return title, text["enough_time"].format(the_window=the_window)
-        if room.get("airing_reason") == "cooling":
-            # Aired to cool down: the air was fine, the room is cool now.
+        if airing.get("cooling"):
+            # Aired to cool down: the room is cool now, as measured.
             title = text["cool_title"].format(room=name)
             return title, text["enough_cool"].format(
                 temperature=_number(room.get("temperature"), 1), the_window=the_window
@@ -358,7 +359,7 @@ def build_message(
         source = room.get("close_from") or {}
         if reason == "heat":
             return title, text["close_heat"].format(the_window=the_window)
-        if source.get("room_name") and reason in ("cooled", "limit", "humid"):
+        if source.get("room_name") and reason in ("cooled", "limit"):
             # The shared window closes for the sake of another room: name it.
             return title, text[f"close_{reason}_from"].format(
                 other=source["room_name"],
@@ -433,7 +434,8 @@ def build_message(
             short = text["why_dry"]
         elif room.get("limited_by") == "temperature":
             short = text["why_cold"]
-        elif "cooling" in (room.get("blocked") or []):
+        elif "cooling" in (room.get("blocked") or []) and _warmer_outside(room):
+            # Kept short for the heat only when it really is warmer outside.
             short = text["why_hot"]
         else:
             short = text["why_humid"]

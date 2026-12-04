@@ -339,8 +339,8 @@
       "description": "Met en pause pendant un moment les demandes d'aérer une pièce et leurs notifications. Le conseil de fermer une fenêtre ouverte reste actif. Sans pièce, cela s'applique à toutes les pièces.",
       "fields": {
         "device_id": {
-          "name": "Pièce",
-          "description": "Les pièces SmartHomeShop à mettre en pause."
+          "name": "Pièces",
+          "description": "Les pièces SmartHomeShop à mettre en pause. Choisissez-en une ou plusieurs, ou aucune pour toutes les pièces."
         },
         "room_id": {
           "name": "ID de la pièce",
@@ -357,8 +357,8 @@
       "description": "Oublie ce qu'une pièce a appris sur la vitesse à laquelle elle s'aère et se refroidit, et à laquelle le CO2 et l'humidité y montent. Sans pièce, cela s'applique à toutes les pièces. Réservé aux administrateurs.",
       "fields": {
         "device_id": {
-          "name": "Pièce",
-          "description": "Les pièces SmartHomeShop qui recommencent à apprendre."
+          "name": "Pièces",
+          "description": "Les pièces SmartHomeShop qui recommencent à apprendre. Choisissez-en une ou plusieurs, ou aucune pour toutes les pièces."
         },
         "room_id": {
           "name": "ID de la pièce",

@@ -7,6 +7,7 @@ import {
   airHeadline,
   airLimit,
   airMoment,
+  airMouldNote,
   airReason,
   airReplacedLabel,
   airPaused,
@@ -234,6 +235,8 @@ test('moments read as time ago or time ahead', () => {
   assert.deepEqual(airMoment('2026-01-10T13:00:00Z', NOW), ['in {count} hour', { count: 1 }]);
   assert.deepEqual(airMoment('2026-01-12T12:00:00Z', NOW), ['in {count} days', { count: 2 }]);
   assert.deepEqual(airMoment('2026-01-10T12:00:20Z', NOW), ['now']);
+  // A moment just past is not now.
+  assert.deepEqual(airMoment('2026-01-10T11:59:40Z', NOW), ['just now']);
   assert.equal(airMoment(null, NOW), null);
   assert.equal(airMoment('not a date', NOW), null);
 });
@@ -287,11 +290,12 @@ test('every sentence is translated in every language', () => {
         collect(airHeadline(advice({ state, close_reason }), route));
         collect(airHeadline(advice({ state, close_reason, close_from: { room_name: 'Hall', cooled: 1 } }), route));
       }
-      collect(airHeadline(advice({ state, airing_reason: 'cooling', airing: { elapsed_minutes: 7 } }), route));
-      collect(airHeadline(advice({ state, airing_reason: 'cooling', airing: { elapsed_minutes: 7, waiting_for: ['Hall'] } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, waiting_for: ['Hall'] } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, humid: true, waiting_for: ['Hall'] } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, unmeasured: true, waiting_for: ['Hall'] } }), route));
       for (const effect of ['moistens', 'neutral', null]) collect(airHeadline(advice({ state, effect }), route));
-      sources.add(airBadge(advice({ state, airing_reason: 'cooling', airing: { elapsed_minutes: 7 } }), NOW).label);
+      sources.add(airBadge(advice({ state, airing: { elapsed_minutes: 7, cooling: true } }), NOW).label);
       sources.add(airBadge(advice({ state, reason: 'cooling', minutes: null, outdoor_temperature: null }), NOW).label);
     }
     for (const close_reason of ['cooled', 'heat', 'long', 'limit', 'humid']) {
@@ -319,6 +323,8 @@ test('every sentence is translated in every language', () => {
     collect(airEffect(advice({ effect, state: 'airing', airing: { elapsed_minutes: 3 } })));
   }
   for (const limited_by of ['temperature', 'dry_air']) collect(airLimit(advice({ limited_by }), 2));
+  collect(airMouldNote(advice({ state: 'ok', mould_level: 'high' })));
+  collect(airMoment('2026-01-10T11:59:40Z', NOW));
   collect(airLimit(advice({ state: 'air_briefly', effect: 'moistens' }), 2));
   collect(airLimit(advice({ state: 'air_briefly', outdoor_temperature: 30, temperature: 26 }), 2));
   collect(airLimit(advice({ limited_by: 'temperature' }), 1));
@@ -422,13 +428,18 @@ test('a wait says why once, in its headline', () => {
 });
 
 test('a cooling airing is cool enough, not fresh', () => {
-  const cool = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 30 } });
+  const cool = advice({ state: 'aired_enough', airing: { elapsed_minutes: 30, cooling: true } });
   assert.deepEqual(airBadge(cool, NOW), { label: 'Cool enough', tone: 'good' });
   assert.equal(airHeadline(cool, window)[0], 'The room is cool enough. You can close the window.');
   assert.deepEqual(airHeadline(cool, { has_window: false, via_names: ['Hall'] }),
     ['The room is cool enough. You can close the window in {rooms}.', { rooms: 'Hall' }]);
-  const held = advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 30, waiting_for: ['Hall'] } });
+  const held = advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, waiting_for: ['Hall'] } });
   assert.equal(airHeadline(held, window)[0], 'This room is cool enough. Keep the window open a little longer for {rooms}.');
+  // The highest need when the airing started says nothing: this airing was
+  // for fresh air, so it ends fresh, not cool.
+  const fresh = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 9 } });
+  assert.deepEqual(airBadge(fresh, NOW), { label: 'Aired enough', tone: 'good' });
+  assert.notEqual(airHeadline(fresh, window)[0], 'The room is cool enough. You can close the window.');
 });
 
 test('a held room whose sensor went quiet is not called fresh', () => {
@@ -477,10 +488,24 @@ test('an airing for humidity ends when the outdoor air stops drying the room', (
   // Routine, like the planned limit: no alarm.
   assert.deepEqual(airBadge(humid, NOW), { label: 'Time to close', tone: 'warn' });
   assert.equal(airHeadline(humid, window)[0],
-    'The air outside is now about as humid as the room, so airing longer does not dry it. Close the window.');
-  const shared = advice({ state: 'close_window', close_reason: 'humid', close_from: { room_name: 'Bathroom' } });
-  assert.deepEqual(airHeadline(shared, { ...window, route_windows: 2 }),
-    ['The air outside is now about as humid as {other}, so airing longer does not dry it. Close the windows.', { other: 'Bathroom' }]);
+    'The room is now about as humid as the air outside, so airing longer does not dry it. Close the window.');
+  // Said once: the headline already says why, so no effect line repeats it.
+  assert.equal(airEffect(advice({ state: 'close_window', close_reason: 'humid', effect: 'neutral' })), null);
+  // Humidity does not close a window another room still needs: this room is
+  // held open, and says it cannot get any drier rather than that it is fresh.
+  const held = advice({ state: 'airing', effect: 'neutral', airing: { elapsed_minutes: 12, humid: true, waiting_for: ['Bathroom'] } });
+  assert.deepEqual(airHeadline(held, window),
+    ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms: 'Bathroom' }]);
+  assert.equal(airEffect(held), null);
+});
+
+test('a high mould risk while the room is dry says where it comes from', () => {
+  assert.deepEqual(airMouldNote(advice({ state: 'ok', mould_level: 'high' })),
+    ['The mould risk comes from the damp hours of the past day. The room is dry enough now.']);
+  // Only when nothing is asked: a room asked to air says why in its reason.
+  assert.equal(airMouldNote(advice({ state: 'air', mould_level: 'high' })), null);
+  assert.equal(airMouldNote(advice({ state: 'ok', mould_level: 'raised' })), null);
+  assert.equal(airMouldNote(null), null);
 });
 
 test('the mould reason says how many hours it is based on until a day is known', () => {

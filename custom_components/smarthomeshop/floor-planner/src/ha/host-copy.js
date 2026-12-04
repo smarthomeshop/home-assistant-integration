@@ -36,6 +36,7 @@ const pageCopy = {
         changedElsewhere: 'De plattegrond is elders gewijzigd. Herlaad voordat je opnieuw opslaat.',
         checkBeforeSaving: 'Controleer de kamers, sensoren en zones voordat je opslaat.',
         skippedRooms: '{count} ongeldige ruimte(s) zijn veilig overgeslagen. De originele gegevens zijn niet gewijzigd.',
+        airNotes: 'Luchtadvies per kamer',
     },
     en: {
         saveFloorPlan: 'Save floor plan',
@@ -61,6 +62,7 @@ const pageCopy = {
         changedElsewhere: 'The floor plan changed elsewhere. Reload before saving again.',
         checkBeforeSaving: 'Check the rooms, sensors and zones before saving.',
         skippedRooms: '{count} invalid room(s) were safely skipped. Their original data was not changed.',
+        airNotes: 'Air advice per room',
     },
     de: {
         saveFloorPlan: 'Grundriss speichern',
@@ -86,6 +88,7 @@ const pageCopy = {
         changedElsewhere: 'Der Grundriss wurde an anderer Stelle geändert. Lade ihn vor dem erneuten Speichern neu.',
         checkBeforeSaving: 'Prüfe Räume, Sensoren und Zonen vor dem Speichern.',
         skippedRooms: '{count} ungültige Räume wurden sicher übersprungen. Die Originaldaten wurden nicht geändert.',
+        airNotes: 'Lüftungsempfehlung pro Raum',
     },
     fr: {
         saveFloorPlan: 'Enregistrer le plan',
@@ -111,6 +114,7 @@ const pageCopy = {
         changedElsewhere: "Le plan a été modifié ailleurs. Rechargez-le avant de l'enregistrer à nouveau.",
         checkBeforeSaving: "Vérifiez les pièces, les capteurs et les zones avant l'enregistrement.",
         skippedRooms: "{count} pièce(s) invalide(s) ont été ignorées en toute sécurité. Les données d'origine n'ont pas été modifiées.",
+        airNotes: "Conseil d'aération par pièce",
     },
     es: {
         saveFloorPlan: 'Guardar plano',
@@ -136,6 +140,7 @@ const pageCopy = {
         changedElsewhere: 'El plano se modificó en otro lugar. Vuelve a cargarlo antes de guardarlo de nuevo.',
         checkBeforeSaving: 'Comprueba las habitaciones, los sensores y las zonas antes de guardar.',
         skippedRooms: 'Se omitieron de forma segura {count} habitaciones no válidas. Sus datos originales no se modificaron.',
+        airNotes: 'Consejo de ventilación por habitación',
     },
 };
 

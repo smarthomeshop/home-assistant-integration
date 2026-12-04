@@ -339,8 +339,8 @@
       "description": "Pausa durante un tiempo las peticiones de ventilar una habitación y sus notificaciones. El consejo de cerrar una ventana abierta sigue activo. Sin habitación se aplica a todas.",
       "fields": {
         "device_id": {
-          "name": "Habitación",
-          "description": "Las habitaciones de SmartHomeShop que se silencian."
+          "name": "Habitaciones",
+          "description": "Las habitaciones de SmartHomeShop que se silencian. Elige una o varias, o ninguna para todas las habitaciones."
         },
         "room_id": {
           "name": "ID de la habitación",
@@ -357,8 +357,8 @@
       "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y se enfría, y lo rápido que suben en ella el CO2 y la humedad. Sin habitación se aplica a todas. Solo para administradores.",
       "fields": {
         "device_id": {
-          "name": "Habitación",
-          "description": "Las habitaciones de SmartHomeShop que vuelven a aprender."
+          "name": "Habitaciones",
+          "description": "Las habitaciones de SmartHomeShop que vuelven a aprender. Elige una o varias, o ninguna para todas las habitaciones."
         },
         "room_id": {
           "name": "ID de la habitación",

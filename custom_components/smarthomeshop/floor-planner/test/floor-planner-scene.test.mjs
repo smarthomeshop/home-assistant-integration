@@ -227,3 +227,23 @@ test('zones that belong to a removed radar go with it, also in the older spellin
     assert.deepEqual(removeZonesOwnedBySensor(zones, 'a').map(zone => zone.id), ['shared', 'other']);
     assert.deepEqual(removeOrphanedSensorZones(zones, new Set(['b'])).map(zone => zone.id), ['shared', 'other']);
 });
+
+
+test('a note too long for even its short form in the smallest room says only the action', () => {
+    const toilet = { ...room, name: 'Badkamer', width: 1.8, depth: 2.6 };
+    const note = { text: 'Trocknet nicht mehr, für Slaapkamer offen lassen', short: 'Für Slaapkamer offen lassen', tiny: 'Offen lassen', tone: 'active' };
+    const shown = size => [...paintSpace(plan({ furniture: [], rooms: [toilet] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', note]]), noteSize: size }).markup
+        .matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line);
+    // In 3D, shown larger on a small screen: the name, then the action on one line.
+    assert.deepEqual(shown(.3), ['Badkamer', 'Offen lassen']);
+    // Larger still, the action alone in the middle of the room, not a column of words.
+    assert.deepEqual(shown(.4), ['Offen', 'lassen']);
+    // At the usual size the short form still fits, with what it is for.
+    assert.deepEqual(shown(.243), ['Badkamer', 'Für Slaapkamer', 'offen lassen']);
+    // On the flat plan as well, rather than a column of single words.
+    const flat = paintPlan(plan({ furniture: [], rooms: [toilet] }), false, null, new Intl.NumberFormat('de'), null, { roomNotes: new Map([['room', note]]), noteSize: .4 });
+    assert.deepEqual([...flat.matchAll(/<tspan x="0"[^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line), ['Offen', 'lassen']);
+    // With room enough the whole line stays.
+    const roomy = paintSpace(plan({ furniture: [], rooms: [{ ...toilet, width: 4.5, depth: 4 }] }), defaultSpaceCamera, null, { roomNotes: new Map([['room', note]]), noteSize: .243 }).markup;
+    assert.match(roomy, /Trocknet nicht mehr/);
+});

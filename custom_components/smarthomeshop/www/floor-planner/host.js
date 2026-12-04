@@ -1661,7 +1661,8 @@ var pageCopy = {
     sensorStatusUnknown: "Sensorstatus onbekend",
     changedElsewhere: "De plattegrond is elders gewijzigd. Herlaad voordat je opnieuw opslaat.",
     checkBeforeSaving: "Controleer de kamers, sensoren en zones voordat je opslaat.",
-    skippedRooms: "{count} ongeldige ruimte(s) zijn veilig overgeslagen. De originele gegevens zijn niet gewijzigd."
+    skippedRooms: "{count} ongeldige ruimte(s) zijn veilig overgeslagen. De originele gegevens zijn niet gewijzigd.",
+    airNotes: "Luchtadvies per kamer"
   },
   en: {
     saveFloorPlan: "Save floor plan",
@@ -1686,7 +1687,8 @@ var pageCopy = {
     sensorStatusUnknown: "Sensor status unknown",
     changedElsewhere: "The floor plan changed elsewhere. Reload before saving again.",
     checkBeforeSaving: "Check the rooms, sensors and zones before saving.",
-    skippedRooms: "{count} invalid room(s) were safely skipped. Their original data was not changed."
+    skippedRooms: "{count} invalid room(s) were safely skipped. Their original data was not changed.",
+    airNotes: "Air advice per room"
   },
   de: {
     saveFloorPlan: "Grundriss speichern",
@@ -1711,7 +1713,8 @@ var pageCopy = {
     sensorStatusUnknown: "Sensorstatus unbekannt",
     changedElsewhere: "Der Grundriss wurde an anderer Stelle geändert. Lade ihn vor dem erneuten Speichern neu.",
     checkBeforeSaving: "Prüfe Räume, Sensoren und Zonen vor dem Speichern.",
-    skippedRooms: "{count} ungültige Räume wurden sicher übersprungen. Die Originaldaten wurden nicht geändert."
+    skippedRooms: "{count} ungültige Räume wurden sicher übersprungen. Die Originaldaten wurden nicht geändert.",
+    airNotes: "Lüftungsempfehlung pro Raum"
   },
   fr: {
     saveFloorPlan: "Enregistrer le plan",
@@ -1736,7 +1739,8 @@ var pageCopy = {
     sensorStatusUnknown: "État du capteur inconnu",
     changedElsewhere: "Le plan a été modifié ailleurs. Rechargez-le avant de l'enregistrer à nouveau.",
     checkBeforeSaving: "Vérifiez les pièces, les capteurs et les zones avant l'enregistrement.",
-    skippedRooms: "{count} pièce(s) invalide(s) ont été ignorées en toute sécurité. Les données d'origine n'ont pas été modifiées."
+    skippedRooms: "{count} pièce(s) invalide(s) ont été ignorées en toute sécurité. Les données d'origine n'ont pas été modifiées.",
+    airNotes: "Conseil d'aération par pièce"
   },
   es: {
     saveFloorPlan: "Guardar plano",
@@ -1761,7 +1765,8 @@ var pageCopy = {
     sensorStatusUnknown: "Estado del sensor desconocido",
     changedElsewhere: "El plano se modificó en otro lugar. Vuelve a cargarlo antes de guardarlo de nuevo.",
     checkBeforeSaving: "Comprueba las habitaciones, los sensores y las zonas antes de guardar.",
-    skippedRooms: "Se omitieron de forma segura {count} habitaciones no válidas. Sus datos originales no se modificaron."
+    skippedRooms: "Se omitieron de forma segura {count} habitaciones no válidas. Sus datos originales no se modificaron.",
+    airNotes: "Consejo de ventilación por habitación"
   }
 };
 var pageText = (language) => pageCopy[language] ?? pageCopy.en;
@@ -2220,7 +2225,13 @@ var airCopy = {
     coolVia: "Koel genoeg, raam in {rooms} dichtdoen",
     coolViaMany: "Koel genoeg, ramen in {rooms} dichtdoen",
     warm: "Warmt op, over {minutes} min weer luchten",
-    warmOpen: "Warmt op na het luchten"
+    warmOpen: "Warmt op na het luchten",
+    heldHumid: "Droogt niet verder, open laten voor {rooms}",
+    briefOpen: "Kort luchten",
+    keepIt: "Raam open laten",
+    airingNow: "Aan het luchten",
+    warming: "Warmt op",
+    keepFor: "Open laten voor {rooms}"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -2261,7 +2272,13 @@ var airCopy = {
     coolVia: "Cool enough, close the window in {rooms}",
     coolViaMany: "Cool enough, close the windows in {rooms}",
     warm: "Warming up, air again in {minutes} min",
-    warmOpen: "Warming up after airing"
+    warmOpen: "Warming up after airing",
+    heldHumid: "No longer drying, keep open for {rooms}",
+    briefOpen: "Air briefly",
+    keepIt: "Keep it open",
+    airingNow: "Airing",
+    warming: "Warming up",
+    keepFor: "Keep open for {rooms}"
   },
   de: {
     humid: "Trocknet nicht mehr, Fenster schließen",
@@ -2302,7 +2319,13 @@ var airCopy = {
     coolVia: "Kühl genug, Fenster in {rooms} schließen",
     coolViaMany: "Kühl genug, Fenster in {rooms} schließen",
     warm: "Wärmt auf, in {minutes} Min. wieder lüften",
-    warmOpen: "Wärmt nach dem Lüften auf"
+    warmOpen: "Wärmt nach dem Lüften auf",
+    heldHumid: "Trocknet nicht mehr, für {rooms} offen lassen",
+    briefOpen: "Kurz lüften",
+    keepIt: "Offen lassen",
+    airingNow: "Wird gelüftet",
+    warming: "Wärmt auf",
+    keepFor: "Für {rooms} offen lassen"
   },
   fr: {
     humid: "N'assèche plus, fermez la fenêtre",
@@ -2343,7 +2366,13 @@ var airCopy = {
     coolVia: "Assez frais, fermez la fenêtre dans {rooms}",
     coolViaMany: "Assez frais, fermez les fenêtres dans {rooms}",
     warm: "Se réchauffe, aérez de nouveau dans {minutes} min",
-    warmOpen: "Se réchauffe après l'aération"
+    warmOpen: "Se réchauffe après l'aération",
+    heldHumid: "N'assèche plus, laissez ouvert pour {rooms}",
+    briefOpen: "Aérez brièvement",
+    keepIt: "Laissez ouvert",
+    airingNow: "Aération",
+    warming: "Se réchauffe",
+    keepFor: "Laissez ouvert pour {rooms}"
   },
   es: {
     humid: "Ya no seca, cierra la ventana",
@@ -2384,60 +2413,124 @@ var airCopy = {
     coolVia: "Ya hace fresco, cierra la ventana en {rooms}",
     coolViaMany: "Ya hace fresco, cierra las ventanas en {rooms}",
     warm: "Calentándose, ventila de nuevo en {minutes} min",
-    warmOpen: "Calentándose tras ventilar"
+    warmOpen: "Calentándose tras ventilar",
+    heldHumid: "Ya no seca, déjala abierta para {rooms}",
+    briefOpen: "Ventila brevemente",
+    keepIt: "Déjala abierta",
+    airingNow: "Ventilando",
+    warming: "Calentándose",
+    keepFor: "Déjala abierta para {rooms}"
   }
 };
 var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
 var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+var shortOf = {
+  air: "airOpen",
+  brief: "briefOpen",
+  via: "viaOpen",
+  more: "keepIt",
+  airing: "airingNow",
+  airingOpen: "airingNow",
+  warm: "warming",
+  held: "keepFor",
+  heldTime: "keepFor",
+  heldCool: "keepFor",
+  heldHumid: "keepFor",
+  humid: "close",
+  humidMany: "closeMany",
+  enoughVia: "closeVia",
+  timeToCloseVia: "closeVia",
+  timeUpVia: "closeVia",
+  coolVia: "closeVia",
+  humidVia: "closeVia",
+  enoughViaMany: "closeViaMany",
+  timeToCloseViaMany: "closeViaMany",
+  timeUpViaMany: "closeViaMany",
+  coolViaMany: "closeViaMany",
+  humidViaMany: "closeViaMany"
+};
+var tinyOf = {
+  via: "airOpen",
+  viaOpen: "airOpen",
+  laterVia: "later",
+  held: "keepIt",
+  heldTime: "keepIt",
+  heldCool: "keepIt",
+  heldHumid: "keepIt",
+  closeVia: "close",
+  enoughVia: "close",
+  timeToCloseVia: "close",
+  timeUpVia: "close",
+  coolVia: "close",
+  humidVia: "close",
+  closeViaMany: "closeMany",
+  enoughViaMany: "closeMany",
+  timeToCloseViaMany: "closeMany",
+  timeUpViaMany: "closeMany",
+  coolViaMany: "closeMany",
+  humidViaMany: "closeMany"
+};
 function roomNote(advice, plan, text, now) {
   if (!advice) return null;
   const airing = advice.airing;
   const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
   const many = (plan?.route_windows ?? 1) > 1 ? "Many" : "";
-  const note = (template2, tone, values = {}) => {
-    const cut = template2.indexOf(", ");
-    return cut > 0 ? { text: fill(template2, values), tone, short: fill(template2.slice(0, cut), values) } : { text: fill(template2, values), tone };
+  const note = (key, tone, values = {}) => {
+    const form = (name) => name ? fill(text[name], values) : "";
+    const result = { text: fill(text[key], values), tone };
+    const short = form(shortOf[key]);
+    if (short && short.length < result.text.length) result.short = short;
+    const tiny = form(tinyOf[key]);
+    if (tiny && tiny.length < (result.short ?? result.text).length) result.tiny = tiny;
+    return result;
   };
-  const closeNote = (own, through, tone) => rooms ? note(text[through + many], tone, { rooms }) : note(own, tone);
+  const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
   switch (advice.state) {
     case "air":
     case "air_briefly": {
       const later = advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null;
-      if (later && !plan?.route_missing) return rooms ? note(text.laterVia, "info", { rooms }) : note(text.later, "info");
+      if (later && !plan?.route_missing) return rooms ? note("laterVia", "info", { rooms }) : note("later", "info");
       if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
       const tone = advice.state === "air" ? "urgent" : "warn";
-      if (plan?.route_missing) return note(text.noWindow, tone);
-      if (rooms) return note(advice.minutes == null ? text.viaOpen : text.via, tone, { rooms, minutes: advice.minutes });
-      if (advice.minutes == null) return note(text.airOpen, tone);
-      return note(advice.state === "air" ? text.air : text.brief, tone, { minutes: advice.minutes });
+      if (plan?.route_missing) return note("noWindow", tone);
+      if (rooms) return note(advice.minutes == null ? "viaOpen" : "via", tone, { rooms, minutes: advice.minutes });
+      if (advice.minutes == null) return note("airOpen", tone);
+      return note(advice.state === "air" ? "air" : "brief", tone, { minutes: advice.minutes });
     }
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
-        const held = airing.unmeasured || airing.timed ? text.heldTime : advice.airing_reason === "cooling" ? text.heldCool : text.held;
+        const held = airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: airing.waiting_for.join(", ") });
       }
-      if (airing?.extended) return note(text.more, "active");
-      return airing?.planned_minutes ? note(text.airing, "active", { elapsed, planned: airing.planned_minutes }) : note(text.airingOpen, "active", { elapsed });
+      if (airing?.extended) return note("more", "active");
+      return airing?.planned_minutes ? note("airing", "active", { elapsed, planned: airing.planned_minutes }) : note("airingOpen", "active", { elapsed });
     }
     case "aired_enough":
-      if (airing?.unmeasured || airing?.timed) return closeNote(text.timeUp, "timeUpVia", "info");
-      if (advice.airing_reason === "cooling") return closeNote(text.cool, "coolVia", "good");
-      return closeNote(text.enough, "enoughVia", "good");
+      if (airing?.unmeasured || airing?.timed) return closeNote("timeUp", "timeUpVia", "info");
+      if (airing?.cooling) return closeNote("cool", "coolVia", "good");
+      return closeNote("enough", "enoughVia", "good");
     case "close_window":
-      if (advice.close_reason === "limit") return closeNote(text.timeToClose, "timeToCloseVia", "warn");
-      if (advice.close_reason === "humid") return closeNote(many ? text.humidMany : text.humid, "humidVia", "warn");
-      return closeNote(many ? text.closeMany : text.close, "closeVia", "urgent");
+      if (advice.close_reason === "limit") return closeNote("timeToClose", "timeToCloseVia", "warn");
+      if (advice.close_reason === "humid") return closeNote(many ? "humidMany" : "humid", "humidVia", "warn");
+      return closeNote(many ? "closeMany" : "close", "closeVia", "urgent");
     case "keep_closed":
-      return note(text.keepClosed, "info");
+      return note("keepClosed", "info");
     case "wait":
-      return note(advice.outdoor_humidity_assumed ? text.waitUnknown : text.wait, "info");
+      return note(advice.outdoor_humidity_assumed ? "waitUnknown" : "wait", "info");
     case "warming_up":
-      return advice.warm_up_minutes ? note(text.warm, "info", { minutes: advice.warm_up_minutes }) : note(text.warmOpen, "info");
+      return advice.warm_up_minutes ? note("warm", "info", { minutes: advice.warm_up_minutes }) : note("warmOpen", "info");
     default:
       return null;
   }
+}
+function airNotesSpoken(rooms, notes) {
+  if (!notes) return [];
+  return (rooms ?? []).flatMap((room) => {
+    const text = notes[room.haRoom ?? room.id]?.text;
+    return text ? [room.name ? `${room.name}: ${text}` : text] : [];
+  });
 }
 function airRoomNotes(overview, language, now = Date.now()) {
   if (!overview?.settings?.enabled || overview.available === false) return {};
@@ -2465,7 +2558,9 @@ var template = `<style>
     .fp-ha-actions button, .fp-ha-actions .detections { display:none; }
     iframe { display:block; border:0; width:100%; flex:1; min-height:0; background:var(--primary-background-color,#f4f6f8); }
     [hidden] { display:none; }
+    .fp-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 </style><div class="fp-ha-actions"><div class="fp-ha-status"><p class="detections" role="status"></p><p class="save-status" role="status"></p></div>
+    <ul class="fp-visually-hidden air-notes" hidden></ul>
     <button class="secondary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><path d="m10 10 5-5"/></svg><span></span></button>
     <button class="save" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 3h10l3 3v11H3V3zm2 0v5h7V3m-7 14v-5h8v5"/></svg><span></span></button>
 </div>`;
@@ -2484,6 +2579,7 @@ var FloorPlannerPage = class extends HTMLElement {
   #radarButton;
   #saveStatus;
   #detections;
+  #notesList;
   #frame;
   // The language the editor in the frame was opened in.
   #frameLanguage;
@@ -2570,6 +2666,7 @@ var FloorPlannerPage = class extends HTMLElement {
       this.#radarButton = this.shadowRoot.querySelector(".secondary");
       this.#saveStatus = this.shadowRoot.querySelector(".save-status");
       this.#detections = this.shadowRoot.querySelector(".detections");
+      this.#notesList = this.shadowRoot.querySelector(".air-notes");
       this.#saveButton.addEventListener("click", () => void this.#save());
       this.#radarButton.setAttribute("aria-haspopup", "dialog");
       this.#radarButton.addEventListener("click", () => this.dispatchEvent(new CustomEvent("open-radar-tools", {
@@ -2869,6 +2966,19 @@ var FloorPlannerPage = class extends HTMLElement {
     if (same2(this.#sentNotes, notes)) return;
     this.#sentNotes = notes;
     this.#editor.setRoomNotes(notes);
+    this.#renderNotesList(notes);
+  }
+  // The notes drawn into the plan, as a list a screen reader can read: one
+  // line per room shown, with its name.
+  #renderNotesList(notes) {
+    const list2 = this.#notesList;
+    if (!list2) return;
+    const project = this.#saved ? withoutHiddenRooms(this.#saved) : null;
+    const rooms = project ? (project.floors?.map((floor) => floor.plan) ?? [project]).flatMap((plan) => plan?.rooms ?? []) : [];
+    const lines = airNotesSpoken(rooms, notes);
+    list2.hidden = !lines.length;
+    list2.setAttribute("aria-label", this.#text.airNotes);
+    list2.replaceChildren(...lines.map((line) => Object.assign(list2.ownerDocument.createElement("li"), { textContent: line })));
   }
   // The people on the plan and the detection line under it.
   #renderLive() {

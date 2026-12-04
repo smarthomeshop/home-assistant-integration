@@ -431,8 +431,42 @@ def test_a_reading_that_drops_out_is_said_on_the_airing():
     room.step(window_open=True)
     room.step(co2=1300.0)
     assert room.result["airing"]["unmeasured"] is False
+    # One missed reading: the last one stands in, still a measurement.
     room.step(co2=None)
+    assert room.result["airing"]["unmeasured"] is False
+    # Gone for longer: only the clock is left.
+    room.step(11, co2=None)
     assert room.result["airing"]["unmeasured"] is True
+
+
+def test_a_missed_temperature_reading_does_not_hand_an_airing_to_the_clock():
+    # A warm evening, aired to cool down: the thermometer decides the end.
+    evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=27.0, co2=600.0, outdoor=evening, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(5, temperature=26.0)
+    # One reading missing: the room looks the same, and is not called done.
+    room.step(temperature=None)
+    assert room.result["temperature"] == 26.0
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["unmeasured"] is False
+    assert room.result["airing"]["cooling"] is True
+    # Missing for longer: not held any more.
+    room.step(11, temperature=None)
+    assert room.result["temperature"] is None
+
+
+def test_a_paused_room_sends_its_event_once_the_pause_ends():
+    room = Room(co2=600.0)
+    room.step()
+    room.state["snoozed_until"] = (room.now + timedelta(hours=1)).isoformat()
+    # The room starts asking during the pause: no event for automations.
+    assert "airing_recommended" not in room.step(co2=1500.0)
+    assert "airing_recommended" not in room.step()
+    # The pause ends while it still asks: now the event comes, once.
+    assert "airing_recommended" in room.step(61)
+    assert "airing_recommended" not in room.step()
 
 
 def test_a_long_airing_is_learned_up_to_the_moment_it_was_enough():

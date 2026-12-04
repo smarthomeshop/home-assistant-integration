@@ -1284,9 +1284,10 @@ function paintPlan(plan2, showCoverage2, selected2, number4, focus = null, { mea
     const noteWidth = (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - 0.4;
     let lines = note?.text ? noteLines(note.text, noteWidth, noteSize) : [];
     const tall3 = (count) => !label && (1.2 + count * 0.22) * noteSize / 0.17 > room.depth - 0.25;
-    if (note?.short && (tall3(lines.length) || lines.length > 3)) {
-      const brief = noteLines(note.short, noteWidth, noteSize);
-      if (brief.length < lines.length) lines = brief;
+    for (const brief of [note?.short, note?.tiny]) {
+      if (!brief || !(tall3(lines.length) || lines.length > 3)) continue;
+      const shorter = noteLines(brief, noteWidth, noteSize);
+      if (shorter.length < lines.length) lines = shorter;
     }
     const noteText = (y) => !lines.length ? "" : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(lines[0])}</text>` : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${lines.map((line, index) => `<tspan x="0" dy="${index ? "1.2em" : "0"}">${escapeText(line)}</tspan>`).join("")}</text>`;
     const name = room.name.length > 24 && label ? room.name.slice(0, 23) + "..." : room.name;
@@ -2552,7 +2553,7 @@ function paintSpace(plan2, camera3, selected2, {
       return { named: named3, bare, x: x2, y: y2, title: title2, lines: lines2, over, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
-    const texts = note.short ? [note.text, note.short] : [note.text];
+    const texts = [note.text, note.short, note.tiny].filter(Boolean);
     const candidates = [
       ...texts.map((text2) => spots.map((named3) => arrange(named3, text2))),
       ...big ? [] : texts.map((text2) => [arrange(false, text2, true)])

@@ -209,6 +209,7 @@ test('every line that names rooms has a form for more windows', () => {
         assert.match(text.held, /\{rooms\}/);
         assert.match(text.heldTime, /\{rooms\}/);
         assert.match(text.heldCool, /\{rooms\}/);
+        assert.match(text.heldHumid, /\{rooms\}/);
         assert.match(text.laterVia, /\{rooms\}/);
         assert.match(text.warm, /\{minutes\}/);
         assert.ok(text.humid && text.humidMany, `${language}.humid`);
@@ -260,18 +261,23 @@ test('an airing the outdoor air no longer dries is closed without alarm', () => 
 test('a held room says only what is known about its own air', () => {
     const notes = airRoomNotes(overview({
         clock: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, unmeasured: true, waiting_for: ['Bathroom'] } }),
-        cool: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 30, waiting_for: ['Bathroom'] } }),
+        cool: advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, waiting_for: ['Bathroom'] } }),
         timed: advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, timed: true, waiting_for: ['Bathroom'] } }),
+        dry: advice({ state: 'airing', airing: { elapsed_minutes: 12, planned_minutes: 10, humid: true, waiting_for: ['Bathroom'] } }),
+        // The highest need at the start says nothing: the airing itself was for fresh air.
+        fresh: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 9, waiting_for: ['Bathroom'] } }),
     }), 'es', NOW);
     assert.deepEqual(notes, {
         clock: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
         timed: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
         cool: { text: 'Ya hace fresco, déjala abierta para Bathroom', tone: 'active' },
+        dry: { text: 'Ya no seca, déjala abierta para Bathroom', tone: 'active' },
+        fresh: { text: 'Fresco, déjala abierta para Bathroom', tone: 'active' },
     });
 });
 
 test('a cooling airing ends cool enough', () => {
-    const cool = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 30 } });
+    const cool = advice({ state: 'aired_enough', airing: { elapsed_minutes: 30, cooling: true } });
     const notes = airRoomNotes(planned({ own: cool, via: cool, many: cool }, {
         own: { has_window: true, via_names: [], route_windows: 1 },
         via: { has_window: false, via_names: ['Kitchen'], route_windows: 1 },
@@ -282,6 +288,9 @@ test('a cooling airing ends cool enough', () => {
         via: { text: 'Koel genoeg, raam in Kitchen dichtdoen', tone: 'good' },
         many: { text: 'Koel genoeg, ramen in Kitchen dichtdoen', tone: 'good' },
     });
+    // An airing for fresh air on a warm day ends aired enough, not cool enough.
+    const fresh = advice({ state: 'aired_enough', airing_reason: 'cooling', airing: { elapsed_minutes: 9 } });
+    assert.deepEqual(airRoomNotes(overview({ a: fresh }), 'nl', NOW), { a: { text: 'Genoeg gelucht', tone: 'good' } });
 });
 
 test('the notes drawn on the map are also there as text', () => {
@@ -309,9 +318,42 @@ test('a long line has a short form that keeps what to do', () => {
     }), 'fr', NOW);
     // The rooms stay whole, even though their names are joined with a comma.
     assert.equal(notes.via.short, 'Aérez par Kitchen, Hall');
-    assert.equal(notes.humid.short, "N'assèche plus");
-    assert.ok(notes.held.text.startsWith(notes.held.short));
+    // What to do, not only what is going on.
+    assert.equal(notes.humid.short, 'Fermez la fenêtre');
+    assert.equal(notes.held.short, 'Laissez ouvert pour Bathroom');
     assert.equal(notes.plain.short, undefined);
+    // In the smallest rooms only the action is left.
+    assert.equal(notes.via.tiny, 'Aérez maintenant');
+    assert.equal(notes.held.tiny, 'Laissez ouvert');
+    assert.equal(notes.humid.tiny, undefined);
+    // Every short form in every language says what to do, and is shorter.
+    const rooms = { has_window: false, via_names: ['Kitchen'], route_windows: 1 };
+    const own = { has_window: true, via_names: [], route_windows: 1 };
+    const states = {
+        air: [advice({ state: 'air', recommended: true, minutes: 6 }), own],
+        brief: [advice({ state: 'air_briefly', recommended: true, minutes: 3 }), own],
+        more: [advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 6, extended: true } }), own],
+        held: [advice({ state: 'airing', airing: { elapsed_minutes: 9, humid: true, waiting_for: ['Bathroom'] } }), own],
+        humid: [advice({ state: 'close_window', close_reason: 'humid' }), own],
+        enough: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9 } }), rooms],
+        warm: [advice({ state: 'warming_up', warm_up_minutes: 12 }), own],
+    };
+    const actions = {
+        en: /^(Air|Keep|Close|Warming)/, nl: /(luchten|laten|dichtdoen|Warmt)/, de: /(lüften|lassen|schließen|Wärmt)/,
+        fr: /^(Aérez|Laissez|Fermez|Se réchauffe)/, es: /^(Ventila|Déjala|Cierra|Calentándose)/,
+    };
+    for (const language of Object.keys(actions)) {
+        const shown = roomNotesWithShort(planned(Object.fromEntries(Object.entries(states).map(([key, [room]]) => [key, room])),
+            Object.fromEntries(Object.entries(states).map(([key, [, plan]]) => [key, plan]))), language, NOW);
+        for (const [key, note] of Object.entries(shown)) {
+            assert.ok(note.short && note.short.length < note.text.length, `${language}.${key}: ${note.text}`);
+            assert.match(note.short, actions[language], `${language}.${key}: ${note.short}`);
+            if (note.tiny) {
+                assert.ok(note.tiny.length < note.short.length, `${language}.${key}: ${note.tiny}`);
+                assert.match(note.tiny, actions[language], `${language}.${key}: ${note.tiny}`);
+            }
+        }
+    }
     for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
         for (const note of Object.values(roomNotesWithShort(planned({ a: advice({ state: 'air', need: 70, recommended: true, minutes: 6 }) }, { a: { has_window: false, via_names: ['Kitchen'], route_windows: 1 } }), language, NOW))) {
             assert.ok(note.short && note.text.startsWith(note.short) && note.short.length < note.text.length, `${language}: ${note.text}`);

@@ -339,8 +339,8 @@
       "description": "Pauzeert de verzoeken om een kamer te luchten en de meldingen daarvan een tijdje. Advies om een open raam dicht te doen blijft actief. Zonder kamer geldt het voor elke kamer.",
       "fields": {
         "device_id": {
-          "name": "Kamer",
-          "description": "De SmartHomeShop-kamers die stil moeten blijven."
+          "name": "Kamers",
+          "description": "De SmartHomeShop-kamers die stil moeten blijven. Kies er een of meer, of geen voor alle kamers."
         },
         "room_id": {
           "name": "Kamer-ID",
@@ -357,8 +357,8 @@
       "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht ververst en afkoelt, en hoe snel CO2 en vocht er oplopen. Zonder kamer geldt het voor elke kamer. Alleen voor beheerders.",
       "fields": {
         "device_id": {
-          "name": "Kamer",
-          "description": "De SmartHomeShop-kamers die opnieuw gaan leren."
+          "name": "Kamers",
+          "description": "De SmartHomeShop-kamers die opnieuw gaan leren. Kies er een of meer, of geen voor alle kamers."
         },
         "room_id": {
           "name": "Kamer-ID",

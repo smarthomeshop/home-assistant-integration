@@ -1301,3 +1301,34 @@ def test_phones_are_named_as_in_the_app():
     hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda domain: entries if domain == "mobile_app" else []))
     assert phone_names(hass) == {"mobile_app_pixel_8": "Pixel 8", "mobile_app_ipad_van_anna": "iPad van Anna"}
 
+
+def test_a_room_held_open_after_drying_says_so_and_gets_no_close_event():
+    data, runtime = _shared("airing", "close_window")
+    data["bathroom"]["close_reason"] = "humid"
+    runtime["bathroom"]["session"] = {"started": "2026-01-10T12:00:00+00:00", "close_sent": True}
+    air_runtime._share_windows(data, runtime)
+    # Not fresh and done: as dry as it gets, held for the bedroom.
+    assert data["bathroom"]["airing"]["humid"] is True
+    # The close it would have had is not sent while it is held open.
+    events = [{"type": "close_window", "close_reason": "humid"}]
+    assert air_runtime._shown_events(data["bathroom"], runtime["bathroom"], events) == []
+    assert runtime["bathroom"]["session"]["close_sent"] is False
+    # A room held open for being done is not called humid.
+    data, runtime = _shared("aired_enough", "airing")
+    air_runtime._share_windows(data, runtime)
+    assert data["bedroom"]["airing"]["humid"] is False
+
+
+def test_one_request_for_two_rooms_asks_for_the_longer_time_and_counts_for_both(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0)
+    data = _update(coordinator)
+    assert data["bathroom"]["recommended"] is True
+    assert data["bedroom"]["recommended"] is True
+    longest = max(data["bathroom"]["minutes"], data["bedroom"]["minutes"])
+    assert data["bathroom"]["minutes"] > data["bedroom"]["minutes"]
+    titles = [call[2]["title"] for call in coordinator.hass.calls]
+    assert titles == ["Bedroom: time to air"]
+    # The window stays open until the bathroom has had enough too.
+    assert f"{longest} minutes" in coordinator.hass.calls[0][2]["message"]
+    # The bathroom heard it: it does not send its own right after.
+    assert coordinator._runtime["bathroom"]["notified"]["recommend"]

@@ -64,7 +64,8 @@ DAY_HUMIDITY_MINUTES = 24 * 60.0
 # Readings further apart than this count as a gap: the time in between is not
 # a time the room was measured, for the day average and for its hours.
 DAY_HUMIDITY_GAP_MINUTES = 15.0
-# A CO2 sensor that misses a reading or two: its last value stands this long.
+# A sensor that misses a reading or two: its last value stands this long, for
+# CO2 as well as for temperature and humidity.
 CO2_HOLD_MINUTES = 10.0
 # Build-up is learned over stretches of about an hour.
 BUILD_UP_HOURS = 1.0
@@ -80,6 +81,8 @@ def default_room_state() -> dict[str, Any]:
         "presence_minutes": 0.0,
         "estimated_co2": None,
         "co2_seen": None,
+        # The last temperature and humidity, standing in for a missed reading.
+        "held": {},
         "today": None,
         "airings_today": 0,
         "minutes_today": 0.0,
@@ -89,6 +92,11 @@ def default_room_state() -> dict[str, Any]:
         "build_up": None,
         "rebound_until": None,
         "recommended_since": None,
+        # The `airing_recommended` event went out for this request: not
+        # during a pause, so an automation does not act on a paused room.
+        "recommended_sent": False,
+        # The last advice was the hint to air once it is cooler outside.
+        "cool_hint": False,
         "detect_after": None,
         "warm_up": None,
         "day_humidity": None,
@@ -119,6 +127,13 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["day_humidity"] = None
     if not isinstance(state["co2_seen"], dict):
         state["co2_seen"] = None
+    if not isinstance(state["held"], dict):
+        state["held"] = {}
+    if "recommended_sent" not in raw:
+        # Stored before this was kept: a request that was running had its event.
+        state["recommended_sent"] = state["recommended_since"] is not None
+    state["recommended_sent"] = bool(state["recommended_sent"])
+    state["cool_hint"] = bool(state["cool_hint"])
     estimate = raw.get("estimated_co2")
     state["estimated_co2"] = (
         float(estimate) if _is_number(estimate) and estimate >= 300 else None
@@ -221,6 +236,11 @@ def step_room(
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
     _roll_day(state, local_date)
+    # A missed temperature or humidity reading stands in for a few minutes,
+    # like a missed CO2 reading: an airing is not handed to the clock, and the
+    # room does not look different for a moment.
+    temperature = _hold_reading(state, "temperature", temperature, now)
+    humidity = _hold_reading(state, "humidity", humidity, now)
 
     volume = volume or DEFAULT_ROOM_VOLUME_M3
     opening = opening or DEFAULT_OPENING
@@ -313,6 +333,7 @@ def step_room(
         humidity=humidity,
         co2=effective_co2,
         co2_estimated=co2 is None and effective_co2 is not None,
+        co2_held=co2_held,
         outdoor_temperature=outdoor_temperature,
         outdoor_mean_temperature=outdoor.get("mean_temperature"),
         outdoor_humidity=outdoor_humidity,
@@ -323,7 +344,14 @@ def step_room(
         day_hours=day_hours,
     )
     advice = evaluate(
-        conditions, model, limits, was_recommended=state["recommended_since"] is not None
+        conditions,
+        model,
+        limits,
+        was_recommended=state["recommended_since"] is not None,
+        was_hinting=state["cool_hint"],
+    )
+    state["cool_hint"] = (
+        advice.state == "air" and advice.reason == "cooling" and not advice.recommended
     )
 
     minute = now.timestamp() / 60
@@ -360,6 +388,9 @@ def step_room(
                 ),
                 model,
                 limits,
+                # The same steady threshold as the advice itself, so a
+                # cooling request stays a cooling airing.
+                was_recommended=state["recommended_since"] is not None,
             )
         session = {
             "started": started.isoformat(),
@@ -489,6 +520,9 @@ def step_room(
             "cooled": progress["cooled"],
             "unmeasured": progress["unmeasured"],
             "timed": progress["timed"],
+            # Aired to cool the room: "cool enough" is about this, not about
+            # which need was highest when it started.
+            "cooling": bool(session.get("cooling")),
         }
 
     snoozed_until = _parse(state["snoozed_until"])
@@ -508,9 +542,14 @@ def step_room(
     if recommended:
         if state["recommended_since"] is None:
             state["recommended_since"] = now.isoformat()
+        if not snoozed and not state["recommended_sent"]:
+            # Not during a pause: the event comes when the pause ends and
+            # the room still asks.
+            state["recommended_sent"] = True
             events.append({"type": "airing_recommended"})
     else:
         state["recommended_since"] = None
+        state["recommended_sent"] = False
 
     _learn_build_up(state, now, step, co2, indoor_absolute, occupied, session)
 
@@ -744,6 +783,22 @@ def _day_humidity(
         observed = min(DAY_HUMIDITY_MINUTES, observed + step)
     state["day_humidity"] = {"value": value, "at": now.isoformat(), "observed": round(observed, 2)}
     return value, observed / 60
+
+
+def _hold_reading(
+    state: dict[str, Any], key: str, value: float | None, now: datetime
+) -> float | None:
+    """Return a reading, or for a few minutes the last one while it is missing."""
+    held = state["held"]
+    if value is not None:
+        held[key] = {"value": value, "at": now.isoformat()}
+        return value
+    seen = held.get(key)
+    if isinstance(seen, dict) and _is_number(seen.get("value")):
+        at = _parse(seen.get("at"))
+        if at is not None and 0 <= (now - at).total_seconds() <= CO2_HOLD_MINUTES * 60:
+            return float(seen["value"])
+    return None
 
 
 def _detection_paused(state: dict[str, Any], now: datetime) -> bool:
