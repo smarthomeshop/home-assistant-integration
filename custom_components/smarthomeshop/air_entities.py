@@ -37,7 +37,12 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # "unknown" is how Home Assistant itself shows a sensor without a value.
 # "airing_time_over" is only shown here: the clock ended an airing whose
 # sensors went quiet, so nobody knows the air is fresh.
-ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + ["airing_time_over"]
+# Shown as states of their own, so the entity says what the panel says.
+ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
+    "airing_time_over",
+    "cool_enough",
+    "air_when_cooler",
+]
 MOULD_OPTIONS = ["low", "raised", "high"]
 
 
@@ -47,6 +52,11 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
         return None
     if state == "aired_enough" and (advice.get("airing") or {}).get("unmeasured"):
         return "airing_time_over"
+    if state == "aired_enough" and advice.get("airing_reason") == "cooling":
+        return "cool_enough"
+    if state == "air" and advice.get("reason") == "cooling" and not advice.get("recommended"):
+        # To cool down while the outdoor temperature is unknown: a hint.
+        return "air_when_cooler"
     return state
 
 

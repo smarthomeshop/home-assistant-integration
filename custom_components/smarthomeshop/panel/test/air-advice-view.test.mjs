@@ -282,7 +282,7 @@ test('every sentence is translated in every language', () => {
       for (const warm_up_minutes of [null, 1, 12]) collect(airHeadline(advice({ state, warm_up_minutes }), route));
       collect(airHeadline(advice({ state, outdoor_humidity_assumed: true }), route));
       sources.add(airBadge(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), NOW).label);
-      for (const close_reason of ['cooled', 'heat', 'long', 'limit']) {
+      for (const close_reason of ['cooled', 'heat', 'long', 'limit', 'humid']) {
         collect(airHeadline(advice({ state, close_reason }), route));
         collect(airHeadline(advice({ state, close_reason, close_from: { room_name: 'Hall', cooled: 1 } }), route));
       }
@@ -293,7 +293,7 @@ test('every sentence is translated in every language', () => {
       sources.add(airBadge(advice({ state, airing_reason: 'cooling', airing: { elapsed_minutes: 7 } }), NOW).label);
       sources.add(airBadge(advice({ state, reason: 'cooling', minutes: null, outdoor_temperature: null }), NOW).label);
     }
-    for (const close_reason of ['cooled', 'heat', 'long', 'limit']) {
+    for (const close_reason of ['cooled', 'heat', 'long', 'limit', 'humid']) {
       collect(airHeadline(advice({ state, close_reason }), window));
       collect(airHeadline(advice({ state, close_reason, close_from: { room_name: 'Hall', cooled: 1 } }), window));
     }
@@ -301,8 +301,10 @@ test('every sentence is translated in every language', () => {
   for (const percent of [40, 98]) collect(airReplacedLabel(percent));
   collect(airReplacedLabel(40, true));
   sources.add(airBadge(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW).label);
+  collect(airHeadline(advice({ state: 'unknown', available: false }), window, false));
   for (const reason of ['co2', 'humidity', 'mould', 'cooling']) {
     collect(airReason(advice({ reason })));
+    collect(airReason(advice({ reason, day_hours: 8 })));
     collect(airReason(advice({ reason, co2_estimated: true })));
     collect(airReason(advice({ reason, outdoor_temperature: null })));
   }
@@ -466,4 +468,30 @@ test('the rooms that ask for something come first', () => {
   // A paused request waits behind the airings; no measurements go last.
   assert.ok(airUrgency(advice({ snoozed_until: '2026-01-10T15:00:00Z' }), NOW) > airUrgency(advice({ state: 'airing' }), NOW));
   assert.equal(airUrgency(advice({ available: false }), NOW), 9);
+});
+
+test('an airing for humidity ends when the outdoor air stops drying the room', () => {
+  const humid = advice({ state: 'close_window', close_reason: 'humid' });
+  // Routine, like the planned limit: no alarm.
+  assert.deepEqual(airBadge(humid, NOW), { label: 'Time to close', tone: 'warn' });
+  assert.equal(airHeadline(humid, window)[0],
+    'The air outside is now about as humid as the room, so airing longer does not dry it. Close the window.');
+  const shared = advice({ state: 'close_window', close_reason: 'humid', close_from: { room_name: 'Bathroom' } });
+  assert.deepEqual(airHeadline(shared, { ...window, route_windows: 2 }),
+    ['The air outside is now about as humid as {other}, so airing longer does not dry it. Close the windows.', { other: 'Bathroom' }]);
+});
+
+test('the mould reason says how many hours it is based on until a day is known', () => {
+  assert.deepEqual(
+    airReason(advice({ reason: 'mould', surface_humidity_day: 83.6, day_hours: 9 })),
+    ['Over the past {hours} hours the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.', { hours: 9, value: 84 }],
+  );
+  assert.equal(airReason(advice({ reason: 'mould', surface_humidity_day: 83.6, day_hours: 24 }))[0],
+    'Over the past day the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.');
+});
+
+test('a room without measurements asks only an administrator to check its sensors', () => {
+  const missing = advice({ state: 'unknown', available: false });
+  assert.equal(airHeadline(missing, window, true)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
+  assert.equal(airHeadline(missing, window, false)[0], 'No measurements from this room right now. Somebody who manages Home Assistant can check its sensors.');
 });

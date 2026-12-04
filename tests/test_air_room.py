@@ -559,3 +559,56 @@ def test_the_cooling_allowance_is_set_when_an_airing_starts():
     # Cooling during this airing does not shrink what it may cool.
     room.step(1, temperature=18.6)
     assert room.state["session"]["max_drop"] == allowance
+
+
+def test_co2_around_the_limit_asks_for_air_once():
+    room = Room(co2=1210.0)
+    assert room.step() == ["airing_recommended"]
+    # A sensor that hovers around 1200 ppm for a quarter of an hour.
+    for minute in range(15):
+        assert room.step(co2=1190.0 if minute % 2 == 0 else 1210.0) == []
+        assert room.result["recommended"] is True
+    assert room.kinds().count("airing_recommended") == 1
+    # Clearly better: the request ends.
+    room.step(co2=1050.0)
+    assert room.result["recommended"] is False
+
+
+def test_a_co2_sensor_that_misses_readings_does_not_make_the_room_fresh():
+    room = Room(co2=1400.0, occupied=True)
+    assert room.step() == ["airing_recommended"]
+    for _ in range(8):
+        assert room.step(co2=None) == []
+        assert room.result["recommended"] is True
+        assert room.result["co2"] == 1400
+    # Quiet for longer: estimated on from the last reading, not from fresh air.
+    room.step(5, co2=None)
+    assert room.result["co2_estimated"] is True
+    assert room.result["co2"] > 1300
+    assert room.result["recommended"] is True
+    assert room.kinds().count("airing_recommended") == 1
+
+
+def test_the_day_humidity_is_a_plain_mean_until_a_day_is_known():
+    from custom_components.smarthomeshop.air_physics import absolute_humidity
+
+    room = Room(humidity=50.0)
+    room.step()
+    for _ in range(4):
+        room.step(60, humidity=50.0)
+    # Too few hours for a mould risk.
+    assert room.result["day_hours"] is None
+    assert room.result["mould_level"] is None
+    for _ in range(4):
+        room.step(60, humidity=70.0)
+    mean = (absolute_humidity(20.0, 50.0) + absolute_humidity(20.0, 70.0)) / 2
+    assert room.state["day_humidity"]["value"] == pytest.approx(mean, rel=1e-6)
+    assert room.result["day_hours"] == 8
+
+
+def test_a_day_average_kept_from_before_counts_as_a_whole_day():
+    room = Room(humidity=55.0)
+    room.state["day_humidity"] = {"value": 9.0, "at": START.isoformat()}
+    room.step()
+    assert room.result["day_hours"] == 24
+    assert room.state["day_humidity"]["since"]

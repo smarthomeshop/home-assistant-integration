@@ -94,8 +94,16 @@ interface AirOverview {
     detected_weather_entity: string | null;
     notify_services: string[];
     phones_linked?: boolean;
+    /** The name each phone has in the app, by notify service. */
+    phone_names?: Record<string, string>;
     contacts: AirNamedEntity[];
   };
+}
+
+/** The control the keyboard is on, on a room card. */
+interface FocusSpot {
+  roomId: string;
+  control: HTMLElement;
 }
 
 const REFRESH_MS = 20000;
@@ -133,7 +141,7 @@ export class AirAdviceSection extends LitElement {
   /** Rooms whose "aired through" list shows every room, not only the neighbours. */
   @state() private _allVia: string[] = [];
   @state() private _testing = false;
-  @state() private _testResult: { text: string; error?: boolean } | null = null;
+  @state() private _testResult: { text: string; error?: boolean; info?: boolean; everyPhone?: boolean } | null = null;
   private _changedRooms = new Set<string>();
   /** The order of the cards as last shown, kept while someone works in the list. */
   private _order: string[] = [];
@@ -213,6 +221,7 @@ export class AirAdviceSection extends LitElement {
     .progress.good > span { background: #22c55e; }
     .progress.warn > span { background: #f59e0b; }
     .progress.urgent > span { background: #ef4444; }
+    .progress.info > span { background: #0ea5e9; }
     .status { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.45; color: var(--primary-text-color); background: color-mix(in srgb, var(--shs-primary) 9%, transparent); }
     .status ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; margin-top: 1px; color: var(--shs-primary); }
     .status.error { background: color-mix(in srgb, var(--error-color, #ef4444) 10%, transparent); }
@@ -283,6 +292,12 @@ export class AirAdviceSection extends LitElement {
     .field { display: grid; margin-top: 16px; min-width: 0; }
     .field > label, .field > span.label { margin: 0 0 8px; font-size: 14px; line-height: 1.4; color: var(--primary-text-color); }
     .field .help { display: block; margin: 4px 16px 0; font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
+    .field .help .line { display: block; }
+    /* A group of tick boxes: its label, help and boxes line up on the left. */
+    .field.choices > span.label { margin-bottom: 2px; }
+    .field.choices > .help { margin: 0 0 6px; }
+    .field.choices .checks { margin-top: 0; }
+    .field .via-more { justify-self: start; }
     .field select, .field input[type="number"], .field input[type="time"] {
       width: 100%; min-height: 56px; box-sizing: border-box; margin: 0; padding: 0 16px;
       border: 0; border-bottom: 1px solid var(--ha-color-border-neutral-loud, var(--input-idle-line-color, var(--secondary-text-color)));
@@ -371,9 +386,12 @@ export class AirAdviceSection extends LitElement {
     if (this._unsupported || this._loading || !this.hass) return;
     this._loading = true;
     try {
-      this._overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
+      const overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
+      const spot = this._focusSpot();
+      this._overview = overview;
       this._now = Date.now();
       this._error = '';
+      this._keepFocus(spot);
     } catch (error: any) {
       if (error?.code === 'unknown_command') this._unsupported = true;
       else this._error = this._overview
@@ -393,6 +411,7 @@ export class AirAdviceSection extends LitElement {
     // One request per room at a time; other rooms stay usable meanwhile.
     const scope = roomId || key;
     if (this._busy[scope]) return;
+    const spot = this._focusSpot();
     this._busy = { ...this._busy, [scope]: true };
     try {
       const overview = await this.hass.callWS<AirOverview>(message);
@@ -404,25 +423,46 @@ export class AirAdviceSection extends LitElement {
       // Said on the card itself, where the button was pressed.
       if (roomId && error?.code === 'window_open') {
         this._notice(roomId, this._t('The window is still open. This airing counts by itself once it is closed.'), false, true);
+      } else if (roomId && error?.code === 'not_found' && message.type === 'smarthomeshop/air/end_airing') {
+        this._notice(roomId, this._t('This airing has already ended.'), false, true);
       } else if (roomId) this._notice(roomId, this._t('That did not work. Try again in a moment.'), true);
       else this._error = this._t('That did not work. Try again in a moment.');
+      // The card may show an old state now: fetch what is true.
+      void this._load();
     } finally {
       const { [scope]: _done, ...rest } = this._busy;
       this._busy = rest;
       if (this._snoozeRoom === roomId) this._snoozeRoom = '';
-      // The pressed button may be gone now: keep the keyboard on this card.
-      if (roomId) this._focusRoom(roomId);
+      this._keepFocus(spot);
     }
   }
 
-  private _focusRoom(roomId: string): void {
+  /** True when the keyboard is on nothing, for example because its button went away. */
+  private _focusLost(): boolean {
+    let active: Element | null = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    return !active || active === document.body || active === this;
+  }
+
+  private _focusSpot(): FocusSpot | null {
+    const active = this.shadowRoot?.activeElement;
+    if (!(active instanceof HTMLElement)) return null;
+    const card = active.closest<HTMLElement>('[data-room-card]');
+    return card ? { roomId: card.dataset.roomCard || '', control: active } : null;
+  }
+
+  /**
+   * After an update: when the control the keyboard was on went away or was
+   * disabled, put the keyboard back on it, or else on the heading of its card.
+   * When the keyboard moved somewhere else in the meantime, it stays there.
+   */
+  private _keepFocus(spot: FocusSpot | null): void {
+    if (!spot) return;
     void this.updateComplete.then(() => {
-      const active = this.shadowRoot?.activeElement;
-      const card = this.renderRoot.querySelector<HTMLElement>(`[data-room-card="${CSS.escape(roomId)}"]`);
-      const grid = this.renderRoot.querySelector<HTMLElement>('.grid');
-      // Still on this card, or somewhere outside the cards: leave it there.
-      if (active && active.isConnected && (card?.contains(active) || !grid?.contains(active))) return;
-      this.renderRoot.querySelector<HTMLElement>(`[data-room-heading="${CSS.escape(roomId)}"]`)?.focus();
+      if (!this._focusLost()) return;
+      const control = spot.control;
+      const usable = control.isConnected && !(control as HTMLButtonElement).disabled && control.offsetParent !== null;
+      (usable ? control : this.renderRoot.querySelector<HTMLElement>(`[data-room-heading="${CSS.escape(spot.roomId)}"]`))?.focus();
     });
   }
 
@@ -579,23 +619,36 @@ export class AirAdviceSection extends LitElement {
       this._restoreFocus();
     } catch {
       this._dialogError = this._t('Could not save the air advice settings.');
+      // Save was disabled while saving: keep the keyboard on it.
+      void this.updateComplete.then(() => {
+        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.dialog-foot .btn.primary')?.focus();
+      });
     } finally {
       this._saving = false;
     }
   }
 
-  /** Send a test message with the notification settings as they are on screen. */
-  private async _sendTest(): Promise<void> {
+  /** The name of a phone as the app calls it, else from its notify service. */
+  private _phone(service: string): string {
+    return this._overview?.options.phone_names?.[service] || service.replace(/^mobile_app_/, '').replace(/_/g, ' ');
+  }
+
+  /**
+   * Send a test message with the notification settings as they are on screen.
+   * With targets, this one test goes there and the setting stays as it is.
+   */
+  private async _sendTest(targets?: AirHomeSettings['notify']['targets']): Promise<void> {
     if (!this._home || this._testing) return;
     this._testing = true;
     this._testResult = null;
-    const phone = (service: string): string => service.replace(/^mobile_app_/, '').replace(/_/g, ' ');
+    const phone = (service: string): string => this._phone(service);
     try {
-      const result = await this.hass.callWS<AirTestResult>({ type: 'smarthomeshop/air/test_notify', notify: this._home.notify });
+      const notify = targets ? { ...this._home.notify, targets } : this._home.notify;
+      const result = await this.hass.callWS<AirTestResult>({ type: 'smarthomeshop/air/test_notify', notify });
       const sent = result.sent.map(phone).join(', ');
       const failed = result.failed.map(phone).join(', ');
       if (result.reason === 'nobody_home') {
-        this._testResult = { text: this._t('Nobody is at home right now, so no phone gets a message. Choose Every phone to test.'), error: true };
+        this._testResult = { text: this._t('Nobody is at home right now, so no phone gets a message.'), info: true, everyPhone: true };
       } else if (result.reason === 'no_phones') {
         this._testResult = { text: this._t('There is no phone to send to. Choose a phone first.'), error: true };
       } else if (failed && sent) {
@@ -609,6 +662,10 @@ export class AirAdviceSection extends LitElement {
       this._testResult = { text: this._t('That did not work. Try again in a moment.'), error: true };
     } finally {
       this._testing = false;
+      // The pressed button was disabled or is gone: back to Send a test message.
+      void this.updateComplete.then(() => {
+        if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.test-send')?.focus();
+      });
     }
   }
 
@@ -873,8 +930,9 @@ export class AirAdviceSection extends LitElement {
           </button>
         `);
       }
-    } else if (!advice.airing && advice.available) {
-      // A room without measurements has nothing to record an airing against.
+    } else if (!advice.airing && advice.available && advice.state !== 'wait' && advice.state !== 'keep_closed') {
+      // A room without measurements has nothing to record an airing against,
+      // and a room that should stay closed is not asked to air.
       buttons.push(html`
         <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._markAired(id)}>
           <ha-icon icon="mdi:check"></ha-icon>${this._t('Mark as aired')}
@@ -894,7 +952,8 @@ export class AirAdviceSection extends LitElement {
           <ha-icon icon="mdi:play"></ha-icon>${this._t('Resume')}
         </button>
       `);
-    } else if (advice.recommended) {
+    } else if (advice.recommended && !room.plan.route_missing) {
+      // A room with no way to air it gets no reminders to pause.
       buttons.push(html`
         <button class="btn" type="button" data-pause=${id} aria-describedby=${heading} ?disabled=${busy} @click=${() => this._openSnooze(id)}>
           <ha-icon icon="mdi:bell-sleep-outline"></ha-icon>${this._t('Pause reminders')}
@@ -908,6 +967,12 @@ export class AirAdviceSection extends LitElement {
     const home = this._home;
     if (!home) return nothing;
     const options = overview.options;
+    // Who gets the messages when that is not what the choice suggests.
+    const sendHelp = !options.notify_services.length
+      ? this._t('No phones with the Home Assistant app were found yet.')
+      : home.notify.targets === 'home' && options.phones_linked === false
+        ? this._t('No phone is linked to a person in Home Assistant yet, so every phone gets the messages for now.')
+        : '';
     const detected = options.weather_entities.find(entity => entity.entity_id === options.detected_weather_entity);
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
@@ -1024,8 +1089,8 @@ export class AirAdviceSection extends LitElement {
               <div class="field">
                 <label for="air-heating">${this._t('Heating')}</label>
                 <select id="air-heating" @change=${(event: Event) => this._setHome({ heating: { ...home.heating, mode: value(event) as AirHomeSettings['heating']['mode'] } })}>
-                  <option value="auto" ?selected=${home.heating.mode === 'auto'}>${this._t('Automatic, by outdoor temperature')}</option>
-                  <option value="entity" ?selected=${home.heating.mode === 'entity'}>${this._t('Follow a thermostat or switch')}</option>
+                  <option value="auto" ?selected=${home.heating.mode === 'auto'}>${this._t('By outdoor temperature')}</option>
+                  <option value="entity" ?selected=${home.heating.mode === 'entity'}>${this._t('By a thermostat or switch')}</option>
                   <option value="on" ?selected=${home.heating.mode === 'on'}>${this._t('Always heating')}</option>
                   <option value="off" ?selected=${home.heating.mode === 'off'}>${this._t('Never heating')}</option>
                 </select>
@@ -1053,7 +1118,7 @@ export class AirAdviceSection extends LitElement {
               <div class="field">
                 <label for="air-humidity-target">${this._t('Highest comfortable humidity (%)')}</label>
                 <input id="air-humidity-target" type="number" min="40" max="75" step="1" aria-describedby="air-humidity-target-help" .value=${String(home.humidity_target)} @change=${(event: Event) => this._setHome({ humidity_target: number(event, home.humidity_target) })}>
-                <small class="help" id="air-humidity-target-help">${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
+                <small class="help" id="air-humidity-target-help">${this._t('Above this the room asks to be aired.')} ${this._t('60 suits most homes.')} ${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
               </div>
               <div class="field">
                 <label for="air-insulation">${this._t('Insulation of the home')}</label>
@@ -1080,36 +1145,36 @@ export class AirAdviceSection extends LitElement {
                 <ha-switch aria-label=${this._t('Send notifications')} .checked=${home.notify.enabled} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enabled: checked(event) } })}></ha-switch>
               </div>
               ${home.notify.enabled ? html`
-                ${options.notify_services.length ? nothing : html`<p class="muted">${this._t('No phones with the Home Assistant app were found yet.')}</p>`}
                 <div class="field">
                   <label for="air-send-to">${this._t('Send to')}</label>
-                  <select id="air-send-to" @change=${(event: Event) => this._setHome({ notify: { ...home.notify, targets: value(event) as AirHomeSettings['notify']['targets'] } })}>
+                  <select id="air-send-to" aria-describedby=${sendHelp ? 'air-send-to-help' : nothing} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, targets: value(event) as AirHomeSettings['notify']['targets'] } })}>
                     <option value="home" ?selected=${home.notify.targets === 'home'}>${this._t('People who are at home')}</option>
                     <option value="all" ?selected=${home.notify.targets === 'all'}>${this._t('Every phone')}</option>
                     <option value="services" ?selected=${home.notify.targets === 'services'}>${this._t('Chosen phones')}</option>
                   </select>
+                  ${sendHelp ? html`<small class="help" id="air-send-to-help">${sendHelp}</small>` : nothing}
                 </div>
-                ${home.notify.targets === 'home' && options.notify_services.length && options.phones_linked === false
-                  ? html`<p class="muted">${this._t('No phone is linked to a person in Home Assistant yet, so every phone gets the messages for now.')}</p>`
-                  : nothing}
                 ${home.notify.targets === 'services' ? html`
-                  <div class="checks">
+                  <div class="checks" role="group" aria-label=${this._t('Chosen phones')}>
                     ${options.notify_services.map(service => html`
                       <label class="check">
                         <input type="checkbox" .checked=${home.notify.services.includes(service)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, services: checked(event) ? [...home.notify.services, service] : home.notify.services.filter(item => item !== service) } })}>
-                        <span data-i18n-ignore>${service.replace(/^mobile_app_/, '').replace(/_/g, ' ')}</span>
+                        <span data-i18n-ignore>${this._phone(service)}</span>
                       </label>
                     `)}
                   </div>
                 ` : nothing}
-                <div class="checks">
-                  <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
-                  <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
-                  <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
+                <div class="field choices" role="group" aria-labelledby="air-notify-kinds">
+                  <span class="label" id="air-notify-kinds">${this._t('Send a message for')}</span>
+                  <div class="checks">
+                    <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
+                    <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
+                    <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
+                  </div>
                 </div>
                 <div class="field">
                   <label for="air-quiet-start">${this._t('Quiet from')}</label>
-                  <input id="air-quiet-start" type="time" .value=${home.notify.quiet_start} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_start: value(event) || home.notify.quiet_start } })}>
+                  <input id="air-quiet-start" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_start} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_start: value(event) || home.notify.quiet_start } })}>
                 </div>
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
@@ -1122,10 +1187,15 @@ export class AirAdviceSection extends LitElement {
                   <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })}</small>
                 </div>
                 <div class="test-row">
-                  <button class="btn" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
+                  <button class="btn test-send" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
                     <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._testing ? this._t('Sending...') : this._t('Send a test message')}
                   </button>
-                  <div role="status" aria-live="polite">${this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
+                  <div role="status" aria-live="polite">${this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : this._testResult.info ? 'info' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : this._testResult.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
+                  ${this._testResult?.everyPhone ? html`
+                    <button class="btn" type="button" ?disabled=${this._testing} @click=${() => this._sendTest('all')}>
+                      <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._t('Send to every phone instead')}
+                    </button>
+                  ` : nothing}
                 </div>
               ` : nothing}
             </div>
@@ -1212,46 +1282,49 @@ export class AirAdviceSection extends LitElement {
           <div class="field">
             <label for="air-window-${id}">${this._t('Window')}</label>
             <select id="air-window-${id}" aria-describedby="air-window-${id}-help" @change=${(event: Event) => this._setRoom(id, { window_mode: value(event) as AirRoomSettings['window_mode'] })}>
-              <option value="auto" ?selected=${settings.window_mode === 'auto'}>${this._t('Automatic, from the floor plan')}</option>
-              <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('Has a window that opens')}</option>
+              <option value="auto" ?selected=${settings.window_mode === 'auto'}>${this._t('From the floor plan')}</option>
+              <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('A window that opens')}</option>
               <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
             </select>
             <small class="help" id="air-window-${id}-help">${this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
           </div>
           ${windowless && others.length ? html`
-            <p class="sub">${this._t('Aired through')}</p>
-            <p class="muted">${room.plan.route_missing && !settings.via_room_ids.length
-              ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
-              : !settings.via_room_ids.length && room.plan.via_names.length
-                ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: room.plan.via_names.join(', ') })
-                : this._t('Leave blank to follow the doors in the floor plan.')}</p>
-            <div class="checks">
-              ${others.map(other => html`
-                <label class="check">
-                  <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
-                  <span><span data-i18n-ignore>${other.room_name}</span>${current.has(other.room_id) && !settings.via_room_ids.length ? html`<span class="route-now">${this._t('used now')}</span>` : nothing}</span>
-                </label>
-              `)}
+            <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help">
+              <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
+              <small class="help" id="air-via-${id}-help">${room.plan.route_missing && !settings.via_room_ids.length
+                ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
+                : !settings.via_room_ids.length && room.plan.via_names.length
+                  ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: room.plan.via_names.join(', ') })
+                  : this._t('Leave blank to follow the doors in the floor plan.')}</small>
+              <div class="checks">
+                ${others.map(other => html`
+                  <label class="check">
+                    <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
+                    <span><span data-i18n-ignore>${other.room_name}</span>${current.has(other.room_id) && !settings.via_room_ids.length ? html`<span class="route-now">${this._t('used now')}</span>` : nothing}</span>
+                  </label>
+                `)}
+              </div>
+              ${hidden > 0 ? html`
+                <button class="link via-more" type="button" @click=${() => { this._allVia = [...this._allVia, id]; }}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
+              ` : nothing}
             </div>
-            ${hidden > 0 ? html`
-              <button class="link via-more" type="button" @click=${() => { this._allVia = [...this._allVia, id]; }}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
-            ` : nothing}
           ` : nothing}
           <div class="field">
             <label for="air-contacts-${id}">${this._t('Window contacts')}</label>
             <select id="air-contacts-${id}" aria-describedby="air-contacts-${id}-help" @change=${(event: Event) => this._setRoom(id, { contact_mode: value(event) as AirRoomSettings['contact_mode'] })}>
-              <option value="auto" ?selected=${contactMode === 'auto'}>${this._t('Automatic, from the Home Assistant area')}</option>
+              <option value="auto" ?selected=${contactMode === 'auto'}>${this._t('From the room\'s area')}</option>
               <option value="chosen" ?selected=${contactMode === 'chosen'}>${this._t('Choose contacts')}</option>
               <option value="none" ?selected=${contactMode === 'none'}>${this._t('No contacts')}</option>
             </select>
-            <small class="help" id="air-contacts-${id}-help">${this._t('Without a contact the airing is recognised from the measurements.')}</small>
+            <small class="help" id="air-contacts-${id}-help">
+              ${contactMode === 'auto' ? html`<span class="line">${areaNames.length
+                ? html`${this._t('Used now')}: <span data-i18n-ignore>${areaNames.join(', ')}</span>`
+                : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
+              <span class="line">${contactMode === 'chosen' && !contacts.length
+                ? this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')
+                : this._t('Without a contact the airing is recognised from the measurements.')}</span>
+            </small>
           </div>
-          ${contactMode === 'auto' ? html`
-            <p class="muted">${areaNames.length
-              ? html`${this._t('Used now')}: <span data-i18n-ignore>${areaNames.join(', ')}</span>`
-              : this._t('No window contact was found in the Home Assistant area of this room.')}</p>
-          ` : nothing}
-          ${contactMode === 'chosen' && !contacts.length ? html`<p class="muted">${this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</p>` : nothing}
           ${contactMode === 'chosen' && contacts.length ? html`
             <div class="checks">
               ${contacts.map(contact => html`
@@ -1273,11 +1346,11 @@ export class AirAdviceSection extends LitElement {
               input.value = target == null ? '' : String(target);
               this._setRoom(id, { humidity_target: target });
             }}>
-            <small class="help" id="air-room-target-${id}-help">${this._t('Leave blank to use the home setting.')} ${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
+            <small class="help" id="air-room-target-${id}-help">${this._t('Above this the room asks to be aired.')} ${this._t('Leave blank to use the home setting.')} ${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
           </div>
           <div class="actions" style="margin-top: 14px">
             ${this._forgotten.includes(id) ? html`<span class="muted">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
-              <span class="muted">${this._t('Forget how fast this room airs and cools down? This happens right away, even if you do not save.')}</span>
+              <span class="muted">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
               <button class="btn danger" type="button" @click=${() => this._forget(id)}>${this._t('Forget')}</button>
               <button class="btn" type="button" @click=${() => { this._confirmReset = ''; }}>${this._t('Cancel')}</button>
             ` : html`

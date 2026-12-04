@@ -6,6 +6,7 @@
 
 const airCopy = {
     nl: {
+        humid: 'Droogt niet meer, raam dichtdoen', humidMany: 'Droogt niet meer, ramen dichtdoen', humidVia: 'Droogt niet meer, raam in {rooms} dichtdoen', humidViaMany: 'Droogt niet meer, ramen in {rooms} dichtdoen',
         air: 'Nu luchten, {minutes} min', airOpen: 'Nu luchten', brief: 'Kort luchten, {minutes} min',
         via: 'Luchten via {rooms}, {minutes} min', viaOpen: 'Luchten via {rooms}', noWindow: 'Frisse lucht nodig',
         more: 'Nog niet fris, raam open laten',
@@ -21,6 +22,7 @@ const airCopy = {
         warm: 'Warmt op, over {minutes} min weer luchten', warmOpen: 'Warmt op na het luchten',
     },
     en: {
+        humid: 'No longer drying, close the window', humidMany: 'No longer drying, close the windows', humidVia: 'No longer drying, close the window in {rooms}', humidViaMany: 'No longer drying, close the windows in {rooms}',
         air: 'Air now, {minutes} min', airOpen: 'Air now', brief: 'Air briefly, {minutes} min',
         via: 'Air via {rooms}, {minutes} min', viaOpen: 'Air via {rooms}', noWindow: 'Needs fresh air',
         more: 'Not fresh yet, keep it open',
@@ -36,6 +38,7 @@ const airCopy = {
         warm: 'Warming up, air again in {minutes} min', warmOpen: 'Warming up after airing',
     },
     de: {
+        humid: 'Trocknet nicht mehr, Fenster schließen', humidMany: 'Trocknet nicht mehr, Fenster schließen', humidVia: 'Trocknet nicht mehr, Fenster in {rooms} schließen', humidViaMany: 'Trocknet nicht mehr, Fenster in {rooms} schließen',
         air: 'Jetzt lüften, {minutes} Min.', airOpen: 'Jetzt lüften', brief: 'Kurz lüften, {minutes} Min.',
         via: 'Über {rooms} lüften, {minutes} Min.', viaOpen: 'Über {rooms} lüften', noWindow: 'Braucht frische Luft',
         more: 'Noch nicht frisch, offen lassen',
@@ -51,6 +54,7 @@ const airCopy = {
         warm: 'Wärmt auf, in {minutes} Min. wieder lüften', warmOpen: 'Wärmt nach dem Lüften auf',
     },
     fr: {
+        humid: "N'assèche plus, fermez la fenêtre", humidMany: "N'assèche plus, fermez les fenêtres", humidVia: "N'assèche plus, fermez la fenêtre dans {rooms}", humidViaMany: "N'assèche plus, fermez les fenêtres dans {rooms}",
         air: 'Aérez maintenant, {minutes} min', airOpen: 'Aérez maintenant', brief: 'Aérez brièvement, {minutes} min',
         via: 'Aérez par {rooms}, {minutes} min', viaOpen: 'Aérez par {rooms}', noWindow: "Besoin d'air frais",
         more: 'Pas encore frais, laissez ouvert',
@@ -63,9 +67,10 @@ const airCopy = {
         timeUp: 'Temps écoulé', timeUpVia: 'Temps écoulé, fermez la fenêtre dans {rooms}', timeUpViaMany: 'Temps écoulé, fermez les fenêtres dans {rooms}',
         held: 'Frais, laissez ouvert pour {rooms}', wait: "Aérer ne sèche pas maintenant", waitUnknown: "Aérer ne sèche peut-être pas maintenant",
         later: 'Aérez quand il fera plus frais', laterVia: 'Aérez par {rooms} quand il fera plus frais', heldTime: 'Temps écoulé, laissez ouvert pour {rooms}', heldCool: 'Assez frais, laissez ouvert pour {rooms}', cool: 'Assez frais', coolVia: 'Assez frais, fermez la fenêtre dans {rooms}', coolViaMany: 'Assez frais, fermez les fenêtres dans {rooms}',
-        warm: 'Se réchauffe, réaérez dans {minutes} min', warmOpen: "Se réchauffe après l'aération",
+        warm: 'Se réchauffe, aérez de nouveau dans {minutes} min', warmOpen: "Se réchauffe après l'aération",
     },
     es: {
+        humid: 'Ya no seca, cierra la ventana', humidMany: 'Ya no seca, cierra las ventanas', humidVia: 'Ya no seca, cierra la ventana en {rooms}', humidViaMany: 'Ya no seca, cierra las ventanas en {rooms}',
         air: 'Ventila ahora, {minutes} min', airOpen: 'Ventila ahora', brief: 'Ventila brevemente, {minutes} min',
         via: 'Ventila por {rooms}, {minutes} min', viaOpen: 'Ventila por {rooms}', noWindow: 'Necesita aire fresco',
         more: 'Aún no está fresco, déjala abierta',
@@ -99,13 +104,14 @@ function roomNote(advice, plan, text, now) {
         case 'air':
         case 'air_briefly': {
             // Paused advice stays off the plan as well.
-            if (!advice.recommended || Date.parse(advice.snoozed_until ?? '') > now) return null;
+            if (Date.parse(advice.snoozed_until ?? '') > now) return null;
+            // To cool down, but the outdoor temperature is unknown: no "now",
+            // and no request either, only a hint for once it is cooler outside.
+            const later = advice.state === 'air' && advice.reason === 'cooling' && advice.minutes == null && advice.outdoor_temperature == null;
+            if (later && !plan?.route_missing) return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: 'info' };
+            if (!advice.recommended) return null;
             const tone = advice.state === 'air' ? 'urgent' : 'warn';
             if (plan?.route_missing) return { text: text.noWindow, tone };
-            // To cool down, but the outdoor temperature is unknown: no "now".
-            if (advice.state === 'air' && advice.reason === 'cooling' && advice.minutes == null && advice.outdoor_temperature == null) {
-                return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: 'info' };
-            }
             if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
             if (advice.minutes == null) return { text: text.airOpen, tone };
             return { text: fill(advice.state === 'air' ? text.air : text.brief, { minutes: advice.minutes }), tone };
@@ -132,6 +138,8 @@ function roomNote(advice, plan, text, now) {
         case 'close_window':
             // Closing at a planned limit is routine; a room that cooled down is not.
             if (advice.close_reason === 'limit') return { text: closeLine(text.timeToClose, 'timeToCloseVia'), tone: 'warn' };
+            // The outdoor air stopped drying the room: routine as well.
+            if (advice.close_reason === 'humid') return { text: closeLine(many ? text.humidMany : text.humid, 'humidVia'), tone: 'warn' };
             return { text: closeLine(many ? text.closeMany : text.close, 'closeVia'), tone: 'urgent' };
         case 'keep_closed':
             return { text: text.keepClosed, tone: 'info' };

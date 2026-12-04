@@ -19,6 +19,9 @@ import { paintPerson } from '../js/floor-planner-person.mjs';
 import { daylightAt } from '../js/floor-planner-daylight.mjs';
 import { findPlannerDevice, plannerDevices, projectFromRooms, withoutHiddenRooms } from './ha-rooms.js';
 
+// The smallest a room name or note is shown on screen, in pixels.
+const MIN_TEXT_PX = 11;
+
 // The card turns the air advice into room notes with the same wording as the editor.
 export { airRoomNotes } from './ha-air.js';
 
@@ -114,6 +117,7 @@ class FloorCardScene extends HTMLElement {
     #daylight;
     #floors = [];
     #planSizes = new Map();
+    #spaceNote = .243;
     #sceneKey = '';
     #people = [];
     #trails = [];
@@ -265,8 +269,8 @@ class FloorCardScene extends HTMLElement {
         this.#sizeLabels();
     }
 
-    // Names and notes never get smaller than 9 pixels on screen, as in the
-    // editor: on a phone the whole home is small, the text stays readable.
+    // Names and notes never get smaller than 11 pixels on screen: on a phone
+    // the whole home is small, the text stays easy to read.
     #sizeLabels() {
         if (this.#scene?.view === '2d') {
             this.#sizePlanLabels();
@@ -277,12 +281,17 @@ class FloorCardScene extends HTMLElement {
         const { width, height } = svg.viewBox.baseVal;
         const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
         if (!(pixelsPerUnit > 0)) return;
-        svg.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
-        // Notes are a little smaller than names, but never below 9 pixels either.
-        svg.style.setProperty('--fp-space-note', `${Math.max(.27 * .9, 9 / pixelsPerUnit)}px`);
+        svg.style.setProperty('--fp-space-label', `${Math.max(.27, MIN_TEXT_PX / pixelsPerUnit)}px`);
+        // Notes are a little smaller than names up close, never below 11 pixels.
+        const note = Math.max(.27 * .9, MIN_TEXT_PX / pixelsPerUnit);
+        svg.style.setProperty('--fp-space-note', `${note}px`);
+        // Notes wrap at the size they are shown at: a new size draws them again.
+        if (Math.abs(note - this.#spaceNote) <= this.#spaceNote * .04) return;
+        this.#spaceNote = note;
+        if (this.#scene?.notes) this.#render();
     }
 
-    // On the flat plan names stay 11 and notes 9 pixels or more. Notes wrap at
+    // On the flat plan names and notes stay 11 pixels or more. Notes wrap at
     // their size, so a new size draws the plan again.
     #sizePlanLabels() {
         let redraw = false;
@@ -290,7 +299,7 @@ class FloorCardScene extends HTMLElement {
             const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number);
             const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
             if (!(pixelsPerUnit > 0)) continue;
-            const sizes = { label: Math.max(.238, 11 / pixelsPerUnit), note: Math.max(.17, 9 / pixelsPerUnit) };
+            const sizes = { label: Math.max(.238, MIN_TEXT_PX / pixelsPerUnit), note: Math.max(.17, MIN_TEXT_PX / pixelsPerUnit) };
             svg.style.setProperty('--fp-label-size', `${sizes.label}px`);
             svg.style.setProperty('--fp-room-size', `${sizes.note}px`);
             const floor = svg.parentElement.dataset.floor;
@@ -338,8 +347,8 @@ class FloorCardScene extends HTMLElement {
             // Live Home shows the home in the light of the current time of day.
             const daylight = this.#daylight = daylightAt();
             const space = stacked
-                ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight, roomNotes })
-                : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes });
+                ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight, roomNotes, noteSize: this.#spaceNote })
+                : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes, noteSize: this.#spaceNote });
             if (!space) return;
             this.#root.innerHTML = `<svg class="map-3d" ${this.#drag ? 'data-dragging' : ''} viewBox="${zoomedViewBox(space.viewBox.split(' ').map(Number), this.#zoom)}"
                 data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? '' : liveLayer(first)}</svg>`;

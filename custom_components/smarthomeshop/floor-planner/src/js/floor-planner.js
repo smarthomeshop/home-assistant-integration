@@ -534,6 +534,7 @@ let livePeople = [];
 let roomNotes = new Map();
 // The note size the flat plan was drawn with, in metres.
 let roomNoteSize = .17;
+let spaceNoteSize = .243;
 const openingWidth = element('fp-opening-width');
 const openingHeight = element('fp-opening-height');
 const openingDefaults = {
@@ -2554,8 +2555,8 @@ function renderSpatialDrawing() {
     const singleCoverage = showHeatmap ? { floorOverlay: heat(plan, spaceCamera) + '<g id="fp-wall-coverage-space" pointer-events="none"></g>' } : null;
     const draft = space.hasAttribute('data-orbiting');
     const scene = stacked ? paintBuilding(projectFloors().map(floor => ({ ...floor, plan: planForDrawing(floor.plan), label: floorLabel(floor, copy) })),
-        spaceCamera, floorSeparation, building?.staircase, floorCoverage, { draft, wallMode, daylight, roomNotes })
-        : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage, roomNotes });
+        spaceCamera, floorSeparation, building?.staircase, floorCoverage, { draft, wallMode, daylight, roomNotes, noteSize: spaceNoteSize })
+        : paintSpace(planForDrawing(plan), spaceCamera, selected, { interactiveSensors: true, staircase: stair?.stair, upperStair: stair && !stair.up, draft, wallMode, daylight, coverage: singleCoverage, roomNotes, noteSize: spaceNoteSize });
     element('fp-space-empty').hidden = Boolean(scene);
     element('fp-space-guide').hidden = !scene;
     element('fp-space-furniture').hidden = !scene?.hasFurniture;
@@ -3651,9 +3652,14 @@ function sizeSpaceLabels() {
     detailedSpacePeople = pixelsPerUnit >= 50;
     space.style.setProperty('--fp-space-label', `${Math.max(.27, 9 / pixelsPerUnit)}px`);
     // Air advice notes: a little smaller than names, never below 9 pixels.
-    space.style.setProperty('--fp-space-note', `${Math.max(.27 * .9, 9 / pixelsPerUnit)}px`);
+    const note = Math.max(.27 * .9, 9 / pixelsPerUnit);
+    space.style.setProperty('--fp-space-note', `${note}px`);
     space.style.setProperty('--fp-space-pin', `${Math.max(.29, 8 / pixelsPerUnit)}px`);
     space.style.setProperty('--fp-space-number', `${Math.max(.19, 8 / pixelsPerUnit)}px`);
+    // Notes wrap at the size they are shown at: a new size draws them again.
+    if (Math.abs(note - spaceNoteSize) <= spaceNoteSize * .04) return;
+    spaceNoteSize = note;
+    if (roomNotes.size) renderSpatialDrawing();
 }
 
 function setView(next) {

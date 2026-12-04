@@ -209,7 +209,9 @@
           "aired_enough": "Ventilación suficiente",
           "airing_time_over": "Tiempo de ventilación cumplido",
           "close_window": "Cerrar la ventana",
-          "warming_up": "Calentándose tras ventilar"
+          "warming_up": "Calentándose tras ventilar",
+          "cool_enough": "Bastante fresco",
+          "air_when_cooler": "Ventilar cuando haga más fresco fuera"
         }
       },
       "air_need": {
@@ -320,7 +322,7 @@
     },
     "mark_room_aired": {
       "name": "Marcar habitación como ventilada",
-      "description": "Registra que una habitación se ha ventilado. Si hay una ventilación en curso, la termina.",
+      "description": "Registra que una habitación se ha ventilado y termina una ventilación en curso. Mientras un contacto de ventana indique que la ventana sigue abierta, no se registra nada: esa ventilación cuenta sola en cuanto se cierre la ventana.",
       "fields": {
         "device_id": {
           "name": "Habitación",
@@ -352,7 +354,7 @@
     },
     "reset_air_learning": {
       "name": "Restablecer el aprendizaje de ventilación",
-      "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y lo rápido que suben el CO2 y la humedad. Sin habitación se aplica a todas. Solo para administradores.",
+      "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y se enfría, y lo rápido que suben en ella el CO2 y la humedad. Sin habitación se aplica a todas. Solo para administradores.",
       "fields": {
         "device_id": {
           "name": "Habitación",

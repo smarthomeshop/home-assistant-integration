@@ -232,15 +232,38 @@ def test_humidity_is_only_called_drier_outside_when_it_is():
     assert message.startswith("Humidity is 72%. Open a window")
 
 
-def test_cooling_without_an_outdoor_temperature_says_when_to_open():
-    title, message = build_message(
-        "recommend",
-        {"room_name": "Study", "reason": "cooling", "temperature": 28, "minutes": None, "outdoor_temperature": None},
-        "en",
+def test_an_airing_the_outdoor_air_cannot_dry_says_why_it_closes():
+    _title, text = build_message("close", _room(state="close_window", close_reason="humid"), "en")
+    assert text == (
+        "The air outside is now about as humid as the room, so airing longer does not dry it. "
+        "Close the window."
     )
-    assert message == "It is 28° in the room. Open a window once it is cooler outside than inside."
-    # Not "time to air": nobody knows yet whether it is cooler outside.
-    assert title == "Study: air once it is cooler outside"
+    _title, text = build_message(
+        "close",
+        _room(state="close_window", close_reason="humid", close_from={"room_name": "Bathroom"}),
+        "nl",
+    )
+    assert text.startswith("De buitenlucht is nu ongeveer even vochtig als Bathroom")
+
+
+def test_the_mould_reason_says_how_many_hours_it_knows():
+    _title, text = build_message(
+        "recommend", _room(reason="mould", surface_humidity_day=84.0, day_hours=9), "en"
+    )
+    assert text.startswith("Over the past 9 hours the humidity near the coldest wall was about 84%.")
+    _title, text = build_message(
+        "recommend", _room(reason="mould", surface_humidity_day=84.0, day_hours=24), "en"
+    )
+    assert text.startswith("Over the past day")
+
+
+def test_a_phone_that_marks_an_open_window_hears_why_nothing_was_recorded():
+    title, text = messages.still_open_message("nl", "Slaapkamer")
+    assert title == "Slaapkamer: het raam staat nog open"
+    assert text == "Deze luchtbeurt telt vanzelf mee zodra het raam dicht is."
+    for language in LANGUAGES:
+        title, text = messages.still_open_message(language, "Study")
+        assert "Study" in title and text
 
 
 def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():

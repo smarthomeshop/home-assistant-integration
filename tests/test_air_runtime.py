@@ -23,6 +23,7 @@ from custom_components.smarthomeshop.air_runtime import (
     is_heating,
     mobile_notify_services,
     notify_targets,
+    phone_names,
     read_outdoor,
     room_contacts,
     window_state,
@@ -861,6 +862,9 @@ def test_the_buttons_of_a_notification_do_their_work(monkeypatch):
             "type": "airing_finished",
             "room_id": "bedroom",
             "room_name": "Bedroom",
+            # What the room showed, as on every other event.
+            "state": "air",
+            "reason": "co2",
             "minutes": 0,
             "source": "manual",
             "counted": True,
@@ -1118,3 +1122,144 @@ def test_mark_as_aired_while_the_window_is_open_waits_for_it_to_close(monkeypatc
     assert raised.value.translation_placeholders == {"room": "Bedroom"}
     assert coordinator._runtime["bedroom"]["session"] is not None
     assert coordinator._runtime["bedroom"]["airings_today"] == 0
+
+
+def test_a_thermostat_that_heats_counts_in_every_mode():
+    heating = {"mode": "entity", "entity": "climate.living", "below": 15.0}
+    for mode in ("heat", "auto", "heat_cool"):
+        burning = _hass([State("climate.living", mode, {"hvac_action": "heating"})])
+        # A mild day by the weather, but the boiler is on.
+        assert is_heating(burning, heating, 18.0, 18.0) is True
+        idle = _hass([State("climate.living", mode, {"hvac_action": "idle"})])
+        assert is_heating(idle, heating, 18.0, 18.0) is False
+
+
+def test_a_thermostat_switched_off_ends_the_heating_season_at_once(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch, [_room("bedroom", windows=[_WINDOW])], states=[State("climate.living", "heat")]
+    )
+    choice = {"mode": "entity", "entity": "climate.living"}
+    now = air_runtime.dt_util.utcnow()
+    assert coordinator._hold_heating(True, choice, now) is True
+    coordinator.hass.states.set(State("climate.living", "off"))
+    assert coordinator._hold_heating(False, choice, now + timedelta(minutes=10)) is False
+    # Back on and idle: no old heating is held either.
+    coordinator.hass.states.set(State("climate.living", "heat"))
+    assert coordinator._hold_heating(False, choice, now + timedelta(minutes=20)) is False
+
+
+def _behind_the_bedroom(monkeypatch, bathroom_co2, bedroom_co2, **settings):
+    return _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, **settings},
+        snapshots={
+            "bathroom": _snapshot(co2=bathroom_co2, occupied=True),
+            "bedroom": _snapshot(co2=bedroom_co2, occupied=True),
+        },
+        services=["mobile_app_phone"],
+    )
+
+
+def test_one_window_gets_one_request_to_air(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    data = _update(coordinator)
+    assert data["bathroom"]["recommended"] is True
+    assert data["bedroom"]["recommended"] is True
+    titles = [call[2]["title"] for call in coordinator.hass.calls]
+    # The bedroom asks to open its window; the bathroom behind it adds nothing.
+    assert titles == ["Bedroom: time to air"]
+
+
+def test_a_room_behind_a_fresh_room_still_asks_for_air(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 600.0)
+    _update(coordinator)
+    titles = [call[2]["title"] for call in coordinator.hass.calls]
+    assert titles == ["Bathroom: time to air"]
+
+
+def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():
+    started = "2026-01-10T12:00:00+00:00"
+    data = {
+        "bedroom": {
+            "room_id": "bedroom", "room_name": "Bedroom", "has_window": True, "via": [],
+            "state": "close_window", "close_reason": "cooled",
+            "airing": {"started": started, "cooled": 2.1},
+        },
+        "study": {
+            "room_id": "study", "room_name": "Study", "has_window": True, "via": [],
+            "state": "airing", "close_reason": None, "airing": {"started": started, "remaining_minutes": 4},
+        },
+        "hallway": {
+            "room_id": "hallway", "room_name": "Hallway", "has_window": False,
+            "via": ["bedroom", "study"], "state": "airing", "close_reason": None,
+            "airing": {"started": started, "remaining_minutes": 6},
+        },
+    }
+    air_runtime._share_windows(data, {"bedroom": {}, "study": {}, "hallway": {}})
+    # The hallway closes both windows, so the study cannot say keep going.
+    assert data["hallway"]["state"] == "close_window"
+    assert data["study"]["state"] == "close_window"
+    assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1}
+
+
+def test_mark_as_aired_asks_the_window_right_now(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+        states=[State("binary_sensor.window", "off")],
+    )
+    _update(coordinator)
+    assert coordinator.data["bedroom"]["airing"] is None
+    # Opened a moment ago: the next update has not seen it yet.
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    with pytest.raises(HomeAssistantError):
+        asyncio.run(coordinator.async_mark_aired(["bedroom"]))
+    assert coordinator._runtime["bedroom"]["airings_today"] == 0
+    assert coordinator._runtime["bedroom"]["last_aired"] is None
+
+
+def test_mark_as_aired_for_more_rooms_returns_only_what_it_recorded(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW]), _room("office", 9000, windows=[_WINDOW])],
+        settings={"rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(), "office": _snapshot()},
+        states=[State("binary_sensor.window", "on")],
+    )
+    _update(coordinator)
+    assert asyncio.run(coordinator.async_mark_aired(["bedroom", "office"])) == ["office"]
+    assert coordinator._runtime["bedroom"]["airings_today"] == 0
+    assert coordinator._runtime["office"]["airings_today"] == 1
+
+
+def test_aired_from_a_phone_with_the_window_open_says_why_nothing_changed(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+        states=[State("binary_sensor.window", "on")],
+        services=["mobile_app_phone"],
+    )
+    _update(coordinator)
+    coordinator.hass.calls.clear()
+    asyncio.run(coordinator._mark_from_phone("bedroom"))
+    assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bedroom: the window is still open"]
+    payload = coordinator.hass.calls[0][2]
+    assert payload["message"] == "This airing counts by itself once the window is closed."
+    # It replaces the message the button was on.
+    assert payload["data"]["tag"] == "shs-air-bedroom"
+
+
+def test_phones_are_named_as_in_the_app():
+    entries = [
+        SimpleNamespace(data={"device_name": "Pixel 8"}),
+        SimpleNamespace(data={"device_name": "iPad van Anna"}),
+        SimpleNamespace(data={}),
+    ]
+    hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda domain: entries if domain == "mobile_app" else []))
+    assert phone_names(hass) == {"mobile_app_pixel_8": "Pixel 8", "mobile_app_ipad_van_anna": "iPad van Anna"}
+

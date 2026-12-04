@@ -26,6 +26,7 @@ from .air_runtime import (
     area_window_entities,
     find_weather_entity,
     mobile_notify_services,
+    phone_names,
     phones_linked,
 )
 from .air_settings import (
@@ -125,6 +126,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
             ],
             "detected_weather_entity": find_weather_entity(hass),
             "notify_services": mobile_notify_services(hass),
+            "phone_names": phone_names(hass),
             "phones_linked": phones_linked(hass),
             "contacts": _contact_options(hass),
         },
@@ -210,8 +212,11 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
 async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """Record that a room was aired."""
     coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
     try:
-        done = coordinator is not None and await coordinator.async_mark_aired([msg["room_id"]])
+        done = await coordinator.async_mark_aired([msg["room_id"]])
     except HomeAssistantError:
         # The window is still open: that airing counts by itself once it closes.
         connection.send_error(msg["id"], "window_open", "The window is still open")

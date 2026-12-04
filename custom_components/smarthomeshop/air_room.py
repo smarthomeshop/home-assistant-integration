@@ -60,6 +60,8 @@ WARM_UP_MARGIN = 0.5
 WARM_UP_MEMORY_MINUTES = 180.0
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
+# A CO2 sensor that misses a reading or two: its last value stands this long.
+CO2_HOLD_MINUTES = 10.0
 # Build-up is learned over stretches of about an hour.
 BUILD_UP_HOURS = 1.0
 MAX_BUILD_UP_HOURS = 1.5
@@ -73,6 +75,7 @@ def default_room_state() -> dict[str, Any]:
         "last_aired": None,
         "presence_minutes": 0.0,
         "estimated_co2": None,
+        "co2_seen": None,
         "today": None,
         "airings_today": 0,
         "minutes_today": 0.0,
@@ -110,6 +113,8 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["warm_up"] = None
     if not isinstance(state["day_humidity"], dict):
         state["day_humidity"] = None
+    if not isinstance(state["co2_seen"], dict):
+        state["co2_seen"] = None
     estimate = raw.get("estimated_co2")
     state["estimated_co2"] = (
         float(estimate) if _is_number(estimate) and estimate >= 300 else None
@@ -247,7 +252,7 @@ def step_room(
     if occupied:
         state["presence_minutes"] += step
 
-    day_absolute = _day_humidity(state, now, indoor_absolute)
+    day_absolute, day_hours = _day_humidity(state, now, indoor_absolute)
     warm_up, still_cooled = _warm_up(state, now, temperature)
     running = state["session"]
     if isinstance(running, dict) and _is_number(running.get("max_drop")):
@@ -265,13 +270,22 @@ def step_room(
     session = state["session"]
     # A room without a CO2 sensor is judged by who was in it: the same mass
     # balance a sensor would show, fed by the radar instead.
+    seen = state["co2_seen"] or {}
+    seen_at = _parse(seen.get("at"))
+    held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
     if co2 is not None:
         state["estimated_co2"] = None
+        state["co2_seen"] = {"value": co2, "at": now.isoformat()}
         effective_co2: float | None = co2
+    elif held is not None and seen_at is not None and (now - seen_at).total_seconds() <= CO2_HOLD_MINUTES * 60:
+        # The sensor missed a reading or two: the last one still stands, so a
+        # stuffy room does not look fresh for a moment.
+        effective_co2 = held
     elif occupied is None and state["estimated_co2"] is None:
         effective_co2 = None
     else:
-        estimate = state["estimated_co2"] or OUTDOOR_CO2_PPM
+        # Gone quiet: carry on from what it last measured, not from fresh air.
+        estimate = state["estimated_co2"] or held or OUTDOOR_CO2_PPM
         if step > 0:
             if session is not None and session.get("time_constant"):
                 estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
@@ -300,8 +314,11 @@ def step_room(
         heating=heating,
         window_open=window_open,
         day_absolute_humidity=day_absolute,
+        day_hours=day_hours,
     )
-    advice = evaluate(conditions, model, limits)
+    advice = evaluate(
+        conditions, model, limits, was_recommended=state["recommended_since"] is not None
+    )
 
     minute = now.timestamp() / 60
     samples.append(
@@ -677,22 +694,36 @@ def _warm_up(
 
 def _day_humidity(
     state: dict[str, Any], now: datetime, absolute: float | None
-) -> float | None:
-    """Return the indoor absolute humidity averaged over about a day."""
+) -> tuple[float | None, float | None]:
+    """Return the indoor absolute humidity averaged over about a day.
+
+    The second value is the hours of readings behind it. In the first day the
+    average covers only the hours there are, each counting the same.
+    """
     record = state.get("day_humidity")
-    value = record.get("value") if isinstance(record, dict) else None
+    record = record if isinstance(record, dict) else {}
+    value = record.get("value")
+    previous = _parse(record.get("at"))
+    # A record from before the start was kept counts as a full day.
+    since = _parse(record.get("since")) or (
+        previous - timedelta(minutes=DAY_HUMIDITY_MINUTES) if previous else None
+    )
+    hours = (now - since).total_seconds() / 3600 if since is not None else None
     if absolute is None:
-        return value if _is_number(value) else None
-    previous = _parse(record.get("at")) if isinstance(record, dict) else None
-    if not _is_number(value) or previous is None:
-        value = absolute
+        return (value, hours) if _is_number(value) else (None, None)
+    if not _is_number(value) or previous is None or since is None:
+        value, since, hours = absolute, now, 0.0
     else:
-        minutes = min(
-            DAY_HUMIDITY_MINUTES, max(0.0, (now - previous).total_seconds() / 60)
-        )
-        value += (absolute - value) * (1 - math.exp(-minutes / DAY_HUMIDITY_MINUTES))
-    state["day_humidity"] = {"value": value, "at": now.isoformat()}
-    return value
+        minutes = max(0.0, (now - previous).total_seconds() / 60)
+        elapsed = (now - since).total_seconds() / 60
+        if elapsed < DAY_HUMIDITY_MINUTES:
+            # Until there is a day of readings: the plain mean of what there is.
+            weight = min(1.0, minutes / elapsed) if elapsed > 0 else 1.0
+        else:
+            weight = 1 - math.exp(-min(minutes, DAY_HUMIDITY_MINUTES) / DAY_HUMIDITY_MINUTES)
+        value += (absolute - value) * weight
+    state["day_humidity"] = {"value": value, "at": now.isoformat(), "since": since.isoformat()}
+    return value, hours
 
 
 def _detection_paused(state: dict[str, Any], now: datetime) -> bool:

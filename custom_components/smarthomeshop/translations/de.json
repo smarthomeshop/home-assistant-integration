@@ -209,7 +209,9 @@
           "aired_enough": "Genug gelüftet",
           "airing_time_over": "Lüftzeit ist um",
           "close_window": "Fenster schließen",
-          "warming_up": "Wärmt nach dem Lüften auf"
+          "warming_up": "Wärmt nach dem Lüften auf",
+          "cool_enough": "Kühl genug",
+          "air_when_cooler": "Lüften, wenn es draußen kühler ist"
         }
       },
       "air_need": {
@@ -320,7 +322,7 @@
     },
     "mark_room_aired": {
       "name": "Raum als gelüftet markieren",
-      "description": "Hält fest, dass ein Raum gelüftet wurde. Läuft gerade ein Lüften, wird es damit beendet.",
+      "description": "Hält fest, dass ein Raum gelüftet wurde, und beendet ein laufendes Lüften. Meldet ein Fensterkontakt das Fenster noch offen, wird nichts festgehalten: Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
       "fields": {
         "device_id": {
           "name": "Raum",
@@ -352,7 +354,7 @@
     },
     "reset_air_learning": {
       "name": "Gelerntes Lüftungsverhalten zurücksetzen",
-      "description": "Vergisst, was ein Raum darüber gelernt hat, wie schnell er lüftet und wie schnell CO2 und Feuchtigkeit ansteigen. Ohne Raum gilt es für jeden Raum. Nur für Administratoren.",
+      "description": "Vergisst, was ein Raum darüber gelernt hat, wie schnell er lüftet und abkühlt und wie schnell CO2 und Feuchtigkeit darin ansteigen. Ohne Raum gilt es für jeden Raum. Nur für Administratoren.",
       "fields": {
         "device_id": {
           "name": "Raum",

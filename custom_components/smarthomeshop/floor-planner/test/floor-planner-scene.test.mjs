@@ -5,7 +5,7 @@ import { furnitureAt, furnitureCatalog } from '../src/js/floor-planner-furniture
 import { coverageCells, coverageSummary, paintCoverageHeat } from '../src/js/floor-planner-heatmap.mjs';
 import { blankPlan, validPlan } from '../src/js/floor-planner-model.mjs';
 import { paintPerson } from '../src/js/floor-planner-person.mjs';
-import { defaultSpaceCamera, paintSpace } from '../src/js/floor-planner-space.mjs';
+import { defaultSpaceCamera, paintSpace, projectSpace } from '../src/js/floor-planner-space.mjs';
 import { noteLines, paintPlan } from '../src/js/floor-planner-drawing.mjs';
 import { removeOrphanedSensorZones, removeZonesOwnedBySensor } from '../src/js/floor-planner-zones.mjs';
 
@@ -41,7 +41,7 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     const small = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: notes }).markup;
     // It has no name label, so the note names the room on its first line.
     assert.doesNotMatch(small, /<text class="fp-space-room-label"[^>]*>Living</);
-    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-1.16em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Air now,<\/tspan><tspan [^>]*dy="1.15em">5 min &lt;b&gt;<\/tspan><\/text>/);
+    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-1.16em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Air now, 5 min<\/tspan><tspan [^>]*dy="1.15em">&lt;b&gt;<\/tspan><\/text>/);
     const short = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: new Map([['room', { text: 'Airing' }]]) }).markup;
     assert.match(short, /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*><tspan [^>]*dy="-0.58em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Airing<\/tspan><\/text>/);
 
@@ -61,6 +61,32 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     assert.ok(lines(larger) > lines(normal));
     const height = markup => Number(markup.match(/<svg class="fp-room-label"[^>]*height="([.\d]+)"/)[1]);
     assert.ok(height(larger) > height(normal));
+});
+
+test('a note in a small room wraps as wide as the floor is on screen, not at its narrowest wall', () => {
+    const bathroom = { ...room, name: 'Badkamer', width: 1.8, depth: 2.6 };
+    const text = "N'assèche plus, fermez la fenêtre";
+    const notes = new Map([['room', { text, tone: 'warn' }]]);
+    const rows = size => [...paintSpace(plan({ furniture: [], rooms: [bathroom] }), defaultSpaceCamera, null, { roomNotes: notes, noteSize: size })
+        .markup.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line.replace(/&#39;/g, "'"));
+    assert.deepEqual(rows(.243), ['Badkamer', "N'assèche plus,", 'fermez la fenêtre']);
+    // Shown larger on a small card it takes more lines, but fewer than at the width of its narrowest wall.
+    assert.deepEqual(rows(.4), ['Badkamer', "N'assèche", 'plus, fermez', 'la fenêtre']);
+    assert.equal(noteLines(text, 1.8 * 1.1, .4).length, 5);
+    // Turned any way, every line stays on the floor around the middle of the room.
+    for (const yaw of [0, .4, .8, 1.2, 1.6, 2.4]) {
+        const camera = { ...defaultSpaceCamera, yaw };
+        const corners = [[0, 0], [1.8, 0], [1.8, 2.6], [0, 2.6]].map(point => projectSpace(point, 0, camera));
+        const [x, y] = projectSpace([.9, 1.3], 0, camera);
+        const crossings = corners.map((a, index) => [a, corners[(index + 1) % 4]])
+            .filter(([a, b]) => a[1] !== b[1] && (a[1] - y) * (b[1] - y) <= 0)
+            .map(([a, b]) => a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
+        const floor = 2 * Math.min(x - Math.max(...crossings.filter(c => c <= x)), Math.min(...crossings.filter(c => c > x)) - x);
+        const lines = [...paintSpace(plan({ furniture: [], rooms: [bathroom] }), camera, null, { roomNotes: notes, noteSize: .4 })
+            .markup.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].slice(1).map(([, line]) => line.replace(/&#39;/g, "'"));
+        assert.ok(lines.length <= 5, `${yaw}: ${lines}`);
+        assert.ok(lines.every(line => line.length * .4 * .56 <= Math.max(floor, 1.8 * 1.1)), `${yaw}: ${lines} on ${floor}`);
+    }
 });
 
 test('a room note wraps on words and keeps a number with its unit', () => {

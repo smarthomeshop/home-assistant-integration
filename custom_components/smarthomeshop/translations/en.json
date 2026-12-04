@@ -209,7 +209,9 @@
           "aired_enough": "Aired enough",
           "airing_time_over": "Airing time is over",
           "close_window": "Close the window",
-          "warming_up": "Warming up after airing"
+          "warming_up": "Warming up after airing",
+          "cool_enough": "Cool enough",
+          "air_when_cooler": "Air when cooler outside"
         }
       },
       "air_need": {
@@ -320,7 +322,7 @@
     },
     "mark_room_aired": {
       "name": "Mark room as aired",
-      "description": "Records that a room was aired. While an airing is going on, it finishes that airing.",
+      "description": "Records that a room was aired and finishes an airing that is going on. While a window contact still reports the window open, nothing is recorded: that airing counts by itself once the window is closed.",
       "fields": {
         "device_id": {
           "name": "Room",
@@ -352,7 +354,7 @@
     },
     "reset_air_learning": {
       "name": "Reset air advice learning",
-      "description": "Forgets what a room learned about how fast it airs and how fast CO2 and moisture build up. Without a room it applies to every room. Administrators only.",
+      "description": "Forgets what a room learned about how fast it airs and cools down, and how fast CO2 and moisture build up in it. Without a room it applies to every room. Administrators only.",
       "fields": {
         "device_id": {
           "name": "Room",

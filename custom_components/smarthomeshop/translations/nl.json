@@ -209,7 +209,9 @@
           "aired_enough": "Genoeg gelucht",
           "airing_time_over": "Luchttijd is om",
           "close_window": "Raam dichtdoen",
-          "warming_up": "Warmt op na het luchten"
+          "warming_up": "Warmt op na het luchten",
+          "cool_enough": "Koel genoeg",
+          "air_when_cooler": "Lucht als het buiten koeler is"
         }
       },
       "air_need": {
@@ -320,7 +322,7 @@
     },
     "mark_room_aired": {
       "name": "Kamer als gelucht markeren",
-      "description": "Legt vast dat een kamer is gelucht. Loopt er een luchtbeurt, dan wordt die afgerond.",
+      "description": "Legt vast dat een kamer is gelucht en rondt een lopende luchtbeurt af. Meldt een raamcontact dat het raam nog open is, dan wordt niets vastgelegd: die luchtbeurt telt vanzelf mee zodra het raam dicht is.",
       "fields": {
         "device_id": {
           "name": "Kamer",
@@ -352,7 +354,7 @@
     },
     "reset_air_learning": {
       "name": "Geleerd luchtgedrag wissen",
-      "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht en hoe snel CO2 en vocht oplopen. Zonder kamer geldt het voor elke kamer. Alleen voor beheerders.",
+      "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht ververst en afkoelt, en hoe snel CO2 en vocht er oplopen. Zonder kamer geldt het voor elke kamer. Alleen voor beheerders.",
       "fields": {
         "device_id": {
           "name": "Kamer",

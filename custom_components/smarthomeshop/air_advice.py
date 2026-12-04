@@ -31,6 +31,12 @@ from .air_physics import (
 
 # A need of this much or more means: time to act.
 ACTION_NEED = 60
+# Once a room asks for air it keeps asking until its need is this much lower,
+# so a reading that hovers around the limit does not ask again and again.
+ACTION_HYSTERESIS = 10
+# The mould risk needs this many hours of humidity history: in the first
+# hours one shower would count as the whole day.
+MOULD_HISTORY_HOURS = 6.0
 
 # Two humidity sensors are each a few percent off. Outdoor air only counts as
 # drier or more humid when it differs by more than they can be wrong together.
@@ -120,6 +126,8 @@ class Conditions:
     # needs a wall that stays damp for days, so the mould risk follows this
     # rather than a single shower or cooking peak.
     day_absolute_humidity: float | None = None
+    # How many hours of readings that average stands on (None: not known).
+    day_hours: float | None = None
 
 
 @dataclass
@@ -144,6 +152,8 @@ class Advice:
     surface_humidity_day: float | None = None
     surface_temperature: float | None = None
     mould_level: str | None = None
+    # The hours of readings the mould risk stands on, at most a day.
+    day_hours: int | None = None
     humidity_after: float | None = None
     # What the airing should bring the room to, so an airing in progress can
     # check the measurements instead of the clock: "co2" in ppm and
@@ -171,6 +181,7 @@ class Advice:
             "surface_humidity_day": _rounded(self.surface_humidity_day, 0),
             "surface_temperature": _rounded(self.surface_temperature, 1),
             "mould_level": self.mould_level,
+            "day_hours": self.day_hours,
             "humidity_after": _rounded(self.humidity_after, 0),
         }
 
@@ -270,8 +281,14 @@ def evaluate(
     conditions: Conditions,
     model: RoomModel | None = None,
     settings: AirSettings | None = None,
+    *,
+    was_recommended: bool = False,
 ) -> Advice:
-    """Work out the advice for one room."""
+    """Work out the advice for one room.
+
+    `was_recommended` tells that the room already asked for air: it then keeps
+    asking until the need is clearly lower, not at the first reading below it.
+    """
     model = model or RoomModel()
     settings = settings or AirSettings()
     advice = Advice()
@@ -303,6 +320,10 @@ def evaluate(
             advice.surface_humidity = surface_relative_humidity(
                 temperature, humidity, wall_outdoor, settings.temperature_factor
             )
+        history = conditions.day_hours
+        if wall_outdoor is not None and (history is None or history >= MOULD_HISTORY_HOURS):
+            if history is not None:
+                advice.day_hours = round(min(24.0, history))
             day_humidity = humidity
             if conditions.day_absolute_humidity is not None:
                 day_humidity = min(
@@ -365,6 +386,17 @@ def evaluate(
         blocked.append("cooling")
     advice.blocked = blocked
     helped = {reason: score for reason, score in scores.items() if reason not in blocked}
+    # The mould risk follows the day average and stays up for a while after
+    # the room has dried. Airing only helps while the room is damper now than
+    # the coldest wall can take, with a margin so it does not ask right after
+    # an airing that reached it.
+    if "mould" in helped and temperature is not None and advice.absolute_humidity is not None:
+        goal = _humidity_goal(conditions, settings, {"mould": helped["mould"]})
+        if goal is not None and advice.absolute_humidity <= goal + 2 * HUMIDITY_MARGIN_G_M3:
+            del helped["mould"]
+    # Cooling while the outdoor temperature is unknown is a hint to open the
+    # windows once it is cooler, not a request: nothing tells when that is.
+    cool_later = helped.pop("cooling", 0) if outdoor is None and "cooling" in helped else 0
 
     advice.need = max(scores.values(), default=0)
     if helped:
@@ -378,7 +410,8 @@ def evaluate(
         advice.state = "unknown"
         return advice
 
-    if top_helped >= ACTION_NEED:
+    threshold = ACTION_NEED - ACTION_HYSTERESIS if was_recommended else ACTION_NEED
+    if top_helped >= threshold:
         advice.recommended = True
         advice.minutes, advice.limited_by = _duration(
             conditions, model, settings, advice, helped
@@ -403,6 +436,10 @@ def evaluate(
     elif top_blocked >= ACTION_NEED:
         advice.reason = max(blocked, key=lambda reason: scores[reason])
         advice.state = "keep_closed" if advice.reason == "cooling" else "wait"
+    elif cool_later >= ACTION_NEED:
+        # "Open a window once it is cooler outside": no time, no request.
+        advice.state = "air"
+        advice.reason = "cooling"
     else:
         advice.state = "ok"
         # Still say how long a routine airing takes, for whoever wants one.
@@ -550,7 +587,7 @@ def airing_progress(
     """Judge an airing that is going on: enough yet, or open for too long?
 
     Returns the state ("airing", "aired_enough" or "close_window"), why the
-    window should close ("cooled", "long", "limit" or "heat"), the part of the
+    window should close ("cooled", "long", "limit", "heat" or "humid"), the part of the
     air that is fresh by now, the minutes still to go, whether the airing
     runs past its planned time because the air is not fresh yet, and whether
     a sensor the airing counted on stopped reporting (then the planned time
@@ -603,15 +640,23 @@ def airing_progress(
         # planned, and no sensor stopped reporting.
         checks.append((planned_minutes is not None and elapsed_minutes >= planned_minutes, None))
     humidity_target = targets.get("absolute_humidity")
+    # The outdoor air got too humid to bring the room to its target.
+    humid = False
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
         reached = current <= humidity_target + HUMIDITY_MARGIN_G_M3
-        to_go = (
-            _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant)
-            if outdoor_absolute is not None
-            else None
+        humid = (
+            not reached
+            and outdoor_absolute is not None
+            and outdoor_absolute > humidity_target + HUMIDITY_MARGIN_G_M3
         )
-        checks.append((reached, to_go))
+        if not humid:
+            to_go = (
+                _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant)
+                if outdoor_absolute is not None
+                else None
+            )
+            checks.append((reached, to_go))
     elif humidity_target is not None:
         unmeasured = True
     if cooling:
@@ -649,6 +694,10 @@ def airing_progress(
     ):
         # A warm day: the open window now lets the heat in.
         close_reason = "heat"
+    if close_reason is None and humid and enough:
+        # Everything else is reached and longer would not dry the room any
+        # more: close and wait for drier air, rather than call it aired enough.
+        close_reason = "humid"
 
     remaining = None
     if planned_minutes is not None and not time_done:

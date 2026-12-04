@@ -26,3 +26,11 @@ def test_every_advice_state_has_a_name_and_an_icon():
         states = json.loads(path.read_text())["entity"]["sensor"]["air_advice"]["state"]
         assert set(states) == set(ADVICE_OPTIONS), path.name
     assert set(icons) == set(ADVICE_OPTIONS)
+
+
+def test_cooling_says_cool_enough_and_a_hint_is_no_request():
+    assert _advice_value({"state": "aired_enough", "airing_reason": "cooling", "airing": {}}) == "cool_enough"
+    hint = {"state": "air", "reason": "cooling", "recommended": False}
+    assert _advice_value(hint) == "air_when_cooler"
+    assert _advice_value({**hint, "recommended": True}) == "air"
+

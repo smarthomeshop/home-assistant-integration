@@ -196,7 +196,7 @@ test('closing asks for every window that was opened', () => {
 test('every line that names rooms has a form for more windows', () => {
     for (const language of ['nl', 'en', 'de', 'fr', 'es']) {
         const text = airText(language);
-        for (const key of ['closeVia', 'enoughVia', 'timeToCloseVia', 'timeUpVia', 'coolVia']) {
+        for (const key of ['closeVia', 'enoughVia', 'timeToCloseVia', 'timeUpVia', 'coolVia', 'humidVia']) {
             assert.match(text[key], /\{rooms\}/, `${language}.${key}`);
             assert.match(text[`${key}Many`], /\{rooms\}/, `${language}.${key}Many`);
         }
@@ -205,6 +205,9 @@ test('every line that names rooms has a form for more windows', () => {
         assert.match(text.heldCool, /\{rooms\}/);
         assert.match(text.laterVia, /\{rooms\}/);
         assert.match(text.warm, /\{minutes\}/);
+        assert.ok(text.humid && text.humidMany, `${language}.humid`);
+        // Said once, in plain words.
+        assert.doesNotMatch(text.warm, /réaér/);
     }
 });
 
@@ -222,6 +225,27 @@ test('cooling while the outdoor temperature is unknown is not an air now', () =>
         study: { text: 'Air when cooler outside', tone: 'info' },
         hall: { text: 'Air via Kitchen when cooler outside', tone: 'info' },
         known: { text: 'Air now', tone: 'urgent' },
+    });
+    // The hint is no request: the advice says so, and the plan still shows it.
+    const hint = advice({ state: 'air', recommended: false, reason: 'cooling', minutes: null, outdoor_temperature: null });
+    assert.deepEqual(airRoomNotes(overview({ a: hint }), 'nl', NOW), { a: { text: 'Luchten zodra het buiten koeler is', tone: 'info' } });
+    // Paused stays paused.
+    assert.deepEqual(airRoomNotes(overview({ a: { ...hint, snoozed_until: '2026-01-10T13:00:00Z' } }), 'nl', NOW), {});
+});
+
+test('an airing the outdoor air no longer dries is closed without alarm', () => {
+    const humid = advice({ state: 'close_window', close_reason: 'humid' });
+    const notes = airRoomNotes(planned({ own: humid, two: humid, via: humid, many: humid }, {
+        own: { has_window: true, via_names: [], route_windows: 1 },
+        two: { has_window: true, via_names: [], route_windows: 2 },
+        via: { has_window: false, via_names: ['Kitchen'], route_windows: 1 },
+        many: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+    }), 'en', NOW);
+    assert.deepEqual(notes, {
+        own: { text: 'No longer drying, close the window', tone: 'warn' },
+        two: { text: 'No longer drying, close the windows', tone: 'warn' },
+        via: { text: 'No longer drying, close the window in Kitchen', tone: 'warn' },
+        many: { text: 'No longer drying, close the windows in Kitchen', tone: 'warn' },
     });
 });
 

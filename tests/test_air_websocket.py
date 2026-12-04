@@ -158,6 +158,8 @@ def hass(monkeypatch):
     hass = SimpleNamespace(
         states=_States(states),
         services=SimpleNamespace(async_services=lambda: {"notify": services}),
+        # No phone set up through the app: no names to show.
+        config_entries=SimpleNamespace(async_entries=lambda domain: []),
         data={DOMAIN: {"store": _Store(), AIR_ADVICE_COORDINATOR: _coordinator()}},
         sent=sent,
     )
@@ -310,7 +312,7 @@ def test_forgetting_what_rooms_learned(hass):
 @pytest.mark.parametrize(
     ("command", "message", "code"),
     [
-        (air_websocket.ws_mark_aired, {"room_id": "bedroom"}, "not_found"),
+        (air_websocket.ws_mark_aired, {"room_id": "bedroom"}, "not_ready"),
         (air_websocket.ws_snooze_air, {"hours": 1.0}, "not_ready"),
         (air_websocket.ws_reset_air_learning, {}, "not_ready"),
     ],
@@ -351,6 +353,8 @@ def test_a_save_with_an_unknown_room_keeps_everything_as_it_was(hass):
 def test_the_overview_tells_whether_phones_are_linked_to_people(hass):
     options = _call(air_websocket.ws_get_air, hass, _Connection()).result["options"]
     assert options["phones_linked"] is False
+    # No phone with the app yet: no names either.
+    assert options["phone_names"] == {}
 
 
 def test_everyone_can_end_an_airing_that_was_recognised(hass):

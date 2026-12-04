@@ -1,5 +1,7 @@
 """Tests for the air advice of one room."""
 
+from dataclasses import replace
+
 import pytest
 
 from custom_components.smarthomeshop import air_advice as advice_module
@@ -516,6 +518,8 @@ def test_cooling_without_an_outdoor_temperature_is_not_ruled_out():
     assert advice.reason == "cooling"
     assert "cooling" not in advice.blocked
     assert advice.minutes is None
+    # A hint for later, not a request: no reminder can say when it is cooler.
+    assert advice.recommended is False
 
 
 def test_a_cooling_airing_ends_on_the_temperature_not_on_co2():
@@ -601,3 +605,74 @@ def test_the_mould_need_follows_the_day_not_a_shower():
         advice.surface_humidity_day, *advice_module.MOULD_ANCHORS
     )
     assert advice.reason != "mould"
+
+
+
+def test_a_dry_room_is_not_asked_to_air_for_the_mould_risk_of_the_day():
+    # Damp for most of the day, but dry now: airing has nothing left to dry.
+    dry_now = Conditions(
+        temperature=20, humidity=45, outdoor_temperature=0, outdoor_humidity=90,
+        day_absolute_humidity=11.0,
+    )
+    advice = evaluate(dry_now, BEDROOM)
+    assert advice.mould_level == "high"
+    assert advice.recommended is False
+    assert advice.state == "ok"
+    # Still damp now: the same risk does ask for air.
+    damp_now = Conditions(
+        temperature=20, humidity=70, outdoor_temperature=0, outdoor_humidity=90,
+        day_absolute_humidity=11.0,
+    )
+    advice = evaluate(damp_now, BEDROOM)
+    assert advice.recommended is True
+    assert advice.reason == "mould"
+
+
+def test_the_mould_risk_waits_for_hours_of_history():
+    first_hours = Conditions(
+        temperature=20, humidity=70, outdoor_temperature=0, outdoor_humidity=90,
+        day_absolute_humidity=11.0, day_hours=3,
+    )
+    advice = evaluate(first_hours, BEDROOM)
+    # One shower in the first hours is not a damp day.
+    assert advice.mould_level is None
+    assert "mould" not in advice.scores
+    advice = evaluate(replace(first_hours, day_hours=8.4), BEDROOM)
+    assert advice.mould_level == "high"
+    # Said in hours until a whole day is known.
+    assert advice.day_hours == 8
+    assert advice.as_dict()["day_hours"] == 8
+    advice = evaluate(replace(first_hours, day_hours=30), BEDROOM)
+    assert advice.day_hours == 24
+
+
+def test_a_room_that_asks_for_air_keeps_asking_until_clearly_better():
+    def asks(co2, was_recommended):
+        conditions = Conditions(temperature=20, humidity=50, co2=co2, outdoor_temperature=5, outdoor_humidity=85)
+        return evaluate(conditions, BEDROOM, was_recommended=was_recommended).recommended
+
+    assert asks(1210, False) is True
+    assert asks(1190, False) is False
+    # Once asked, a reading just under the limit does not undo it.
+    assert asks(1190, True) is True
+    assert asks(1130, True) is True
+    assert asks(1100, True) is False
+
+
+def test_an_airing_for_humidity_closes_once_the_outdoor_air_cannot_dry_it():
+    start = Conditions(temperature=20, humidity=75, co2=1300, outdoor_temperature=14)
+    now = Conditions(temperature=19.8, humidity=72, co2=700, outdoor_temperature=14)
+    targets = {"co2": 650, "absolute_humidity": 9.0}
+    # Outdoor air as damp as the target: the room cannot get there.
+    progress = airing_progress(8, 8, start, now, time_constant=4, targets=targets, outdoor_absolute=11.0)
+    assert progress["state"] == "close_window"
+    assert progress["close_reason"] == "humid"
+    assert progress["extended"] is False
+    # The stale air is not gone yet: that is still worth the open window.
+    stale = Conditions(temperature=19.8, humidity=72, co2=1000, outdoor_temperature=14)
+    progress = airing_progress(4, 8, start, stale, time_constant=4, targets=targets, outdoor_absolute=11.0)
+    assert progress["state"] == "airing"
+    # Dry air outside: the airing goes on until the room is dry.
+    progress = airing_progress(8, 8, start, now, time_constant=4, targets=targets, outdoor_absolute=6.0)
+    assert progress["state"] == "airing"
+    assert progress["extended"] is True

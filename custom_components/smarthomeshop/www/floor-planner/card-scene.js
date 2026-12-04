@@ -1882,7 +1882,8 @@ function paintSpace(plan, camera, selected, {
   draft = false,
   wallMode,
   daylight = "studio",
-  roomNotes = null
+  roomNotes = null,
+  noteSize = 0.243
 } = {}) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const include = ([x, y]) => {
@@ -1930,6 +1931,18 @@ function paintSpace(plan, camera, selected, {
             ${dropLines.map((point2) => spacePolygon("polyline", [project(point2), ceilingPoint(point2)])).join("")}
         </g>`;
   });
+  const floorWidthAt = (room, [x, y]) => {
+    const corners = roomCorners(room).map((point2) => projectSpace(point2, 0, camera));
+    let left2 = -Infinity, right2 = Infinity;
+    corners.forEach((a, index) => {
+      const b = corners[(index + 1) % corners.length];
+      if (a[1] === b[1] || (a[1] - y) * (b[1] - y) > 0) return;
+      const crossing2 = a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
+      if (crossing2 <= x) left2 = Math.max(left2, crossing2);
+      else right2 = Math.min(right2, crossing2);
+    });
+    return Number.isFinite(left2) && Number.isFinite(right2) ? 2 * Math.min(x - left2, right2 - x) : 0;
+  };
   const labels = plan.rooms.map((room) => {
     const note = roomNotes?.get(room.haRoom ?? room.id);
     const named = Math.min(room.width, room.depth) >= 2;
@@ -1938,7 +1951,7 @@ function paintSpace(plan, camera, selected, {
     const [x, y] = project([label.x, label.y]);
     const name = named ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>` : "";
     if (!note?.text) return name;
-    const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, 0.22);
+    const lines = noteLines(note.text, Math.max(Math.min(room.width, room.depth) * 1.1, floorWidthAt(room, [x, y]) * 0.9), noteSize);
     const title = named || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
     const tone = escapeText(note.tone ?? "");
     if (lines.length === 1 && !title) {
@@ -2016,7 +2029,8 @@ function paintBuilding(floors, camera, separation = 1, staircase = null, paintCo
   draft = false,
   wallMode,
   daylight = "studio",
-  roomNotes = null
+  roomNotes = null,
+  noteSize
 } = {}) {
   const levels = [...floors].sort((a, b) => a.level - b.level);
   const base = levels[0]?.level ?? 0;
@@ -2032,7 +2046,8 @@ function paintBuilding(floors, camera, separation = 1, staircase = null, paintCo
       draft,
       wallMode,
       daylight,
-      roomNotes
+      roomNotes,
+      noteSize
     });
     if (!scene) return [];
     const [x2, y2, width2, height2] = scene.viewBox.split(" ").map(Number);
@@ -3201,6 +3216,10 @@ function withoutHiddenRooms(project) {
 // src/ha/ha-air.js
 var airCopy = {
   nl: {
+    humid: "Droogt niet meer, raam dichtdoen",
+    humidMany: "Droogt niet meer, ramen dichtdoen",
+    humidVia: "Droogt niet meer, raam in {rooms} dichtdoen",
+    humidViaMany: "Droogt niet meer, ramen in {rooms} dichtdoen",
     air: "Nu luchten, {minutes} min",
     airOpen: "Nu luchten",
     brief: "Kort luchten, {minutes} min",
@@ -3238,6 +3257,10 @@ var airCopy = {
     warmOpen: "Warmt op na het luchten"
   },
   en: {
+    humid: "No longer drying, close the window",
+    humidMany: "No longer drying, close the windows",
+    humidVia: "No longer drying, close the window in {rooms}",
+    humidViaMany: "No longer drying, close the windows in {rooms}",
     air: "Air now, {minutes} min",
     airOpen: "Air now",
     brief: "Air briefly, {minutes} min",
@@ -3275,6 +3298,10 @@ var airCopy = {
     warmOpen: "Warming up after airing"
   },
   de: {
+    humid: "Trocknet nicht mehr, Fenster schließen",
+    humidMany: "Trocknet nicht mehr, Fenster schließen",
+    humidVia: "Trocknet nicht mehr, Fenster in {rooms} schließen",
+    humidViaMany: "Trocknet nicht mehr, Fenster in {rooms} schließen",
     air: "Jetzt lüften, {minutes} Min.",
     airOpen: "Jetzt lüften",
     brief: "Kurz lüften, {minutes} Min.",
@@ -3312,6 +3339,10 @@ var airCopy = {
     warmOpen: "Wärmt nach dem Lüften auf"
   },
   fr: {
+    humid: "N'assèche plus, fermez la fenêtre",
+    humidMany: "N'assèche plus, fermez les fenêtres",
+    humidVia: "N'assèche plus, fermez la fenêtre dans {rooms}",
+    humidViaMany: "N'assèche plus, fermez les fenêtres dans {rooms}",
     air: "Aérez maintenant, {minutes} min",
     airOpen: "Aérez maintenant",
     brief: "Aérez brièvement, {minutes} min",
@@ -3345,10 +3376,14 @@ var airCopy = {
     cool: "Assez frais",
     coolVia: "Assez frais, fermez la fenêtre dans {rooms}",
     coolViaMany: "Assez frais, fermez les fenêtres dans {rooms}",
-    warm: "Se réchauffe, réaérez dans {minutes} min",
+    warm: "Se réchauffe, aérez de nouveau dans {minutes} min",
     warmOpen: "Se réchauffe après l'aération"
   },
   es: {
+    humid: "Ya no seca, cierra la ventana",
+    humidMany: "Ya no seca, cierra las ventanas",
+    humidVia: "Ya no seca, cierra la ventana en {rooms}",
+    humidViaMany: "Ya no seca, cierra las ventanas en {rooms}",
     air: "Ventila ahora, {minutes} min",
     airOpen: "Ventila ahora",
     brief: "Ventila brevemente, {minutes} min",
@@ -3397,12 +3432,12 @@ function roomNote(advice, plan, text, now) {
   switch (advice.state) {
     case "air":
     case "air_briefly": {
-      if (!advice.recommended || Date.parse(advice.snoozed_until ?? "") > now) return null;
+      if (Date.parse(advice.snoozed_until ?? "") > now) return null;
+      const later = advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null;
+      if (later && !plan?.route_missing) return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: "info" };
+      if (!advice.recommended) return null;
       const tone = advice.state === "air" ? "urgent" : "warn";
       if (plan?.route_missing) return { text: text.noWindow, tone };
-      if (advice.state === "air" && advice.reason === "cooling" && advice.minutes == null && advice.outdoor_temperature == null) {
-        return { text: rooms ? fill(text.laterVia, { rooms }) : text.later, tone: "info" };
-      }
       if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
       if (advice.minutes == null) return { text: text.airOpen, tone };
       return { text: fill(advice.state === "air" ? text.air : text.brief, { minutes: advice.minutes }), tone };
@@ -3422,6 +3457,7 @@ function roomNote(advice, plan, text, now) {
       return { text: closeLine(text.enough, "enoughVia"), tone: "good" };
     case "close_window":
       if (advice.close_reason === "limit") return { text: closeLine(text.timeToClose, "timeToCloseVia"), tone: "warn" };
+      if (advice.close_reason === "humid") return { text: closeLine(many ? text.humidMany : text.humid, "humidVia"), tone: "warn" };
       return { text: closeLine(many ? text.closeMany : text.close, "closeVia"), tone: "urgent" };
     case "keep_closed":
       return { text: text.keepClosed, tone: "info" };
@@ -3446,6 +3482,7 @@ function airRoomNotes(overview, language, now = Date.now()) {
 }
 
 // src/ha/card-scene.js
+var MIN_TEXT_PX = 11;
 function prepareCardPlan(saved, rooms, profiles, haDevices) {
   const devices2 = plannerDevices(profiles, haDevices);
   const project = withoutHiddenRooms(validProject(saved) ? saved : projectFromRooms(rooms, profiles, devices2));
@@ -3526,6 +3563,7 @@ var FloorCardScene = class extends HTMLElement {
   #daylight;
   #floors = [];
   #planSizes = /* @__PURE__ */ new Map();
+  #spaceNote = 0.243;
   #sceneKey = "";
   #people = [];
   #trails = [];
@@ -3681,8 +3719,8 @@ var FloorCardScene = class extends HTMLElement {
     }
     this.#sizeLabels();
   }
-  // Names and notes never get smaller than 9 pixels on screen, as in the
-  // editor: on a phone the whole home is small, the text stays readable.
+  // Names and notes never get smaller than 11 pixels on screen: on a phone
+  // the whole home is small, the text stays easy to read.
   #sizeLabels() {
     if (this.#scene?.view === "2d") {
       this.#sizePlanLabels();
@@ -3693,10 +3731,14 @@ var FloorCardScene = class extends HTMLElement {
     const { width, height } = svg.viewBox.baseVal;
     const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
     if (!(pixelsPerUnit > 0)) return;
-    svg.style.setProperty("--fp-space-label", `${Math.max(0.27, 9 / pixelsPerUnit)}px`);
-    svg.style.setProperty("--fp-space-note", `${Math.max(0.27 * 0.9, 9 / pixelsPerUnit)}px`);
+    svg.style.setProperty("--fp-space-label", `${Math.max(0.27, MIN_TEXT_PX / pixelsPerUnit)}px`);
+    const note = Math.max(0.27 * 0.9, MIN_TEXT_PX / pixelsPerUnit);
+    svg.style.setProperty("--fp-space-note", `${note}px`);
+    if (Math.abs(note - this.#spaceNote) <= this.#spaceNote * 0.04) return;
+    this.#spaceNote = note;
+    if (this.#scene?.notes) this.#render();
   }
-  // On the flat plan names stay 11 and notes 9 pixels or more. Notes wrap at
+  // On the flat plan names and notes stay 11 pixels or more. Notes wrap at
   // their size, so a new size draws the plan again.
   #sizePlanLabels() {
     let redraw = false;
@@ -3704,7 +3746,7 @@ var FloorCardScene = class extends HTMLElement {
       const [, , width, height] = svg.getAttribute("viewBox").split(" ").map(Number);
       const pixelsPerUnit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
       if (!(pixelsPerUnit > 0)) continue;
-      const sizes = { label: Math.max(0.238, 11 / pixelsPerUnit), note: Math.max(0.17, 9 / pixelsPerUnit) };
+      const sizes = { label: Math.max(0.238, MIN_TEXT_PX / pixelsPerUnit), note: Math.max(0.17, MIN_TEXT_PX / pixelsPerUnit) };
       svg.style.setProperty("--fp-label-size", `${sizes.label}px`);
       svg.style.setProperty("--fp-room-size", `${sizes.note}px`);
       const floor = svg.parentElement.dataset.floor;
@@ -3747,7 +3789,7 @@ var FloorCardScene = class extends HTMLElement {
       const ownStair = staircase?.lower === first.id || staircase?.upper === first.id;
       const draft = Boolean(this.#drag?.moved);
       const daylight = this.#daylight = daylightAt();
-      const space = stacked ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight, roomNotes }) : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes });
+      const space = stacked ? paintBuilding(floors, this.#camera, spacing, staircase, null, { selected, paintForeground: liveLayer, draft, daylight, roomNotes, noteSize: this.#spaceNote }) : paintSpace(first.plan, this.#camera, selected, { staircase: ownStair ? staircase : null, upperStair: staircase?.upper === first.id, draft, daylight, roomNotes, noteSize: this.#spaceNote });
       if (!space) return;
       this.#root.innerHTML = `<svg class="map-3d" ${this.#drag ? "data-dragging" : ""} viewBox="${zoomedViewBox(space.viewBox.split(" ").map(Number), this.#zoom)}"
                 data-view="${space.viewBox}" role="img" aria-label="${escapeText(labels.map)} · 3D">${space.markup}${stacked ? "" : liveLayer(first)}</svg>`;

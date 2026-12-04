@@ -82,7 +82,7 @@ function paintWallSupport(item, height, project, wallTop) {
 
 export function paintSpace(plan, camera, selected, {
     sensorHeight = sensorMountHeight, decorations = true, interactiveSensors = false, staircase = null, upperStair = false, coverage = null, sceneId, showWallMount = false,
-    draft = false, wallMode, daylight = 'studio', roomNotes = null,
+    draft = false, wallMode, daylight = 'studio', roomNotes = null, noteSize = .243,
 } = {}) {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const include = ([x, y]) => {
@@ -127,6 +127,21 @@ export function paintSpace(plan, camera, selected, {
         </g>`;
     });
 
+    // How wide the floor of a room is on screen along the line through a
+    // point, counted as twice the distance to its nearest side so text centred
+    // there stays on the floor.
+    const floorWidthAt = (room, [x, y]) => {
+        const corners = roomCorners(room).map(point => projectSpace(point, 0, camera));
+        let left = -Infinity, right = Infinity;
+        corners.forEach((a, index) => {
+            const b = corners[(index + 1) % corners.length];
+            if (a[1] === b[1] || (a[1] - y) * (b[1] - y) > 0) return;
+            const crossing = a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
+            if (crossing <= x) left = Math.max(left, crossing);
+            else right = Math.min(right, crossing);
+        });
+        return Number.isFinite(left) && Number.isFinite(right) ? 2 * Math.min(x - left, right - x) : 0;
+    };
     // A host can hang one short line under the name of a room: { text, tone }.
     // It is its own text, so a room too small for its name still shows it and
     // it stays readable when a person walks behind the name.
@@ -139,8 +154,11 @@ export function paintSpace(plan, camera, selected, {
         const name = named
             ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>` : '';
         if (!note?.text) return name;
-        // A long note wraps onto more lines; in a small room they sit around its middle.
-        const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, .22);
+        // A long note wraps onto more lines at the size it is shown at, as wide
+        // as the floor is on screen around its middle (a room seen at an angle
+        // is wider there than its narrowest wall); in a small room the lines
+        // sit around its middle.
+        const lines = noteLines(note.text, Math.max(Math.min(room.width, room.depth) * 1.1, floorWidthAt(room, [x, y]) * .9), noteSize);
         // A room too small for its name label still names itself on the first
         // line, so the note cannot be read as being about the room next door.
         const title = named || !room.name ? '' : room.name.length > 14 ? room.name.slice(0, 13) + '...' : room.name;
@@ -217,14 +235,14 @@ function spaceGrid(camera, view) {
 }
 
 export function paintBuilding(floors, camera, separation = 1, staircase = null, paintCoverage = null, {
-    selected = null, sensorHeight, paintForeground, draft = false, wallMode, daylight = 'studio', roomNotes = null,
+    selected = null, sensorHeight, paintForeground, draft = false, wallMode, daylight = 'studio', roomNotes = null, noteSize,
 } = {}) {
     const levels = [...floors].sort((a, b) => a.level - b.level);
     const base = levels[0]?.level ?? 0;
     const scenes = levels.flatMap(floor => {
         const upperStair = staircase?.upper === floor.id;
         const scene = paintSpace(floor.plan, camera, selected, {
-            decorations: false, staircase: upperStair ? staircase : null, upperStair, coverage: paintCoverage?.(floor, camera), sensorHeight, sceneId: floor.id, draft, wallMode, daylight, roomNotes,
+            decorations: false, staircase: upperStair ? staircase : null, upperStair, coverage: paintCoverage?.(floor, camera), sensorHeight, sceneId: floor.id, draft, wallMode, daylight, roomNotes, noteSize,
         });
         if (!scene) return [];
         const [x, y, width, height] = scene.viewBox.split(' ').map(Number);
