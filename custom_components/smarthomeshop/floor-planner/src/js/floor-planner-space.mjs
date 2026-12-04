@@ -1,5 +1,5 @@
 import { ceilingHeightAt, ceilingPitch, ceilingPosition } from './floor-planner-ceiling.mjs';
-import { escapeText, sensorMarkerAttributes } from './floor-planner-drawing.mjs';
+import { escapeText, noteLines, sensorMarkerAttributes } from './floor-planner-drawing.mjs';
 import { daylightFor } from './floor-planner-daylight.mjs';
 import { paintDevice } from './floor-planner-device-mesh.mjs';
 import { devices, installationFor, roomForDevice, wallVector } from './floor-planner-model.mjs';
@@ -138,8 +138,16 @@ export function paintSpace(plan, camera, selected, {
         const [x, y] = project([label.x, label.y]);
         const name = named
             ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>` : '';
-        return name + (note?.text
-            ? `<text class="fp-space-room-label fp-space-room-note" data-tone="${escapeText(note.tone ?? '')}" x="${x}" y="${y}" dy="${named ? '1.6em' : '0'}">${escapeText(note.text)}</text>` : '');
+        if (!note?.text) return name;
+        // A long note wraps onto more lines; in a small room they sit around its middle.
+        const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, .22);
+        const tone = escapeText(note.tone ?? '');
+        if (lines.length === 1) {
+            return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named ? '1.6em' : '0'}">${escapeText(lines[0])}</text>`;
+        }
+        const first = named ? '1.6em' : `${-(lines.length - 1) * .58}em`;
+        return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${lines.map((line, index) =>
+            `<tspan x="${x}" dy="${index ? '1.15em' : first}">${escapeText(line)}</tspan>`).join('')}</text>`;
     });
     const markers = plan.sensors.map((item, index) => {
         const { mount } = devices[item.model];

@@ -6,7 +6,7 @@ import { coverageCells, coverageSummary, paintCoverageHeat } from '../src/js/flo
 import { blankPlan, validPlan } from '../src/js/floor-planner-model.mjs';
 import { paintPerson } from '../src/js/floor-planner-person.mjs';
 import { defaultSpaceCamera, paintSpace } from '../src/js/floor-planner-space.mjs';
-import { paintPlan } from '../src/js/floor-planner-drawing.mjs';
+import { noteLines, paintPlan } from '../src/js/floor-planner-drawing.mjs';
 import { removeOrphanedSensorZones, removeZonesOwnedBySensor } from '../src/js/floor-planner-zones.mjs';
 
 const room = { id: 'room', name: 'Living', x: 0, y: 0, width: 5, depth: 4, height: 2.6 };
@@ -36,16 +36,28 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     assert.match(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: new Map([['ha-room', { text: 'Airing' }]]) }).markup,
         /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*>Airing<\/text>/);
     assert.doesNotMatch(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: notes }).markup, /fp-space-room-note/);
-    // A room too narrow for its name still shows the note, in its middle.
+    // A room too narrow for its name still shows the note, in its middle, on as many lines as it needs.
     const narrow = plan({ furniture: [], rooms: [{ ...room, width: 1.4 }] });
     const small = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: notes }).markup;
     assert.doesNotMatch(small, />Living</);
-    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*dy="0">Air now, 5 min &lt;b&gt;<\/text>/);
+    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-0.58em">Air now,<\/tspan><tspan [^>]*dy="1.15em">5 min &lt;b&gt;<\/tspan><\/text>/);
+    const short = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: new Map([['room', { text: 'Airing' }]]) }).markup;
+    assert.match(short, /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*dy="0">Airing<\/text>/);
 
     const number = new Intl.NumberFormat('en');
     assert.doesNotMatch(paintPlan(plan({ furniture: [] }), false, null, number), /fp-room-note/);
     assert.match(paintPlan(plan({ furniture: [] }), false, null, number, null, { roomNotes: notes }),
         /<text class="fp-room-note" data-tone="warn" y="[.\d]+">Air now, 5 min &lt;b&gt;<\/text>/);
+    // On the flat plan a small room wraps the note instead of cutting it off.
+    const bathroom = paintPlan(plan({ furniture: [], rooms: [{ ...room, width: 1.8 }] }), false, null, number, null,
+        { roomNotes: new Map([['room', { text: 'Air via Slaapkamer, 3 min', tone: 'urgent' }]]) });
+    assert.match(bathroom, /<text class="fp-room-note" data-tone="urgent" y="[.\d]+"><tspan x="0" dy="0">Air via<\/tspan><tspan x="0" dy="1.2em">Slaapkamer,<\/tspan><tspan x="0" dy="1.2em">3 min<\/tspan><\/text>/);
+});
+
+test('a room note wraps on words and keeps a number with its unit', () => {
+    assert.deepEqual(noteLines('Air now, 6 min', 4, .17), ['Air now, 6 min']);
+    assert.deepEqual(noteLines('Airing, 4 of 9 min', 1.2, .17), ['Airing, 4 of', '9 min']);
+    assert.deepEqual(noteLines('', 2, .17), []);
 });
 
 test('walls can stand up, follow the camera or stay down', () => {

@@ -149,6 +149,26 @@ export const sensorMarkerAttributes = (item, index) =>
 // With casing, every room outline gets a wider line in the floor colour under
 // it. The editor asks for that while the floors are see-through on top of an
 // image, where the outline alone would fade into a light plan.
+// Splits a room note into the lines that fit a room of this width, so a
+// small room never cuts it off. A number stays with the word after it
+// ("3 min"). Size is the font size in metres.
+export function noteLines(text, width, size) {
+    const perLine = Math.max(8, Math.floor(width / (size * .56)));
+    const words = String(text).split(/\s+/).filter(Boolean);
+    const tokens = [];
+    for (let index = 0; index < words.length; index++) {
+        const glue = /^\d+$/.test(words[index]) && index + 1 < words.length;
+        tokens.push(glue ? `${words[index]} ${words[++index]}` : words[index]);
+    }
+    const lines = [];
+    for (const token of tokens) {
+        const last = lines.length - 1;
+        if (last >= 0 && `${lines[last]} ${token}`.length <= perLine) lines[last] += ` ${token}`;
+        else lines.push(token);
+    }
+    return lines;
+}
+
 export function paintPlan(plan, showCoverage, selected, number, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null } = {}) {
     const selectedClass = item => selected === item.id ? ' selected' : '';
     const activeSensor = plan.sensors.find(item => item.id === selected);
@@ -162,12 +182,16 @@ export function paintPlan(plan, showCoverage, selected, number, focus = null, { 
         const measures = room.outline ? `${number.format(roomArea(room))} m²` : `${number.format(room.width)} × ${number.format(room.depth)} m`;
         const label = room.outline ? roomLabelPosition(room) : null;
         const note = roomNotes?.get(room.haRoom ?? room.id);
-        const noteText = y => note?.text ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(note.text)}</text>` : '';
+        const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - .4, .17) : [];
+        const noteText = y => !lines.length ? ''
+            : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${escapeText(lines[0])}</text>`
+            : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? '')}" y="${y}">${lines.map((line, index) =>
+                `<tspan x="0" dy="${index ? '1.2em' : '0'}">${escapeText(line)}</tspan>`).join('')}</text>`;
         const name = room.name.length > 24 && label ? room.name.slice(0, 23) + '...' : room.name;
         return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
             ${label ? `<g class="fp-room-label" text-anchor="middle" transform="translate(${label.x - room.x} ${label.y - room.y})">
                 <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures}</text>${noteText('.56')}
-            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - .31}" height="1.5" overflow="hidden">
+            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - .31}" height="${Math.max(1.5, Math.min(room.depth - .25, 1.2 + lines.length * .22))}" overflow="hidden">
                 <text y=".34">${escapeText(room.name)}</text>
                 <text class="fp-room-size" y=".64">${measures}</text>${noteText('.94')}
             </svg>`}

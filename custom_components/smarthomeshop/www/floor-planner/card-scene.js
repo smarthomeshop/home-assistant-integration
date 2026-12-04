@@ -778,6 +778,22 @@ function ceilingMask(rooms, sensors, heightTagSensor) {
     </mask>`;
 }
 var sensorMarkerAttributes = (item, index) => `data-sensor-marker="" tabindex="0" role="button" aria-haspopup="dialog" aria-label="${String(index + 1).padStart(2, "0")} · ${devices[item.model].name}"`;
+function noteLines(text, width, size) {
+  const perLine = Math.max(8, Math.floor(width / (size * 0.56)));
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const tokens = [];
+  for (let index = 0; index < words.length; index++) {
+    const glue = /^\d+$/.test(words[index]) && index + 1 < words.length;
+    tokens.push(glue ? `${words[index]} ${words[++index]}` : words[index]);
+  }
+  const lines = [];
+  for (const token of tokens) {
+    const last = lines.length - 1;
+    if (last >= 0 && `${lines[last]} ${token}`.length <= perLine) lines[last] += ` ${token}`;
+    else lines.push(token);
+  }
+  return lines;
+}
 function paintPlan(plan, showCoverage, selected, number2, focus = null, { measures = false, interactiveSensors = false, radarOptions, casing = false, motion = false, roomNotes = null } = {}) {
   const selectedClass = (item) => selected === item.id ? " selected" : "";
   const activeSensor = plan.sensors.find((item) => item.id === selected);
@@ -791,12 +807,13 @@ function paintPlan(plan, showCoverage, selected, number2, focus = null, { measur
     const measures2 = room.outline ? `${number2.format(roomArea(room))} m²` : `${number2.format(room.width)} × ${number2.format(room.depth)} m`;
     const label = room.outline ? roomLabelPosition(room) : null;
     const note = roomNotes?.get(room.haRoom ?? room.id);
-    const noteText = (y) => note?.text ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(note.text)}</text>` : "";
+    const lines = note?.text ? noteLines(note.text, (label ? Math.min(room.width ?? 3, room.depth ?? 3) : room.width) - 0.4, 0.17) : [];
+    const noteText = (y) => !lines.length ? "" : lines.length === 1 ? `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${escapeText(lines[0])}</text>` : `<text class="fp-room-note" data-tone="${escapeText(note.tone ?? "")}" y="${y}">${lines.map((line, index) => `<tspan x="0" dy="${index ? "1.2em" : "0"}">${escapeText(line)}</tspan>`).join("")}</text>`;
     const name = room.name.length > 24 && label ? room.name.slice(0, 23) + "..." : room.name;
     return `<g pointer-events="none" transform="translate(${room.x} ${room.y})">
             ${label ? `<g class="fp-room-label" text-anchor="middle" transform="translate(${label.x - room.x} ${label.y - room.y})">
                 <text>${escapeText(name)}</text><text class="fp-room-size" y=".28">${measures2}</text>${noteText(".56")}
-            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - 0.31}" height="1.5" overflow="hidden">
+            </g>` : `<svg class="fp-room-label" x=".23" y=".17" width="${room.width - 0.31}" height="${Math.max(1.5, Math.min(room.depth - 0.25, 1.2 + lines.length * 0.22))}" overflow="hidden">
                 <text y=".34">${escapeText(room.name)}</text>
                 <text class="fp-room-size" y=".64">${measures2}</text>${noteText(".94")}
             </svg>`}
@@ -1920,7 +1937,14 @@ function paintSpace(plan, camera, selected, {
     const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named ? 0.68 : 0.5) });
     const [x, y] = project([label.x, label.y]);
     const name = named ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>` : "";
-    return name + (note?.text ? `<text class="fp-space-room-label fp-space-room-note" data-tone="${escapeText(note.tone ?? "")}" x="${x}" y="${y}" dy="${named ? "1.6em" : "0"}">${escapeText(note.text)}</text>` : "");
+    if (!note?.text) return name;
+    const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, 0.22);
+    const tone = escapeText(note.tone ?? "");
+    if (lines.length === 1) {
+      return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named ? "1.6em" : "0"}">${escapeText(lines[0])}</text>`;
+    }
+    const first = named ? "1.6em" : `${-(lines.length - 1) * 0.58}em`;
+    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${lines.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : first}">${escapeText(line)}</tspan>`).join("")}</text>`;
   });
   const markers = plan.sensors.map((item, index) => {
     const { mount } = devices[item.model];

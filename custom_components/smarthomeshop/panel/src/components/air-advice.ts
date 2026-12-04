@@ -905,7 +905,9 @@ export class AirAdviceSection extends LitElement {
             <p class="sub">${this._t('Aired through')}</p>
             <p class="muted">${room.plan.route_missing && !settings.via_room_ids.length
               ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
-              : this._t('Leave blank to follow the doors in the floor plan.')}</p>
+              : !settings.via_room_ids.length && room.plan.via_names.length
+                ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: room.plan.via_names.join(', ') })
+                : this._t('Leave blank to follow the doors in the floor plan.')}</p>
             <div class="checks">
               ${others.map(other => html`
                 <label class="check">
@@ -918,7 +920,9 @@ export class AirAdviceSection extends LitElement {
           <p class="sub">${this._t('Window contacts')}</p>
           <p class="muted">${room.plan.area_contacts.length && !settings.window_entities.length
             ? this._t('Used automatically from the Home Assistant area: {count}', { count: room.plan.area_contacts.length })
-            : this._t('Without a contact the airing is recognised from the measurements.')}</p>
+            : contacts.length
+              ? this._t('Without a contact the airing is recognised from the measurements.')
+              : this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</p>
           ${contacts.length ? html`
             <div class="checks">
               ${contacts.map(contact => html`
