@@ -3525,18 +3525,18 @@ var tinyOf = {
   heldTime: "keepIt",
   heldCool: "keepIt",
   heldHumid: "keepIt",
-  closeVia: "close",
-  enoughVia: "close",
-  timeToCloseVia: "close",
-  timeUpVia: "close",
-  coolVia: "close",
-  humidVia: "close",
-  closeViaMany: "closeMany",
-  enoughViaMany: "closeMany",
-  timeToCloseViaMany: "closeMany",
-  timeUpViaMany: "closeMany",
-  coolViaMany: "closeMany",
-  humidViaMany: "closeMany"
+  closeVia: "timeToClose",
+  enoughVia: "timeToClose",
+  timeToCloseVia: "timeToClose",
+  timeUpVia: "timeToClose",
+  coolVia: "timeToClose",
+  humidVia: "timeToClose",
+  closeViaMany: "timeToClose",
+  enoughViaMany: "timeToClose",
+  timeToCloseViaMany: "timeToClose",
+  timeUpViaMany: "timeToClose",
+  coolViaMany: "timeToClose",
+  humidViaMany: "timeToClose"
 };
 function roomNote(advice, plan, text, now) {
   if (!advice) return null;

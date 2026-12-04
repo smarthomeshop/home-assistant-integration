@@ -113,12 +113,13 @@ const shortOf = {
 
 // The action alone, for a room too small even for the short form, such as a
 // toilet on a phone. The other rooms the line names are on the dashboard and
-// in the list a screen reader gets.
+// in the list a screen reader gets. A room aired through another one has no
+// window of its own, so it is told it is time to close, not to close a window.
 const tinyOf = {
     via: 'airOpen', viaOpen: 'airOpen', laterVia: 'later',
     held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt',
-    closeVia: 'close', enoughVia: 'close', timeToCloseVia: 'close', timeUpVia: 'close', coolVia: 'close', humidVia: 'close',
-    closeViaMany: 'closeMany', enoughViaMany: 'closeMany', timeToCloseViaMany: 'closeMany', timeUpViaMany: 'closeMany', coolViaMany: 'closeMany', humidViaMany: 'closeMany',
+    closeVia: 'timeToClose', enoughVia: 'timeToClose', timeToCloseVia: 'timeToClose', timeUpVia: 'timeToClose', coolVia: 'timeToClose', humidVia: 'timeToClose',
+    closeViaMany: 'timeToClose', enoughViaMany: 'timeToClose', timeToCloseViaMany: 'timeToClose', timeUpViaMany: 'timeToClose', coolViaMany: 'timeToClose', humidViaMany: 'timeToClose',
 };
 
 // One colour per state, the same as on the dashboard cards.

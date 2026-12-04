@@ -339,8 +339,8 @@ test('a long line has a short form that keeps what to do', () => {
         warm: [advice({ state: 'warming_up', warm_up_minutes: 12 }), own],
     };
     const actions = {
-        en: /^(Air|Keep|Close|Warming)/, nl: /(luchten|laten|dichtdoen|Warmt)/, de: /(lüften|lassen|schließen|Wärmt)/,
-        fr: /^(Aérez|Laissez|Fermez|Se réchauffe)/, es: /^(Ventila|Déjala|Cierra|Calentándose)/,
+        en: /^(Air|Keep|Close|Warming|Time to close)/, nl: /(luchten|laten|dichtdoen|Warmt|Tijd om dicht te doen)/, de: /(lüften|lassen|schließen|Wärmt|Zeit zum Schließen)/,
+        fr: /^(Aérez|Laissez|Fermez|Se réchauffe|Il est temps de fermer)/, es: /^(Ventila|Déjala|Cierra|Calentándose|Hora de cerrar)/,
     };
     for (const language of Object.keys(actions)) {
         const shown = roomNotesWithShort(planned(Object.fromEntries(Object.entries(states).map(([key, [room]]) => [key, room])),
@@ -354,6 +354,10 @@ test('a long line has a short form that keeps what to do', () => {
             }
         }
     }
+    // A room aired through another one has no window of its own to close.
+    const through = roomNotesWithShort(planned({ enough: states.enough[0] }, { enough: rooms }), 'en', NOW);
+    assert.equal(through.enough.short, 'Close the window in Kitchen');
+    assert.equal(through.enough.tiny, 'Time to close');
     for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
         for (const note of Object.values(roomNotesWithShort(planned({ a: advice({ state: 'air', need: 70, recommended: true, minutes: 6 }) }, { a: { has_window: false, via_names: ['Kitchen'], route_windows: 1 } }), language, NOW))) {
             assert.ok(note.short && note.text.startsWith(note.short) && note.short.length < note.text.length, `${language}: ${note.text}`);
