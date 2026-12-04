@@ -351,7 +351,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         else:
             minutes = max(0.0, (now - previous).total_seconds() / 60)
             mean += (temperature - mean) * (1 - math.exp(-minutes / OUTDOOR_MEAN_MINUTES))
-        home["outdoor_mean"] = round(mean, 2)
+        # Full precision: a step of one minute moves a day long average by
+        # less than a rounding step, so a rounded value would never change.
+        home["outdoor_mean"] = mean
         home["outdoor_mean_at"] = now.isoformat()
         return mean
 
@@ -751,7 +753,7 @@ def _register_services(hass: HomeAssistant, coordinator: AirAdviceCoordinator) -
             {
                 **_TARGET,
                 vol.Optional("hours", default=1): vol.All(
-                    vol.Coerce(float), vol.Range(min=0.25, max=24)
+                    vol.Coerce(float), vol.Range(min=0, max=24)
                 ),
             }
         ),

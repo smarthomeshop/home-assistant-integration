@@ -78,8 +78,11 @@ def airing_started(
             and still_falling
         ):
             return _between(recent, peak_minute, +1)
-        # With a CO2 sensor in the room, a cold draught alone is no airing.
-        return None
+        if excess >= MIN_CO2_EXCESS:
+            # With enough CO2 in the room to show a fall, a cold draught alone
+            # is no airing. With little CO2 to lose, the room cooling and
+            # drying together is still a sign.
+            return None
 
     temperature = _values(recent, "temperature")
     humidity = _values(recent, "absolute_humidity")

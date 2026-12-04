@@ -33,8 +33,8 @@ mark_room_aired:
         text:
 
 snooze_air_advice:
-  name: Snooze air advice
-  description: Keeps the air advice and its notifications quiet for a while. Without a room it applies to every room.
+  name: Pause air advice
+  description: Pauses the requests to air a room and their notifications for a while. Advice to close a window that is open stays active. Without a room it applies to every room.
   fields:
     device_id:
       name: Room
@@ -53,11 +53,11 @@ snooze_air_advice:
         text:
     hours:
       name: Hours
-      description: How long to stay quiet.
+      description: How long to pause. 0 ends a pause that is running.
       default: 1
       selector:
         number:
-          min: 0.25
+          min: 0
           max: 24
           step: 0.25
           unit_of_measurement: h

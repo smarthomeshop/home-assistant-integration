@@ -203,7 +203,7 @@
           "ok": "L'air est bon",
           "air": "Aérer maintenant",
           "air_briefly": "Aérer brièvement",
-          "wait": "Aérer n'aide pas maintenant",
+          "wait": "Attendre avant d'aérer",
           "keep_closed": "Garder les fenêtres fermées",
           "airing": "Aération en cours",
           "aired_enough": "Assez aéré",
@@ -331,8 +331,8 @@
       }
     },
     "snooze_air_advice": {
-      "name": "Reporter le conseil d'aération",
-      "description": "Met en pause le conseil d'aération et ses notifications pendant un moment. Sans pièce, cela s'applique à toutes les pièces.",
+      "name": "Mettre en pause le conseil d'aération",
+      "description": "Met en pause pendant un moment les demandes d'aérer une pièce et leurs notifications. Le conseil de fermer une fenêtre ouverte reste actif. Sans pièce, cela s'applique à toutes les pièces.",
       "fields": {
         "device_id": {
           "name": "Pièce",
@@ -344,7 +344,7 @@
         },
         "hours": {
           "name": "Heures",
-          "description": "Combien de temps rester silencieux."
+          "description": "Durée de la pause. 0 met fin à une pause en cours."
         }
       }
     },

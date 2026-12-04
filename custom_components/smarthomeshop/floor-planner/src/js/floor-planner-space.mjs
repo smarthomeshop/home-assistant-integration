@@ -141,13 +141,17 @@ export function paintSpace(plan, camera, selected, {
         if (!note?.text) return name;
         // A long note wraps onto more lines; in a small room they sit around its middle.
         const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, .22);
+        // A room too small for its name label still names itself on the first
+        // line, so the note cannot be read as being about the room next door.
+        const title = named || !room.name ? '' : room.name.length > 14 ? room.name.slice(0, 13) + '...' : room.name;
         const tone = escapeText(note.tone ?? '');
-        if (lines.length === 1) {
+        if (lines.length === 1 && !title) {
             return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named ? '1.6em' : '0'}">${escapeText(lines[0])}</text>`;
         }
-        const first = named ? '1.6em' : `${-(lines.length - 1) * .58}em`;
-        return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${lines.map((line, index) =>
-            `<tspan x="${x}" dy="${index ? '1.15em' : first}">${escapeText(line)}</tspan>`).join('')}</text>`;
+        const rows = title ? [title, ...lines] : lines;
+        const first = named ? '1.6em' : `${-(rows.length - 1) * .58}em`;
+        return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) =>
+            `<tspan x="${x}" dy="${index ? '1.15em' : first}"${title && !index ? ' class="fp-space-note-name"' : ''}>${escapeText(line)}</tspan>`).join('')}</text>`;
     });
     const markers = plan.sensors.map((item, index) => {
         const { mount } = devices[item.model];

@@ -51,11 +51,13 @@ const advice = (overrides = {}) => ({
 const window = { has_window: true, via_names: [] };
 
 test('the badge follows the state and how urgent it is', () => {
-  assert.deepEqual(airBadge(advice(), NOW), { label: 'Air now', tone: 'warn' });
+  // One colour per label: the same advice never looks more or less urgent.
+  assert.deepEqual(airBadge(advice(), NOW), { label: 'Air now', tone: 'urgent' });
   assert.deepEqual(airBadge(advice({ need: 95 }), NOW), { label: 'Air now', tone: 'urgent' });
+  assert.deepEqual(airBadge(advice({ state: 'air_briefly' }), NOW), { label: 'Air briefly', tone: 'warn' });
   assert.equal(airBadge(advice({ state: 'ok' }), NOW).label, 'Air is fine');
-  assert.equal(airBadge(advice({ state: 'wait' }), NOW).label, 'Wait with airing');
-  assert.equal(airBadge(advice({ state: 'keep_closed' }), NOW).label, 'Keep closed');
+  assert.equal(airBadge(advice({ state: 'wait' }), NOW).label, 'Wait before airing');
+  assert.equal(airBadge(advice({ state: 'keep_closed' }), NOW).label, 'Keep windows closed');
   assert.equal(airBadge(advice({ state: 'airing' }), NOW).tone, 'active');
   assert.equal(airBadge(advice({ state: 'aired_enough' }), NOW).label, 'Aired enough');
   assert.equal(airBadge(advice({ state: 'close_window' }), NOW).label, 'Close the window');
@@ -84,7 +86,7 @@ test('the headline tells what to do', () => {
     ['Open a window in {rooms} for about {minutes} minutes and keep the doors open.', { rooms: 'Bedroom, Hall', minutes: 6 }],
   );
   assert.equal(airHeadline(advice({ minutes: null, reason: 'cooling' }), window)[0], 'Open the windows to let cooler air in.');
-  assert.equal(airHeadline(advice({ state: 'wait' }), window)[0], 'Airing does not help right now.');
+  assert.equal(airHeadline(advice({ state: 'wait' }), window)[0], 'Airing does not dry this room right now. Heating it a little or a dehumidifier helps more.');
   assert.equal(airHeadline(advice({ state: 'ok' }), window)[0], 'No need to air right now.');
   assert.deepEqual(
     airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 2.4, planned_minutes: 6 } }), window),
@@ -93,7 +95,8 @@ test('the headline tells what to do', () => {
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'cooled' }), window)[0], 'The room is cooling down. Close the window.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'heat' }), window)[0], 'It is getting warmer outside. Close the window.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), window)[0], 'The window has been open long enough. Close it.');
-  assert.equal(airHeadline(null, null)[0], 'Waiting for measurements from this room.');
+  assert.equal(airHeadline(null, null)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
+  assert.equal(airHeadline(advice({ state: 'unknown', available: false }), window)[0], 'No measurements from this room. Check that a sensor with CO2 or humidity is linked to it and online.');
 });
 
 test('the headline asks for every window the time counts on and names the doors', () => {
@@ -118,8 +121,54 @@ test('the headline follows an airing past its planned time and a planned stop', 
     'Window open for {elapsed} minutes. The air is not fresh yet: keep it open a little longer.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'limit' }), window)[0],
     'Close the window now so the room stays warm. Air again a little later.');
-  assert.deepEqual(airBadge(advice({ state: 'close_window', close_reason: 'limit' }), NOW), { label: 'Close the window', tone: 'warn' });
+  assert.deepEqual(airBadge(advice({ state: 'close_window', close_reason: 'limit' }), NOW), { label: 'Time to close', tone: 'warn' });
+  assert.deepEqual(airBadge(advice({ state: 'close_window', close_reason: 'long' }), NOW), { label: 'Close the window', tone: 'urgent' });
   assert.equal(airBadge(advice({ state: 'close_window', close_reason: 'cooled' }), NOW).tone, 'urgent');
+});
+
+test('one minute and one degree are said in the singular', () => {
+  assert.deepEqual(airHeadline(advice({ minutes: 1 }), window), ['Open a window for about 1 minute.']);
+  assert.deepEqual(airHeadline(advice({ minutes: 1 }), { ...window, route_windows: 2 }), ['Open the windows for about 1 minute.']);
+  assert.deepEqual(airHeadline(advice({ minutes: 1 }), { has_window: false, via_names: ['Hall'] }),
+    ['Open a window in {rooms} for about 1 minute and keep the door open.', { rooms: 'Hall' }]);
+  assert.deepEqual(
+    airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 7, remaining_minutes: 1, extended: true } }), window),
+    ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about 1 more minute.', { elapsed: 8 }],
+  );
+  assert.deepEqual(airLimit(advice({ limited_by: 'temperature' }), 1), ['Kept short so the room does not cool down more than 1 degree.']);
+});
+
+test('a window that was just opened is not open for 0 minutes', () => {
+  assert.deepEqual(airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 0.3, planned_minutes: 6 } }), window),
+    ['The window was just opened. Keep it open for about {planned} minutes.', { planned: 6 }]);
+  assert.deepEqual(airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 0.3, planned_minutes: null } }), window),
+    ['The window was just opened.']);
+  assert.deepEqual(airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 1, planned_minutes: 1 } }), window),
+    ['Window open for 1 minute.']);
+});
+
+test('closing names the room whose window is open', () => {
+  const via = { has_window: false, via_names: ['Bedroom'] };
+  assert.deepEqual(airHeadline(advice({ state: 'aired_enough', airing: { elapsed_minutes: 6 } }), via),
+    ['The air is refreshed. You can close the window in {rooms}.', { rooms: 'Bedroom' }]);
+  assert.deepEqual(airHeadline(advice({ state: 'close_window', close_reason: 'cooled' }), via),
+    ['The room is cooling down. Close the window in {rooms}.', { rooms: 'Bedroom' }]);
+  // Every window that was opened is closed again.
+  assert.equal(airHeadline(advice({ state: 'aired_enough', airing: { elapsed_minutes: 6 } }), { ...window, route_windows: 2 })[0],
+    'The air is refreshed. You can close the windows.');
+  assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), { ...via, route_windows: 2 })[0],
+    'The windows in {rooms} have been open long enough. Close them.');
+  // Without the readings to judge by, the planned time is all that is known.
+  assert.equal(airHeadline(advice({ state: 'aired_enough', airing: { elapsed_minutes: 6, unmeasured: true } }), window)[0],
+    'The planned airing time is over. You can close the window.');
+});
+
+test('somebody who cannot open the settings is pointed to who can', () => {
+  const missing = { has_window: false, via_names: [], route_missing: true };
+  assert.equal(airHeadline(advice(), missing, false)[0],
+    'This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.');
+  // A room without a way to air it gets no number after an airing.
+  assert.equal(airEffect(advice(), missing)[0], 'The outdoor air is drier, so airing dries this room.');
 });
 
 test('keeping the windows closed says why', () => {
@@ -172,7 +221,8 @@ test('moments read as time ago or time ahead', () => {
   assert.deepEqual(airMoment('2026-01-10T11:00:00Z', NOW), ['{count} hour ago', { count: 1 }]);
   assert.deepEqual(airMoment('2026-01-08T12:00:00Z', NOW), ['{count} days ago', { count: 2 }]);
   assert.deepEqual(airMoment('2026-01-10T12:25:00Z', NOW), ['in {count} min', { count: 25 }]);
-  assert.deepEqual(airMoment('2026-01-10T15:00:00Z', NOW), ['in {count} h', { count: 3 }]);
+  assert.deepEqual(airMoment('2026-01-10T15:00:00Z', NOW), ['in {count} hours', { count: 3 }]);
+  assert.deepEqual(airMoment('2026-01-10T13:00:00Z', NOW), ['in {count} hour', { count: 1 }]);
   assert.deepEqual(airMoment('2026-01-12T12:00:00Z', NOW), ['in {count} days', { count: 2 }]);
   assert.deepEqual(airMoment('2026-01-10T12:00:20Z', NOW), ['now']);
   assert.equal(airMoment(null, NOW), null);
@@ -211,6 +261,15 @@ test('every sentence is translated in every language', () => {
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, remaining_minutes: 2, extended: true } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, remaining_minutes: null, extended: true } }), route));
       collect(airHeadline(advice({ state, outdoor_temperature: 30 }), route));
+      collect(airHeadline(advice({ state, minutes: 1 }), route));
+      collect(airHeadline(advice({ state }), route, false));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: 5 } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: 1 } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: null } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 1, planned_minutes: null } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, remaining_minutes: 1, extended: true } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, unmeasured: true } }), route));
+      for (const close_reason of ['cooled', 'heat', 'long', 'limit']) collect(airHeadline(advice({ state, close_reason }), route));
     }
     for (const close_reason of ['cooled', 'heat', 'long', 'limit']) collect(airHeadline(advice({ state, close_reason }), window));
   }
@@ -225,7 +284,9 @@ test('every sentence is translated in every language', () => {
     collect(airEffect(advice({ effect, humidity_after: null })));
   }
   for (const limited_by of ['temperature', 'dry_air']) collect(airLimit(advice({ limited_by }), 2));
-  for (const iso of ['2026-01-10T12:25:00Z', '2026-01-10T15:00:00Z', '2026-01-11T13:00:00Z', '2026-01-13T12:00:00Z']) collect(airMoment(iso, NOW));
+  collect(airLimit(advice({ limited_by: 'temperature' }), 1));
+  sources.add(airBadge(advice({ state: 'close_window', close_reason: 'limit' }), NOW).label);
+  for (const iso of ['2026-01-10T12:25:00Z', '2026-01-10T13:00:00Z', '2026-01-10T15:00:00Z', '2026-01-11T13:00:00Z', '2026-01-13T12:00:00Z']) collect(airMoment(iso, NOW));
 
   assert.ok(sources.size >= 30);
   for (const language of ['nl', 'de', 'fr', 'es']) {

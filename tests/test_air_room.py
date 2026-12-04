@@ -123,9 +123,32 @@ def test_a_window_opened_for_a_moment_is_not_an_airing():
     room = Room()
     room.step()
     room.step(window_open=True)
-    assert room.step(window_open=False) == []
+    # Ended all the same, so a waiting message is cleared, but not counted.
+    assert room.step(window_open=False) == ["airing_finished"]
+    assert room.events[-1]["counted"] is False
     assert room.result["airings_today"] == 0
     assert room.result["last_aired"] is None
+    assert room.result["model"]["exchange_samples"] == 0
+
+
+def test_an_advised_one_minute_airing_counts():
+    room = Room(co2=1200.0)
+    room.step()
+    # Frost can ask for a single minute; following that advice is an airing.
+    room.state["session"] = {
+        "started": room.now.isoformat(),
+        "source": "window",
+        "planned_minutes": 1,
+        "start": {"co2": 1200.0, "absolute_humidity": None, "temperature": 20.0},
+        "outdoor": {"absolute_humidity": None, "temperature": 5.0},
+        "time_constant": 4.0,
+    }
+    assert room.step(window_open=False) == ["airing_finished"]
+    finished = room.events[-1]
+    assert finished["counted"] is True
+    assert room.result["airings_today"] == 1
+    assert room.result["last_aired"] == room.now.isoformat()
+    # Too short to learn from.
     assert room.result["model"]["exchange_samples"] == 0
 
 
@@ -374,3 +397,53 @@ def test_an_airing_can_be_ended_by_hand():
 
     # Nothing going on: nothing to end.
     assert end_airing(default_room_state(), room.now, latest=None, aired=True)[1] == []
+
+
+def test_after_i_did_not_air_the_same_fall_starts_no_new_airing():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    for _ in range(4):
+        room.step()
+    for minute in range(1, 7):
+        room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert room.result["airing"]["source"] == "detected"
+
+    room.state, events = end_airing(room.state, room.now, latest=room.samples[-1], aired=False)
+    room.samples.clear()
+    assert events[-1]["counted"] is False
+    # Whatever made the CO2 fall goes on, a fan for example: no new airing.
+    kinds = []
+    for minute in range(7, 25):
+        kinds += room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert "airing_started" not in kinds
+    assert room.result["airing"] is None
+    assert room.state["detect_after"] is not None
+    # Twenty minutes later the room is watched again.
+    for _ in range(6):
+        room.step(co2=421.0)
+    assert room.state["detect_after"] is None
+
+
+def test_a_reading_that_drops_out_is_said_on_the_airing():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(co2=1300.0)
+    assert room.result["airing"]["unmeasured"] is False
+    room.step(co2=None)
+    assert room.result["airing"]["unmeasured"] is True
+
+
+def test_a_long_airing_is_learned_up_to_the_moment_it_was_enough():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    # The room exchanges with a time constant of 5 minutes. The window stays
+    # open long after the air was fresh, and the sensor reads 40 ppm high.
+    for minute in range(1, 31):
+        room.step(co2=420 + (1500 - 420) * math.exp(-minute / 5) + 40 * (1 - math.exp(-minute / 5)))
+    assert room.step(window_open=False) == ["airing_finished"]
+    learned = room.events[-1]["learned"]
+    assert learned["tracer"] == "co2"
+    # Learned from start to enough, not from start to a closed window half an
+    # hour later, where the offset would have doubled the time constant.
+    assert learned["time_constant"] == pytest.approx(5.2, abs=0.4)

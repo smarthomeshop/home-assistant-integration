@@ -303,11 +303,12 @@ def evaluate(
             advice.effect = airing_effect(
                 advice.absolute_humidity, advice.outdoor_absolute_humidity
             )
-            if advice.outdoor_humidity_assumed and advice.effect != "dries":
-                # Even soaked outdoor air may still be drier than the room.
+            if advice.outdoor_humidity_assumed and advice.effect == "dries":
+                # Unknown outdoor humidity: only promise drying when even
+                # soaked outdoor air, as in rain, would still dry the room.
                 soaked = absolute_humidity(outdoor, 100)
-                if advice.absolute_humidity - soaked >= HUMIDITY_MARGIN_G_M3:
-                    advice.effect = "dries"
+                if airing_effect(advice.absolute_humidity, soaked) != "dries":
+                    advice.effect = "neutral"
 
     cooling_possible = (
         temperature is not None
@@ -443,11 +444,13 @@ def _duration(
                 targets["absolute_humidity"] = round(goal, 2)
             fractions.append(BEST_EFFORT_FRACTION if fraction is None else fraction)
 
-    cooling_only = bool(helped.get("cooling")) and not fractions
-    advice.targets = targets
-    if cooling_only and helped.get("cooling", 0) >= ACTION_NEED:
+    if helped.get("cooling", 0) >= ACTION_NEED:
         # Cooling works for as long as it is cooler outside: no fixed time.
+        # Fresh air comes along with it, so the window does not close early
+        # for a CO2 or humidity goal that is reached on the way.
+        advice.targets = {}
         return None, None
+    advice.targets = targets
 
     fraction = max(fractions, default=0.0)
     if fraction < ROUTINE_FRACTION and not any(
@@ -516,8 +519,10 @@ def airing_progress(
 
     Returns the state ("airing", "aired_enough" or "close_window"), why the
     window should close ("cooled", "long", "limit" or "heat"), the part of the
-    air that is fresh by now, the minutes still to go and whether the airing
-    runs past its planned time because the air is not fresh yet.
+    air that is fresh by now, the minutes still to go, whether the airing
+    runs past its planned time because the air is not fresh yet, and whether
+    a sensor the airing counted on stopped reporting (then the planned time
+    decides, without calling the air fresh).
 
     The measurements decide when an airing has done its work. The clock only
     decides for what no sensor can check, and for the limits: in the heating
@@ -541,12 +546,16 @@ def airing_progress(
 
     # Every target a sensor can check right now: (reached, minutes to go).
     checks: list[tuple[bool, float | None]] = []
+    # A target whose sensor stopped reporting during the airing.
+    unmeasured = False
     co2_target = targets.get("co2")
     if co2_target is None and start.co2 is not None and start.co2 >= settings.co2_good:
         co2_target = fresh_co2_target(settings)
     if measured_co2 and co2_target is not None and start.co2 is not None:
         reached = now.co2 <= co2_target + 50
         checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
+    elif targets.get("co2") is not None:
+        unmeasured = True
     humidity_target = targets.get("absolute_humidity")
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
@@ -557,8 +566,14 @@ def airing_progress(
             else None
         )
         checks.append((reached, to_go))
+    elif humidity_target is not None:
+        unmeasured = True
 
     time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
+    if unmeasured:
+        # Without its reading a target can only be judged by the planned time,
+        # and never before it: no airing ends early on a sensor that went away.
+        checks.append((time_done, None))
     enough = all(reached for reached, _ in checks) if checks else time_done
     extended = time_done and not enough
 
@@ -601,6 +616,7 @@ def airing_progress(
         "remaining_minutes": remaining,
         "extended": extended and not close_reason,
         "cooled": _rounded(cooled, 1),
+        "unmeasured": unmeasured,
     }
 
 

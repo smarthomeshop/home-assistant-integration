@@ -2522,7 +2522,7 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
   opacity: .16;
 }
 .fp-space-room-note {
-  font-size: calc(var(--fp-space-label, .27px) * .82);
+  font-size: calc(var(--fp-space-label, .27px) * .9);
   font-weight: 700;
   fill: #2f5fd0;
 }
@@ -2538,6 +2538,13 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
 .fp-space-room-note[data-tone=urgent] {
   fill: #b3261e;
 }
+.fp-space-room-note[data-tone=info] {
+  fill: #0369a1;
+}
+.fp-space-room-note .fp-space-note-name {
+  fill: #282522;
+  font-weight: 620;
+}
 .fp-room-note {
   fill: #9fb6ff;
   font-size: var(--fp-room-size, .17px);
@@ -2551,6 +2558,9 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
 }
 .fp-room-note[data-tone=urgent] {
   fill: #ff8f88;
+}
+.fp-room-note[data-tone=info] {
+  fill: #7dd3fc;
 }
 .fp-stair-plan {
   color: #ead4a7;

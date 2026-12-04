@@ -2192,8 +2192,12 @@ var airCopy = {
     airing: "Aan het luchten, {elapsed} van {planned} min",
     airingOpen: "Aan het luchten, {elapsed} min",
     enough: "Genoeg gelucht",
-    close: "Raam dicht",
-    keepClosed: "Ramen dicht houden"
+    close: "Raam dichtdoen",
+    keepClosed: "Ramen dicht houden",
+    enoughVia: "Genoeg gelucht, raam in {rooms} dichtdoen",
+    closeVia: "Raam in {rooms} dichtdoen",
+    timeToClose: "Tijd om dicht te doen",
+    timeToCloseVia: "Tijd om het raam in {rooms} dicht te doen"
   },
   en: {
     air: "Air now, {minutes} min",
@@ -2207,7 +2211,11 @@ var airCopy = {
     airingOpen: "Airing, {elapsed} min",
     enough: "Aired enough",
     close: "Close the window",
-    keepClosed: "Keep windows closed"
+    keepClosed: "Keep windows closed",
+    enoughVia: "Aired enough, close the window in {rooms}",
+    closeVia: "Close the window in {rooms}",
+    timeToClose: "Time to close",
+    timeToCloseVia: "Time to close the window in {rooms}"
   },
   de: {
     air: "Jetzt lüften, {minutes} Min.",
@@ -2221,7 +2229,11 @@ var airCopy = {
     airingOpen: "Wird gelüftet, {elapsed} Min.",
     enough: "Genug gelüftet",
     close: "Fenster schließen",
-    keepClosed: "Fenster geschlossen halten"
+    keepClosed: "Fenster geschlossen halten",
+    enoughVia: "Genug gelüftet, Fenster in {rooms} schließen",
+    closeVia: "Fenster in {rooms} schließen",
+    timeToClose: "Zeit zum Schließen",
+    timeToCloseVia: "Zeit, das Fenster in {rooms} zu schließen"
   },
   fr: {
     air: "Aérez maintenant, {minutes} min",
@@ -2235,7 +2247,11 @@ var airCopy = {
     airingOpen: "Aération, {elapsed} min",
     enough: "Assez aéré",
     close: "Fermez la fenêtre",
-    keepClosed: "Gardez les fenêtres fermées"
+    keepClosed: "Gardez les fenêtres fermées",
+    enoughVia: "Assez aéré, fermez la fenêtre dans {rooms}",
+    closeVia: "Fermez la fenêtre dans {rooms}",
+    timeToClose: "Il est temps de fermer",
+    timeToCloseVia: "Il est temps de fermer la fenêtre dans {rooms}"
   },
   es: {
     air: "Ventila ahora, {minutes} min",
@@ -2249,7 +2265,11 @@ var airCopy = {
     airingOpen: "Ventilando, {elapsed} min",
     enough: "Ventilación suficiente",
     close: "Cierra la ventana",
-    keepClosed: "Mantén las ventanas cerradas"
+    keepClosed: "Mantén las ventanas cerradas",
+    enoughVia: "Ventilación suficiente, cierra la ventana en {rooms}",
+    closeVia: "Cierra la ventana en {rooms}",
+    timeToClose: "Hora de cerrar",
+    timeToCloseVia: "Hora de cerrar la ventana en {rooms}"
   }
 };
 var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
@@ -2257,13 +2277,13 @@ var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[k
 function roomNote(advice, plan, text, now) {
   if (!advice) return null;
   const airing = advice.airing;
+  const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
   switch (advice.state) {
     case "air":
     case "air_briefly": {
       if (!advice.recommended || Date.parse(advice.snoozed_until ?? "") > now) return null;
-      const tone = advice.need >= 85 ? "urgent" : "warn";
+      const tone = advice.state === "air" ? "urgent" : "warn";
       if (plan?.route_missing) return { text: text.noWindow, tone };
-      const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
       if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
       if (advice.minutes == null) return { text: text.airOpen, tone };
       return { text: fill(advice.state === "air" ? text.air : text.brief, { minutes: advice.minutes }), tone };
@@ -2274,11 +2294,14 @@ function roomNote(advice, plan, text, now) {
       return { text: airing?.planned_minutes ? fill(text.airing, { elapsed, planned: airing.planned_minutes }) : fill(text.airingOpen, { elapsed }), tone: "active" };
     }
     case "aired_enough":
-      return { text: text.enough, tone: "good" };
+      return { text: rooms ? fill(text.enoughVia, { rooms }) : text.enough, tone: "good" };
     case "close_window":
-      return { text: text.close, tone: advice.close_reason === "limit" ? "warn" : "urgent" };
+      if (advice.close_reason === "limit") {
+        return { text: rooms ? fill(text.timeToCloseVia, { rooms }) : text.timeToClose, tone: "warn" };
+      }
+      return { text: rooms ? fill(text.closeVia, { rooms }) : text.close, tone: "urgent" };
     case "keep_closed":
-      return { text: text.keepClosed, tone: "warn" };
+      return { text: text.keepClosed, tone: "info" };
     default:
       return null;
   }

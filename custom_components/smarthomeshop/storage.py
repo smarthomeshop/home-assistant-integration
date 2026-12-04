@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,8 @@ from .air_settings import normalise_air_settings
 from .const import DOMAIN, LOGGER
 from .room_config import normalize_room_config, repair_room_config
 
+# The air advice state is written at least this often while nothing happens.
+AIR_RUNTIME_SAVE_SECONDS = 600
 STORAGE_VERSION = 1
 # 1.2 (release 1.17): rooms with several sensors. Only the minor version
 # changes, so an older release can still read the file after a downgrade.
@@ -639,16 +642,17 @@ class SmartHomeShopStore:
     ) -> None:
         """Persist airings in progress and what each room learned.
 
-        The advice is worked out every minute; Home Assistant's Store bundles
-        those snapshots into one write, except when something just happened
-        that must survive a restart.
+        The advice is worked out every minute. It is written at once when
+        something happened that must survive a restart, otherwise at most every
+        few minutes. A delayed save would be pushed back by every update and
+        would also postpone the room presence writes that share this store.
         """
         self._data["air_runtime"] = copy.deepcopy(runtime)
-        delayed_save = getattr(getattr(self, "_store", None), "async_delay_save", None)
-        if immediate or not callable(delayed_save):
+        now = time.monotonic()
+        saved = getattr(self, "_air_runtime_saved_at", None)
+        if immediate or saved is None or now - saved >= AIR_RUNTIME_SAVE_SECONDS:
+            self._air_runtime_saved_at = now
             await self.async_save()
-        else:
-            delayed_save(lambda: self._data, delay=120)
 
     # ---- Home-battery arbitrage mapping (account-wide) ----
 

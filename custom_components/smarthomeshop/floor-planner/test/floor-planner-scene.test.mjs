@@ -39,10 +39,11 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     // A room too narrow for its name still shows the note, in its middle, on as many lines as it needs.
     const narrow = plan({ furniture: [], rooms: [{ ...room, width: 1.4 }] });
     const small = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: notes }).markup;
-    assert.doesNotMatch(small, />Living</);
-    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-0.58em">Air now,<\/tspan><tspan [^>]*dy="1.15em">5 min &lt;b&gt;<\/tspan><\/text>/);
+    // It has no name label, so the note names the room on its first line.
+    assert.doesNotMatch(small, /<text class="fp-space-room-label"[^>]*>Living</);
+    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*><tspan [^>]*dy="-1.16em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Air now,<\/tspan><tspan [^>]*dy="1.15em">5 min &lt;b&gt;<\/tspan><\/text>/);
     const short = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: new Map([['room', { text: 'Airing' }]]) }).markup;
-    assert.match(short, /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*dy="0">Airing<\/text>/);
+    assert.match(short, /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*><tspan [^>]*dy="-0.58em" class="fp-space-note-name">Living<\/tspan><tspan [^>]*dy="1.15em">Airing<\/tspan><\/text>/);
 
     const number = new Intl.NumberFormat('en');
     assert.doesNotMatch(paintPlan(plan({ furniture: [] }), false, null, number), /fp-room-note/);

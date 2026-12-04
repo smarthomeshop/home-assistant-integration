@@ -77,32 +77,38 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
             "has_window", "via_names", "co2_estimated", "outdoor_humidity_assumed",
         ),
     ),
+    # The values below explain the advice. They are there for automations and
+    # graphs, so they start switched off to keep the room device tidy.
     AirSensor("air_need", lambda advice: advice.get("need"), unit=PERCENTAGE,
-              attributes=("scores", "reason")),
+              attributes=("scores", "reason"), enabled=False),
     AirSensor(
         "air_minutes",
         lambda advice: advice.get("minutes"),
         device_class=SensorDeviceClass.DURATION,
         unit=UnitOfTime.MINUTES,
         attributes=("limited_by",),
+        enabled=False,
     ),
     AirSensor(
         "air_absolute_humidity",
         lambda advice: advice.get("absolute_humidity"),
         unit=GRAMS_PER_CUBIC_METRE,
         attributes=("outdoor_absolute_humidity", "effect"),
+        enabled=False,
     ),
     AirSensor(
         "air_dew_point",
         lambda advice: advice.get("dew_point"),
         device_class=SensorDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
+        enabled=False,
     ),
     AirSensor(
         "air_surface_humidity",
         lambda advice: advice.get("surface_humidity"),
         unit=PERCENTAGE,
         attributes=("surface_temperature", "mould_level"),
+        enabled=False,
     ),
     AirSensor(
         "air_mould_risk",
@@ -132,12 +138,14 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         unit=UnitOfTime.MINUTES,
         state_class=SensorStateClass.TOTAL_INCREASING,
         lasting=True,
+        enabled=False,
     ),
     AirSensor(
         "air_count_today",
         lambda advice: advice.get("airings_today"),
         state_class=SensorStateClass.TOTAL_INCREASING,
         lasting=True,
+        enabled=False,
     ),
     AirSensor(
         "air_exchange_time",

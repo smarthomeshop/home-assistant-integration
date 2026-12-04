@@ -22,10 +22,11 @@ test('only rooms with something to do get a line', () => {
         unknown: null,
     }), 'en', NOW);
     assert.deepEqual(notes, {
-        stale: { text: 'Air now, 6 min', tone: 'warn' },
+        // The same colour as the dashboard badge: Air now is always urgent.
+        stale: { text: 'Air now, 6 min', tone: 'urgent' },
         damp: { text: 'Air now, 4 min', tone: 'urgent' },
         dry: { text: 'Air briefly, 3 min', tone: 'warn' },
-        hot: { text: 'Air now', tone: 'warn' },
+        hot: { text: 'Air now', tone: 'urgent' },
     });
 });
 
@@ -41,8 +42,8 @@ test('an airing shows how far it is and when the window can close', () => {
         open: { text: 'Aan het luchten, 3 van 7 min', tone: 'active' },
         noticed: { text: 'Aan het luchten, 4 min', tone: 'active' },
         done: { text: 'Genoeg gelucht', tone: 'good' },
-        cold: { text: 'Raam dicht', tone: 'urgent' },
-        summer: { text: 'Ramen dicht houden', tone: 'warn' },
+        cold: { text: 'Raam dichtdoen', tone: 'urgent' },
+        summer: { text: 'Ramen dicht houden', tone: 'info' },
     });
 });
 
@@ -50,7 +51,7 @@ test('paused advice, rooms that are off and a home without advice stay quiet', (
     const asking = advice({ state: 'air', need: 70, recommended: true, minutes: 6 });
     assert.deepEqual(airRoomNotes(overview({ a: { ...asking, recommended: false, snoozed_until: '2026-01-10T13:00:00Z' } }), 'en', NOW), {});
     assert.deepEqual(airRoomNotes(overview({ a: { ...asking, snoozed_until: '2026-01-10T11:00:00Z' } }), 'en', NOW),
-        { a: { text: 'Air now, 6 min', tone: 'warn' } });
+        { a: { text: 'Air now, 6 min', tone: 'urgent' } });
     const off = overview({ a: asking });
     off.rooms[0].settings.enabled = false;
     assert.deepEqual(airRoomNotes(off, 'en', NOW), {});
@@ -94,9 +95,26 @@ test('a room without a window says where to air it, or that it needs a way', () 
         ],
     }, 'en', NOW);
     assert.deepEqual(notes, {
-        bath: { text: 'Air via Hall, 8 min', tone: 'warn' },
-        cellar: { text: 'Needs fresh air', tone: 'warn' },
-        hot: { text: 'Air via Hall', tone: 'warn' },
+        bath: { text: 'Air via Hall, 8 min', tone: 'urgent' },
+        cellar: { text: 'Needs fresh air', tone: 'urgent' },
+        hot: { text: 'Air via Hall', tone: 'urgent' },
+    });
+});
+
+test('closing names the room whose window is open', () => {
+    const via = { has_window: false, via_names: ['Hall'] };
+    const notes = airRoomNotes({
+        settings: { enabled: true },
+        rooms: [
+            { room_id: 'done', settings: { enabled: true }, advice: advice({ state: 'aired_enough' }), plan: via },
+            { room_id: 'cold', settings: { enabled: true }, advice: advice({ state: 'close_window', close_reason: 'cooled' }), plan: via },
+            { room_id: 'limit', settings: { enabled: true }, advice: advice({ state: 'close_window', close_reason: 'limit' }), plan: via },
+        ],
+    }, 'en', NOW);
+    assert.deepEqual(notes, {
+        done: { text: 'Aired enough, close the window in Hall', tone: 'good' },
+        cold: { text: 'Close the window in Hall', tone: 'urgent' },
+        limit: { text: 'Time to close the window in Hall', tone: 'warn' },
     });
 });
 
@@ -107,7 +125,7 @@ test('an airing past its time and a planned stop read differently', () => {
     }), 'en', NOW);
     assert.deepEqual(notes, {
         longer: { text: 'Not fresh yet, keep it open', tone: 'active' },
-        planned: { text: 'Close the window', tone: 'warn' },
+        planned: { text: 'Time to close', tone: 'warn' },
     });
 });
 
@@ -115,5 +133,5 @@ test('advice that could not be updated stays off the plan', () => {
     const asking = advice({ state: 'air', need: 70, recommended: true, minutes: 6 });
     assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: false }, 'en', NOW), {});
     assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: true }, 'en', NOW),
-        { a: { text: 'Air now, 6 min', tone: 'warn' } });
+        { a: { text: 'Air now, 6 min', tone: 'urgent' } });
 });

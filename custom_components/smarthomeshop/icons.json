@@ -1,0 +1,90 @@
+{
+  "entity": {
+    "sensor": {
+      "air_advice": {
+        "default": "mdi:window-open-variant",
+        "state": {
+          "ok": "mdi:leaf",
+          "air": "mdi:window-open-variant",
+          "air_briefly": "mdi:window-open",
+          "wait": "mdi:timer-sand",
+          "keep_closed": "mdi:window-closed-variant",
+          "airing": "mdi:weather-windy",
+          "aired_enough": "mdi:check-circle-outline",
+          "close_window": "mdi:window-closed-variant"
+        }
+      },
+      "air_need": {
+        "default": "mdi:gauge"
+      },
+      "air_minutes": {
+        "default": "mdi:timer-outline"
+      },
+      "air_absolute_humidity": {
+        "default": "mdi:water"
+      },
+      "air_dew_point": {
+        "default": "mdi:thermometer-water"
+      },
+      "air_surface_humidity": {
+        "default": "mdi:wall"
+      },
+      "air_mould_risk": {
+        "default": "mdi:mushroom-outline",
+        "state": {
+          "low": "mdi:shield-check-outline",
+          "raised": "mdi:mushroom-outline",
+          "high": "mdi:mushroom"
+        }
+      },
+      "air_last_aired": {
+        "default": "mdi:history"
+      },
+      "air_next_airing": {
+        "default": "mdi:clock-outline"
+      },
+      "air_time_today": {
+        "default": "mdi:clock-check-outline"
+      },
+      "air_count_today": {
+        "default": "mdi:counter"
+      },
+      "air_exchange_time": {
+        "default": "mdi:swap-horizontal"
+      },
+      "air_outdoor_absolute_humidity": {
+        "default": "mdi:weather-fog"
+      }
+    },
+    "binary_sensor": {
+      "air_recommended": {
+        "default": "mdi:window-closed-variant",
+        "state": {
+          "on": "mdi:window-open-variant"
+        }
+      },
+      "air_in_progress": {
+        "default": "mdi:window-closed-variant",
+        "state": {
+          "on": "mdi:weather-windy"
+        }
+      }
+    },
+    "button": {
+      "air_mark_aired": {
+        "default": "mdi:check"
+      }
+    }
+  },
+  "services": {
+    "mark_room_aired": {
+      "service": "mdi:check"
+    },
+    "snooze_air_advice": {
+      "service": "mdi:pause"
+    },
+    "reset_air_learning": {
+      "service": "mdi:restore"
+    }
+  }
+}

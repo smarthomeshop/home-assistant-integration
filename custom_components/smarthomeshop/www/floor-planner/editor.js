@@ -2510,12 +2510,14 @@ function paintSpace(plan2, camera3, selected2, {
     const name = named2 ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>` : "";
     if (!note?.text) return name;
     const lines = noteLines(note.text, Math.min(room.width, room.depth) * 1.1, 0.22);
+    const title = named2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
     const tone = escapeText(note.tone ?? "");
-    if (lines.length === 1) {
+    if (lines.length === 1 && !title) {
       return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}" dy="${named2 ? "1.6em" : "0"}">${escapeText(lines[0])}</text>`;
     }
-    const first = named2 ? "1.6em" : `${-(lines.length - 1) * 0.58}em`;
-    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${lines.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : first}">${escapeText(line)}</tspan>`).join("")}</text>`;
+    const rows = title ? [title, ...lines] : lines;
+    const first = named2 ? "1.6em" : `${-(rows.length - 1) * 0.58}em`;
+    return name + `<text class="fp-space-room-label fp-space-room-note" data-tone="${tone}" x="${x}" y="${y}">${rows.map((line, index) => `<tspan x="${x}" dy="${index ? "1.15em" : first}"${title && !index ? ' class="fp-space-note-name"' : ""}>${escapeText(line)}</tspan>`).join("")}</text>`;
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];

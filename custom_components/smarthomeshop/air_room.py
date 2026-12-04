@@ -47,6 +47,9 @@ MIN_AIRING_MINUTES = 2.0
 MAX_UNKNOWN_MINUTES = 720.0
 # Right after an airing the room gives moisture back; that is no build-up.
 REBOUND_MINUTES = 20.0
+# After "I did not air" the readings that fooled the recognition are ignored
+# for this long, so the same fall does not start a new airing.
+DETECT_PAUSE_MINUTES = 20.0
 # Build-up is learned over stretches of about an hour.
 BUILD_UP_HOURS = 1.0
 MAX_BUILD_UP_HOURS = 1.5
@@ -69,6 +72,7 @@ def default_room_state() -> dict[str, Any]:
         "build_up": None,
         "rebound_until": None,
         "recommended_since": None,
+        "detect_after": None,
     }
 
 
@@ -134,6 +138,7 @@ def end_airing(
     events: list[dict[str, Any]] = []
     if not aired:
         state["session"] = None
+        state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
         events.append(
             {"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False}
         )
@@ -145,13 +150,7 @@ def end_airing(
         for key in ("co2", "absolute_humidity", "temperature")
     }
     _finish(state, events, elapsed, ending, now)
-    if not events:
-        # Too short to count, but the window is closed all the same.
-        events.append(
-            {"type": "airing_finished", "minutes": round(elapsed), "source": "manual", "counted": False}
-        )
-    else:
-        events[-1]["source"] = "manual"
+    events[-1]["source"] = "manual"
     return state, events
 
 
@@ -330,7 +329,7 @@ def step_room(
     if session is None:
         if window_open is True:
             start_session("window", now, current)
-        elif window_open is None:
+        elif window_open is None and not _detection_paused(state, now):
             first = airing_started(samples, outdoor_temperature)
             if first is not None:
                 started = now - timedelta(minutes=minute - first["minute"])
@@ -388,6 +387,15 @@ def step_room(
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
+        if shown_state in ("aired_enough", "close_window") and not session.get("reached"):
+            # What the room measured when the advice first said to close: an
+            # interval of known length to learn the air exchange from.
+            session["reached"] = {
+                "minutes": round(elapsed, 2),
+                "co2": co2,
+                "absolute_humidity": indoor_absolute,
+                "temperature": temperature,
+            }
         if shown_state == "aired_enough" and not session.get("enough_sent"):
             session["enough_sent"] = True
             events.append({"type": "aired_enough"})
@@ -403,6 +411,7 @@ def step_room(
             "extended": progress["extended"],
             "replaced": progress["replaced"],
             "cooled": progress["cooled"],
+            "unmeasured": progress["unmeasured"],
         }
 
     snoozed_until = _parse(state["snoozed_until"])
@@ -482,16 +491,46 @@ def _finish(
     current: dict[str, Any],
     now: datetime,
 ) -> None:
+    """Close the airing in progress and say so with an `airing_finished` event.
+
+    It counts as an airing from two minutes on, or sooner when the advice
+    itself asked for less than that. Learning needs two minutes or more, which
+    `learn_from_airing` checks for itself.
+    """
     session = state["session"] or {}
     state["session"] = None
-    if elapsed < MIN_AIRING_MINUTES:
+    planned = session.get("planned_minutes")
+    counted = elapsed >= MIN_AIRING_MINUTES or (
+        _is_number(planned) and planned > 0 and elapsed >= max(0.5, planned - 0.25)
+    )
+    if not counted:
+        events.append(
+            {
+                "type": "airing_finished",
+                "minutes": round(elapsed),
+                "source": session.get("source"),
+                "counted": False,
+            }
+        )
         return
+    learn_minutes, learn_end = elapsed, current
+    reached = session.get("reached")
+    if (
+        isinstance(reached, dict)
+        and _is_number(reached.get("minutes"))
+        and MIN_AIRING_MINUTES <= reached["minutes"] < elapsed
+    ):
+        # Long after the target the readings sit close to the outdoor value,
+        # where a small sensor error becomes a large error in the measured
+        # exchange. The moment the target was reached measures it better.
+        learn_minutes = reached["minutes"]
+        learn_end = {key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature")}
     state["model"], seen = learn_from_airing(
         state["model"],
-        minutes=elapsed,
+        minutes=learn_minutes,
         modelled_time_constant=session.get("modelled_time_constant"),
         start=session.get("start") or {},
-        end=current,
+        end=learn_end,
         outdoor=session.get("outdoor") or {},
     )
     replaced = (
@@ -510,9 +549,19 @@ def _finish(
             "type": "airing_finished",
             "minutes": round(elapsed),
             "source": session.get("source"),
+            "counted": True,
             "learned": seen,
         }
     )
+
+
+def _detection_paused(state: dict[str, Any], now: datetime) -> bool:
+    """Tell whether recognising an airing from the readings is paused."""
+    until = _parse(state.get("detect_after"))
+    if until is not None and until > now:
+        return True
+    state["detect_after"] = None
+    return False
 
 
 def _learn_build_up(

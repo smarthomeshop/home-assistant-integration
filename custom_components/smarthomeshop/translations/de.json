@@ -200,10 +200,10 @@
       "air_advice": {
         "name": "Lüftungsempfehlung",
         "state": {
-          "ok": "Luft ist in Ordnung",
+          "ok": "Luft ist gut",
           "air": "Jetzt lüften",
           "air_briefly": "Kurz lüften",
-          "wait": "Lüften hilft jetzt nicht",
+          "wait": "Mit dem Lüften warten",
           "keep_closed": "Fenster geschlossen halten",
           "airing": "Wird gelüftet",
           "aired_enough": "Genug gelüftet",
@@ -332,7 +332,7 @@
     },
     "snooze_air_advice": {
       "name": "Lüftungsempfehlung pausieren",
-      "description": "Lässt die Lüftungsempfehlung und ihre Benachrichtigungen eine Weile ruhen. Ohne Raum gilt es für jeden Raum.",
+      "description": "Pausiert die Aufforderungen zum Lüften eines Raums und ihre Benachrichtigungen eine Weile. Der Hinweis, ein offenes Fenster zu schließen, bleibt aktiv. Ohne Raum gilt es für jeden Raum.",
       "fields": {
         "device_id": {
           "name": "Raum",
@@ -344,7 +344,7 @@
         },
         "hours": {
           "name": "Stunden",
-          "description": "Wie lange Ruhe herrscht."
+          "description": "Wie lange pausiert wird. 0 beendet eine laufende Pause."
         }
       }
     },

@@ -203,10 +203,10 @@
           "ok": "El aire está bien",
           "air": "Ventilar ahora",
           "air_briefly": "Ventilar brevemente",
-          "wait": "Ventilar no ayuda ahora",
+          "wait": "Esperar para ventilar",
           "keep_closed": "Mantener las ventanas cerradas",
           "airing": "Ventilando",
-          "aired_enough": "Ya ventilado",
+          "aired_enough": "Ventilación suficiente",
           "close_window": "Cerrar la ventana"
         }
       },
@@ -331,8 +331,8 @@
       }
     },
     "snooze_air_advice": {
-      "name": "Posponer consejo de ventilación",
-      "description": "Silencia el consejo de ventilación y sus notificaciones durante un tiempo. Sin habitación se aplica a todas.",
+      "name": "Pausar consejo de ventilación",
+      "description": "Pausa durante un tiempo las peticiones de ventilar una habitación y sus notificaciones. El consejo de cerrar una ventana abierta sigue activo. Sin habitación se aplica a todas.",
       "fields": {
         "device_id": {
           "name": "Habitación",
@@ -344,7 +344,7 @@
         },
         "hours": {
           "name": "Horas",
-          "description": "Cuánto tiempo permanece en silencio."
+          "description": "Cuánto dura la pausa. 0 termina una pausa en curso."
         }
       }
     },

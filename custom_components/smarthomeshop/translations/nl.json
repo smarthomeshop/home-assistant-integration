@@ -200,14 +200,14 @@
       "air_advice": {
         "name": "Luchtadvies",
         "state": {
-          "ok": "Lucht is in orde",
+          "ok": "Lucht is goed",
           "air": "Nu luchten",
           "air_briefly": "Kort luchten",
-          "wait": "Luchten helpt nu niet",
+          "wait": "Wacht met luchten",
           "keep_closed": "Ramen dicht houden",
           "airing": "Aan het luchten",
           "aired_enough": "Genoeg gelucht",
-          "close_window": "Raam dicht doen"
+          "close_window": "Raam dichtdoen"
         }
       },
       "air_need": {
@@ -331,8 +331,8 @@
       }
     },
     "snooze_air_advice": {
-      "name": "Luchtadvies uitstellen",
-      "description": "Houdt het luchtadvies en de meldingen een tijdje stil. Zonder kamer geldt het voor elke kamer.",
+      "name": "Luchtadvies pauzeren",
+      "description": "Pauzeert de verzoeken om een kamer te luchten en de meldingen daarvan een tijdje. Advies om een open raam dicht te doen blijft actief. Zonder kamer geldt het voor elke kamer.",
       "fields": {
         "device_id": {
           "name": "Kamer",
@@ -344,7 +344,7 @@
         },
         "hours": {
           "name": "Uren",
-          "description": "Hoe lang het stil blijft."
+          "description": "Hoe lang de pauze duurt. 0 beëindigt een lopende pauze."
         }
       }
     },

@@ -284,6 +284,22 @@ def test_free_cooling_in_summer():
     assert "cooling" not in heating.scores
 
 
+def test_cooling_with_some_co2_has_no_fixed_time_and_no_target():
+    # A warm room with somewhat stale air: cooling leads, so the window stays
+    # open as long as it is cooler outside. A CO2 target would end the airing
+    # early and ask for it again right after.
+    advice = evaluate(
+        Conditions(
+            temperature=27, humidity=50, co2=950,
+            outdoor_temperature=19, outdoor_humidity=70,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "air"
+    assert advice.minutes is None
+    assert advice.targets == {}
+
+
 def test_stale_air_on_a_hot_day_is_aired_briefly():
     advice = evaluate(
         Conditions(
@@ -309,6 +325,15 @@ def test_unknown_outdoor_humidity_is_assumed_carefully():
     )
     assert warm.effect != "dries"
     assert warm.state == "wait"
+
+    # Mild rain: air that would dry the room at 80% does not at 100%, and the
+    # humidity outside is not known, so drying is not promised.
+    rain = evaluate(
+        Conditions(temperature=21, humidity=70, outdoor_temperature=15), BEDROOM
+    )
+    assert rain.outdoor_humidity_assumed is True
+    assert rain.effect == "neutral"
+    assert rain.state == "wait"
 
 
 def test_without_outdoor_data_the_room_is_still_judged():
@@ -437,6 +462,22 @@ def test_the_measurements_decide_when_an_airing_is_enough():
     assert progress["extended"] is False
     dry = Conditions(temperature=19.5, humidity=48, co2=660, outdoor_temperature=6)
     assert airing_progress(6, 8, start, dry, time_constant=4, targets=targets)["state"] == "aired_enough"
+
+
+def test_a_missing_reading_does_not_pass_for_fresh_air():
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=6)
+    halfway = Conditions(temperature=19.6, humidity=52, co2=1100, outdoor_temperature=6)
+    measured = airing_progress(4, 8, start, halfway, time_constant=4, targets={"co2": 650})
+    assert measured["unmeasured"] is False
+    # The CO2 sensor drops out: the airing is not enough before its time.
+    lost = Conditions(temperature=19.6, humidity=52, co2=None, outdoor_temperature=6)
+    progress = airing_progress(4, 8, start, lost, time_constant=4, targets={"co2": 650})
+    assert progress["state"] == "airing"
+    assert progress["unmeasured"] is True
+    # Its time is up: done by the clock, and still said to be unmeasured.
+    progress = airing_progress(8, 8, start, lost, time_constant=4, targets={"co2": 650})
+    assert progress["state"] == "aired_enough"
+    assert progress["unmeasured"] is True
 
 
 def test_a_planned_time_cut_short_for_the_warmth_ends_the_airing():

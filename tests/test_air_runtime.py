@@ -535,6 +535,45 @@ def test_the_outdoor_average_moves_slowly(monkeypatch):
     assert coordinator._outdoor_mean(None, start.replace(hour=14)) == pytest.approx(hour_later, abs=0.01)
 
 
+def test_the_outdoor_average_follows_updates_every_minute(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [])
+    start = datetime(2026, 1, 10, 0, 0, tzinfo=UTC)
+    coordinator._outdoor_mean(14.0, start)
+    for minute in range(1, 6 * 60 + 1):
+        mean = coordinator._outdoor_mean(18.0, start + timedelta(minutes=minute))
+    # A minute moves the average by less than 0.01 degree. Rounded each time,
+    # it would have stayed at 14 and kept a heating season that is over.
+    assert mean > 14.5
+
+
+def test_the_air_state_is_written_at_once_or_every_few_minutes(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from custom_components.smarthomeshop import storage as storage_module
+
+    store = storage_module.SmartHomeShopStore.__new__(storage_module.SmartHomeShopStore)
+    store._data = {}
+    store.async_save = AsyncMock()
+    clock = [1000.0]
+    monkeypatch.setattr(storage_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    asyncio.run(store.async_set_air_runtime({"step": 1}))
+    assert store.async_save.await_count == 1
+    # A minute later nothing happened that must be kept at once: held back,
+    # and no delayed save that every update would push further away.
+    clock[0] += 60
+    asyncio.run(store.async_set_air_runtime({"step": 2}))
+    assert store.async_save.await_count == 1
+    assert store.get_air_runtime() == {"step": 2}
+    # An airing that started or ended is written straight away.
+    asyncio.run(store.async_set_air_runtime({"step": 3}, immediate=True))
+    assert store.async_save.await_count == 2
+    # Otherwise it is written once the interval has passed.
+    clock[0] += storage_module.AIR_RUNTIME_SAVE_SECONDS
+    asyncio.run(store.async_set_air_runtime({"step": 4}))
+    assert store.async_save.await_count == 3
+
+
 # Notifications
 
 
@@ -558,7 +597,7 @@ def test_a_recommendation_is_sent_once_per_cooldown(monkeypatch):
     assert payload["data"]["tag"] == "shs-air-bedroom"
     assert payload["data"]["actions"] == [
         {"action": f"{ACTION_DONE}bedroom", "title": "Done"},
-        {"action": f"{ACTION_SNOOZE}bedroom", "title": "Snooze 1 hour"},
+        {"action": f"{ACTION_SNOOZE}bedroom", "title": "Pause 1 hour"},
     ]
     assert coordinator.store.saved[-1][1] is True
 

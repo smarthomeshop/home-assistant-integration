@@ -63,9 +63,10 @@ def test_the_language_follows_home_assistant(language, expected):
 
 
 def test_the_buttons_are_translated():
-    assert action_titles("en") == ("Done", "Snooze 1 hour")
-    assert action_titles("nl") == ("Klaar", "1 uur uitstellen")
-    assert action_titles("sv") == ("Done", "Snooze 1 hour")
+    assert action_titles("en") == ("Done", "Pause 1 hour")
+    assert action_titles("nl") == ("Klaar", "1 uur pauzeren")
+    assert action_titles("fr") == ("Terminé", "Pause d'une heure")
+    assert action_titles("sv") == ("Done", "Pause 1 hour")
 
 
 def test_a_measured_co2_value_is_named():
@@ -195,14 +196,14 @@ def test_closing_the_window_says_what_happened():
     assert title == "Bedroom: close the window"
     assert cooled == "The room has cooled by 2.3°. Close the window to keep the warmth in."
     _title, long = build_message("close", _room(close_reason="long", airing=airing), "en")
-    assert long == "The window has been open for 26 minutes while the heating is on."
+    assert long == "Aired for 26 minutes while the heating is on. Close the window to keep the warmth in."
     _title, heat = build_message("close", _room(close_reason="heat", airing=airing), "en")
     assert heat.startswith("It is warmer outside than inside now.")
 
 
 def test_missing_values_never_break_a_message():
     title, text = build_message("close", {"close_reason": "cooled"}, "de")
-    assert title == "Room: Fenster schließen"
+    assert title == "Room: das Fenster schließen"
     assert "?°" in text
     for kind in ("recommend", "enough", "close"):
         for language in LANGUAGES:
