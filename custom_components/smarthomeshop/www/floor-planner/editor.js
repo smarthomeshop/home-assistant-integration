@@ -2484,11 +2484,14 @@ function paintSpace(plan2, camera3, selected2, {
             ${dropLines.map((point3) => spacePolygon("polyline", [project(point3), ceilingPoint(point3)])).join("")}
         </g>`;
   });
-  const labels = plan2.rooms.filter((room) => Math.min(room.width, room.depth) >= 2).map((room) => {
-    const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * 0.68 });
-    const [x, y] = project([label.x, label.y]);
+  const labels = plan2.rooms.map((room) => {
     const note = roomNotes2?.get(room.haRoom ?? room.id);
-    return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}${note?.text ? `<tspan class="fp-space-room-note" data-tone="${escapeText(note.tone ?? "")}" x="${x}" dy="1.3em">${escapeText(note.text)}</tspan>` : ""}</text>`;
+    const named2 = Math.min(room.width, room.depth) >= 2;
+    if (!named2 && !note?.text) return "";
+    const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named2 ? 0.68 : 0.5) });
+    const [x, y] = project([label.x, label.y]);
+    const name = named2 ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>` : "";
+    return name + (note?.text ? `<text class="fp-space-room-label fp-space-room-note" data-tone="${escapeText(note.tone ?? "")}" x="${x}" y="${y}" dy="${named2 ? "1.6em" : "0"}">${escapeText(note.text)}</text>` : "");
   });
   const markers = plan2.sensors.map((item, index) => {
     const { mount } = devices[item.model];

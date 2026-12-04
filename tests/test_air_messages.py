@@ -85,7 +85,10 @@ def test_each_reason_has_its_own_sentence():
     _title, humid = build_message("recommend", _room(reason="humidity", humidity=71.4), "en")
     assert humid.startswith("Humidity is 71% and the air outside is drier.")
     _title, mould = build_message("recommend", _room(reason="mould", surface_humidity=86.2), "en")
-    assert mould.startswith("The cold walls are damp enough for mould (86% at the wall).")
+    assert mould.startswith(
+        "Near the coldest wall the humidity is probably about 86%. "
+        "If it stays that high, mould can grow."
+    )
     _title, unknown = build_message("recommend", _room(reason=None), "en")
     assert unknown.startswith("The air is getting stale.")
 
@@ -102,12 +105,43 @@ def test_cooling_has_no_fixed_time():
 
 def test_a_room_without_a_window_is_aired_through_its_neighbours():
     _title, one = build_message("recommend", _room(via_names=["Hall"]), "en")
-    assert one.endswith("Open the door and air through Hall for about 7 minutes.")
+    assert one.endswith("Open a window in Hall for about 7 minutes and keep the door open.")
     _title, more = build_message(
-        "recommend", _room(via_names=["Hall", "Kitchen", "Living room"]), "nl"
+        "recommend",
+        _room(via_names=["Hall", "Kitchen", "Living room"], route_windows=3),
+        "nl",
     )
     assert more.endswith(
-        "Zet de deur open en lucht ongeveer 7 minuten via Hall, Kitchen en Living room."
+        "Zet de ramen in Hall, Kitchen en Living room ongeveer 7 minuten open "
+        "en laat de deuren openstaan."
+    )
+    _title, far = build_message(
+        "recommend", _room(via_names=["Hall"], route_doors=2), "de"
+    )
+    assert far.endswith(
+        "Öffnen Sie ein Fenster in Hall für etwa 7 Minuten und lassen Sie die Türen offen."
+    )
+
+
+def test_the_time_counts_on_every_window_so_all_of_them_open():
+    _title, one = build_message("recommend", _room(route_windows=1), "en")
+    assert one.endswith("Open a window for about 7 minutes.")
+    _title, two = build_message("recommend", _room(route_windows=2), "en")
+    assert two.endswith("Open the windows for about 7 minutes.")
+    _title, cooling = build_message(
+        "recommend",
+        _room(reason="cooling", minutes=None, outdoor_temperature=17.6, via_names=["Hall"]),
+        "en",
+    )
+    assert cooling.endswith(
+        "Open the windows in Hall and keep the door open for as long as it stays cooler outside."
+    )
+
+
+def test_closing_at_the_planned_limit_has_its_own_message():
+    _title, text = build_message("close", _room(state="close_window", close_reason="limit"), "en")
+    assert text == (
+        "Close the window now so the room does not cool down too far. Air again a little later."
     )
 
 
@@ -134,7 +168,8 @@ def test_a_short_airing_through_another_room():
         "en",
     )
     assert text.endswith(
-        "Open the door and air through Hall for only 3 minutes: the room is already dry."
+        "Open a window in Hall for only 3 minutes and keep the door open: "
+        "the room is already dry."
     )
 
 

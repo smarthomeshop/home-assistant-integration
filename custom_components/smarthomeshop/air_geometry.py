@@ -49,12 +49,20 @@ class AiringRoute:
     own. `source` tells where this comes from: "plan" (the floor plan shows
     it), "setting" (chosen by hand) or "assumed" (the plan does not say, so
     the room is treated as having an ordinary window).
+
+    A room without a window of its own and without a room to air through has
+    no route at all: `has_window` is False and `via` is empty.
     """
 
     has_window: bool
     via: tuple[str, ...]
     doors_away: int
     source: str
+
+    @property
+    def missing(self) -> bool:
+        """Tell whether nothing is known that brings outdoor air into the room."""
+        return not self.has_window and not self.via
 
 
 def _number(value: Any) -> float | None:
@@ -274,10 +282,11 @@ def airing_routes(
     for room_id in known:
         choice = overrides.get(room_id, {})
         mode = str(choice.get("window_mode") or "auto")
+        # A room chosen to air through only helps when a window opens there.
         chosen = tuple(
             str(other)
             for other in choice.get("via_room_ids") or []
-            if str(other) in known and str(other) != room_id
+            if str(other) in known and str(other) != room_id and can_open(str(other))
         )
         if mode == "window":
             routes[room_id] = AiringRoute(True, (), 0, "setting")
@@ -315,6 +324,8 @@ def airing_capacity(
     room = rooms.get(room_id, {})
     volume = room_volume(room) or DEFAULT_ROOM_VOLUME_M3
     if route.has_window or not route.via:
+        # Without a route this is only a model for the numbers on the room:
+        # the advice itself asks for a way to air the room instead.
         opening = room_opening(room)
         return volume, opening if opening.count else DEFAULT_OPENING, 1.0
     area = 0.0

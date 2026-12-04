@@ -64,7 +64,7 @@ snooze_air_advice:
 
 reset_air_learning:
   name: Reset air advice learning
-  description: Forgets what a room learned about how fast it airs and how fast CO2 and moisture build up. Without a room it applies to every room.
+  description: Forgets what a room learned about how fast it airs and how fast CO2 and moisture build up. Without a room it applies to every room. Administrators only.
   fields:
     device_id:
       name: Room

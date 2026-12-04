@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -204,7 +204,11 @@ def test_one_open_window_is_enough():
         ]
     )
     assert window_state(hass, ["binary_sensor.left", "binary_sensor.right"]) is True
-    assert window_state(hass, ["binary_sensor.left", "binary_sensor.asleep"]) is False
+    assert window_state(hass, ["binary_sensor.right", "binary_sensor.asleep"]) is True
+    assert window_state(hass, ["binary_sensor.left"]) is False
+    # A contact that went quiet may hide an open window: closed is not certain.
+    assert window_state(hass, ["binary_sensor.left", "binary_sensor.asleep"]) is None
+    assert window_state(hass, ["binary_sensor.left", "binary_sensor.gone"]) is None
     assert window_state(hass, ["binary_sensor.asleep", "binary_sensor.gone"]) is None
     assert window_state(hass, []) is None
 
@@ -575,6 +579,87 @@ def test_notifications_follow_the_language_of_home_assistant(monkeypatch):
     payload = coordinator.hass.calls[0][2]
     assert payload["title"] == "Slaapkamer: tijd om te luchten"
     assert payload["data"]["actions"][0]["title"] == "Klaar"
+
+
+def test_airing_messages_wait_for_the_quiet_hours_and_come_once(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings(
+        {"notify": {"enabled": True, "targets": "all", "quiet_start": "22:00", "quiet_end": "07:00"}}
+    )
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "close_window",
+        "close_reason": "cooled", "airing": {"started": "2026-01-10T22:40:00+00:00", "cooled": 2.1},
+    }
+    state: dict = {}
+    night = datetime(2026, 1, 10, 23, 30, tzinfo=UTC)
+    morning = datetime(2026, 1, 11, 7, 5, tzinfo=UTC)
+    # Held back at night, not forgotten: it goes out once the quiet hours end.
+    assert coordinator._notify_airing(room, state, settings, night) is False
+    assert coordinator.hass.calls == []
+    assert coordinator._notify_airing(room, state, settings, morning) is True
+    assert coordinator._notify_airing(room, state, settings, morning) is False
+    assert len(coordinator.hass.calls) == 1
+    assert coordinator.hass.calls[0][2]["title"] == "Bedroom: close the window"
+    # The next airing gets its own message.
+    room["airing"] = {"started": "2026-01-11T08:00:00+00:00", "cooled": 2.0}
+    assert coordinator._notify_airing(room, state, settings, morning) is True
+
+
+def test_a_room_without_a_way_to_air_it_gets_no_request_to_open_a_window(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("cellar"), _room("living", 9000, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"cellar": {"window_mode": "none"}}},
+        snapshots={"cellar": _snapshot(co2=1600.0, occupied=True), "living": _snapshot()},
+        services=["mobile_app_phone"],
+    )
+    data = _update(coordinator)
+    assert data["cellar"]["route_missing"] is True
+    assert data["cellar"]["recommended"] is True
+    assert coordinator.hass.calls == []
+
+
+def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        snapshots={"bedroom": _snapshot(co2=900.0, occupied=True)},
+    )
+    _update(coordinator)
+    started = (air_runtime.dt_util.utcnow() - timedelta(minutes=6)).isoformat()
+    session = {"started": started, "source": "detected", "start": {"co2": 1400.0}, "time_constant": 4.0}
+    coordinator._runtime["bedroom"]["session"] = dict(session)
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) is True
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    finished = [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
+    assert finished[-1]["room_name"] == "Bedroom"
+    assert finished[-1]["source"] == "manual"
+    assert "learned" not in finished[-1]
+
+    coordinator._runtime["bedroom"]["session"] = dict(session)
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False)) is True
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    # No airing going on, or no such room: nothing to end.
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) is False
+    assert asyncio.run(coordinator.async_end_airing("gone", True)) is False
+
+
+def test_forgetting_what_rooms_learned_is_for_administrators(monkeypatch):
+    public: list = []
+    admin: list = []
+    hass = SimpleNamespace(
+        services=SimpleNamespace(async_register=lambda _domain, name, *_args, **_kw: public.append(name))
+    )
+    monkeypatch.setattr(
+        air_runtime,
+        "async_register_admin_service",
+        lambda _hass, _domain, name, *_args, **_kw: admin.append(name),
+    )
+    air_runtime._register_services(hass, None)
+    assert admin == [air_runtime.SERVICE_RESET_LEARNING]
+    assert sorted(public) == sorted([air_runtime.SERVICE_MARK_AIRED, air_runtime.SERVICE_SNOOZE])
 
 
 def _notify(coordinator, kind, notify, now, **room):

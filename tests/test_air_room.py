@@ -9,6 +9,7 @@ from custom_components.smarthomeshop.air_advice import AirSettings
 from custom_components.smarthomeshop.air_geometry import Opening
 from custom_components.smarthomeshop.air_room import (
     default_room_state,
+    end_airing,
     mark_aired,
     normalise_room_state,
     step_room,
@@ -331,3 +332,45 @@ def test_stored_state_is_repaired_on_load():
     assert state["model"]["exchange_factor"] == 5.0
     assert "unknown" not in state
     assert normalise_room_state(None) == default_room_state()
+
+
+def test_a_noticed_airing_is_planned_from_the_room_as_it_was():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    room.step()
+    planned_before = room.result["minutes"]
+    for _ in range(3):
+        room.step()
+    kinds = []
+    for minute in range(1, 6):
+        kinds += room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert "airing_started" in kinds
+    # Not the shorter time the already fresher air would ask for now.
+    assert room.result["airing"]["planned_minutes"] == planned_before
+
+
+def test_an_airing_can_be_ended_by_hand():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    for _ in range(4):
+        room.step()
+    for minute in range(1, 7):
+        room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert room.result["airing"]["source"] == "detected"
+    saved = normalise_room_state(room.state)
+
+    # The window is closed now: the airing counts and is learned from.
+    state, events = end_airing(saved, room.now, latest=room.samples[-1], aired=True)
+    assert state["session"] is None
+    assert state["airings_today"] == 1
+    assert state["last_aired"] == room.now.isoformat()
+    assert events[-1]["type"] == "airing_finished"
+    assert events[-1]["source"] == "manual"
+
+    # There was no window open at all: dropped without a trace.
+    state, events = end_airing(saved, room.now, latest=None, aired=False)
+    assert state["session"] is None
+    assert state["airings_today"] == 0
+    assert state["last_aired"] is None
+    assert events == [{"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False}]
+
+    # Nothing going on: nothing to end.
+    assert end_airing(default_room_state(), room.now, latest=None, aired=True)[1] == []

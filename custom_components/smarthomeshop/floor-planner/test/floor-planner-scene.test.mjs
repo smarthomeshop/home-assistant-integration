@@ -29,13 +29,18 @@ test('a room can carry one short note under its name, in 3D and on the flat plan
     const bare = paintSpace(plan({ furniture: [] }), defaultSpaceCamera, null).markup;
     assert.doesNotMatch(bare, /fp-space-room-note/);
     const noted = paintSpace(plan({ furniture: [] }), defaultSpaceCamera, null, { roomNotes: notes }).markup;
-    // Inside the label, so it fades with the name when somebody stands in front of it.
-    assert.match(noted, /<text class="fp-space-room-label"[^>]*>Living<tspan class="fp-space-room-note" data-tone="warn"[^>]*>Air now, 5 min &lt;b&gt;<\/tspan><\/text>/);
+    // Its own line under the name, so it can stay readable when somebody stands in front of the name.
+    assert.match(noted, /<text class="fp-space-room-label"[^>]*>Living<\/text><text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*dy="1.6em">Air now, 5 min &lt;b&gt;<\/text>/);
     // A room linked to Home Assistant is found by that id.
     const linked = plan({ furniture: [], rooms: [{ ...room, haRoom: 'ha-room' }] });
     assert.match(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: new Map([['ha-room', { text: 'Airing' }]]) }).markup,
-        /<tspan class="fp-space-room-note" data-tone=""[^>]*>Airing<\/tspan>/);
+        /<text class="fp-space-room-label fp-space-room-note" data-tone=""[^>]*>Airing<\/text>/);
     assert.doesNotMatch(paintSpace(linked, defaultSpaceCamera, null, { roomNotes: notes }).markup, /fp-space-room-note/);
+    // A room too narrow for its name still shows the note, in its middle.
+    const narrow = plan({ furniture: [], rooms: [{ ...room, width: 1.4 }] });
+    const small = paintSpace(narrow, defaultSpaceCamera, null, { roomNotes: notes }).markup;
+    assert.doesNotMatch(small, />Living</);
+    assert.match(small, /<text class="fp-space-room-label fp-space-room-note" data-tone="warn"[^>]*dy="0">Air now, 5 min &lt;b&gt;<\/text>/);
 
     const number = new Intl.NumberFormat('en');
     assert.doesNotMatch(paintPlan(plan({ furniture: [] }), false, null, number), /fp-room-note/);

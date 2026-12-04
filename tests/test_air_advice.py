@@ -12,6 +12,7 @@ from custom_components.smarthomeshop.air_advice import (
     minutes_until_needed,
     need_score,
 )
+from custom_components.smarthomeshop.air_physics import humidity_after_full_exchange
 
 # A bedroom of 41.6 m3 with one window of 1.0 by 1.2 metres.
 BEDROOM = RoomModel(volume_m3=41.6, opening_area_m2=1.2, opening_height_m=1.2)
@@ -70,7 +71,11 @@ def test_humid_room_dries_with_cold_outdoor_air():
     assert advice.effect == "dries"
     assert advice.absolute_humidity == pytest.approx(13.2, abs=0.2)
     assert advice.outdoor_absolute_humidity == pytest.approx(5.7, abs=0.2)
-    assert advice.humidity_after < 40
+    # After the advised airing and warming up again: drier, but not as dry as
+    # a room whose air was replaced completely.
+    full = humidity_after_full_exchange(21, advice.outdoor_absolute_humidity)
+    assert full < advice.humidity_after < 60
+    assert advice.targets["absolute_humidity"] < advice.absolute_humidity
     assert advice.blocked == []
 
 
@@ -188,7 +193,7 @@ def test_heating_season_limits_how_far_the_room_cools():
     assert solid.limited_by is None
     assert solid.minutes == free.minutes
 
-    # In hard frost the window never has to stay open shorter than the minimum.
+    # In hard frost the limit wins over the usual minimum and is never rounded past.
     frost = evaluate(
         Conditions(
             temperature=21, humidity=75, co2=1700, heating=True,
@@ -196,7 +201,8 @@ def test_heating_season_limits_how_far_the_room_cools():
         ),
         BEDROOM,
     )
-    assert frost.minutes == 3
+    assert frost.limited_by == "temperature"
+    assert 1 <= frost.minutes < 3
 
 
 def test_dry_room_is_only_aired_for_the_stale_air():
@@ -412,3 +418,51 @@ def test_forecast_from_moisture_build_up():
         temperature=20, humidity=50, outdoor_temperature=24, outdoor_humidity=90
     )
     assert minutes_until_needed(humid, humidity_rise_per_hour=0.5) is None
+
+
+def test_the_measurements_decide_when_an_airing_is_enough():
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=6)
+    stuffy = Conditions(temperature=19.6, humidity=52, co2=1350, outdoor_temperature=6)
+    # The planned time is up, but the CO2 sensor shows stale air: keep going.
+    progress = airing_progress(8, 8, start, stuffy, time_constant=4, targets={"co2": 650})
+    assert progress["state"] == "airing"
+    assert progress["extended"] is True
+    assert progress["remaining_minutes"] >= 1
+
+    # Fresh air by CO2, but the room asked to dry and is still damp: not enough.
+    fresh_but_damp = Conditions(temperature=19.5, humidity=68, co2=660, outdoor_temperature=6)
+    targets = {"co2": 650, "absolute_humidity": 8.0}
+    progress = airing_progress(6, 8, start, fresh_but_damp, time_constant=4, targets=targets, outdoor_absolute=5.0)
+    assert progress["state"] == "airing"
+    assert progress["extended"] is False
+    dry = Conditions(temperature=19.5, humidity=48, co2=660, outdoor_temperature=6)
+    assert airing_progress(6, 8, start, dry, time_constant=4, targets=targets)["state"] == "aired_enough"
+
+
+def test_a_planned_time_cut_short_for_the_warmth_ends_the_airing():
+    start = Conditions(temperature=21, humidity=60, co2=1500, outdoor_temperature=0, heating=True)
+    now = Conditions(temperature=20.2, humidity=55, co2=1200, outdoor_temperature=0, heating=True)
+    progress = airing_progress(
+        4, 4, start, now, time_constant=4, targets={"co2": 650}, limited_by="temperature"
+    )
+    assert progress["state"] == "close_window"
+    assert progress["close_reason"] == "limit"
+    # Without that limit the same airing simply goes on.
+    progress = airing_progress(4, 4, start, now, time_constant=4, targets={"co2": 650})
+    assert progress["state"] == "airing"
+    assert progress["extended"] is True
+
+
+def test_the_advice_names_what_the_airing_should_reach():
+    advice = evaluate(
+        Conditions(temperature=21, humidity=72, co2=1500, outdoor_temperature=4, outdoor_humidity=90),
+        BEDROOM,
+    )
+    assert advice.targets["co2"] == 650
+    assert advice.targets["absolute_humidity"] < advice.absolute_humidity
+    # Outdoor air that cannot dry the room sets no humidity goal to wait for.
+    muggy = evaluate(
+        Conditions(temperature=22, humidity=75, co2=1500, outdoor_temperature=21, outdoor_humidity=95),
+        BEDROOM,
+    )
+    assert "absolute_humidity" not in muggy.targets

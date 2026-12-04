@@ -115,6 +115,12 @@ def _coordinator(rooms=("bathroom", "bedroom")):
         return call
 
     coordinator.async_mark_aired = answer("aired", rooms)
+
+    async def end_airing(room_id, aired):
+        coordinator.calls.append(("end", room_id, aired))
+        return room_id == "bedroom"
+
+    coordinator.async_end_airing = end_airing
     coordinator.async_snooze = answer("snooze", rooms)
     coordinator.async_reset_learning = answer("reset", rooms)
 
@@ -183,6 +189,9 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
         "via": [],
         "via_names": [],
         "route_source": "plan",
+        "route_missing": False,
+        "route_windows": 1,
+        "route_doors": 0,
         "area_contacts": ["binary_sensor.bed_window"],
     }
     # The bathroom has no window: it is aired through the bedroom.
@@ -308,3 +317,46 @@ def test_commands_answer_with_an_error_while_the_advice_is_not_running(hass, com
     connection = _call(command, hass, _Connection(), **message)
     assert connection.error is not None and connection.error[0] == code
     assert connection.result is None
+
+
+def test_home_and_rooms_are_saved_together(hass):
+    store = hass.data[DOMAIN]["store"]
+    connection = _call(
+        air_websocket.ws_set_air_settings,
+        hass,
+        _Connection(),
+        settings={"humidity_target": 52},
+        rooms={"bathroom": {"window_mode": "none", "via_room_ids": ["bedroom"]}},
+    )
+    assert connection.error is None
+    assert store.settings["humidity_target"] == 52
+    assert store.settings["rooms"]["bathroom"]["window_mode"] == "none"
+
+
+def test_a_save_with_an_unknown_room_keeps_everything_as_it_was(hass):
+    connection = _call(
+        air_websocket.ws_set_air_settings,
+        hass,
+        _Connection(),
+        settings={"humidity_target": 52},
+        rooms={"gone": {"enabled": False}},
+    )
+    assert connection.error == ("not_found", "Room not found")
+    assert hass.data[DOMAIN]["store"].settings == {}
+
+
+def test_the_overview_tells_whether_phones_are_linked_to_people(hass):
+    options = _call(air_websocket.ws_get_air, hass, _Connection()).result["options"]
+    assert options["phones_linked"] is False
+
+
+def test_everyone_can_end_an_airing_that_was_recognised(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    visitor = _Connection(admin=False)
+    assert _call(air_websocket.ws_end_airing, hass, visitor, room_id="bedroom", aired=False).result
+    assert coordinator.calls[-1] == ("end", "bedroom", False)
+    missing = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bathroom", aired=True)
+    assert missing.error == ("not_found", "No airing in this room")
+    del hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    idle = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bedroom", aired=True)
+    assert idle.error[0] == "not_ready"

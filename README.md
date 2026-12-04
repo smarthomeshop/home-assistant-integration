@@ -182,19 +182,30 @@ entities of the room.
 - **Mould risk.** From the temperature inside and outside it estimates how
   damp the air gets against the coldest spot of an outer wall. Mould grows
   where that stays above about 80%. Tell it how well your home is insulated.
-- **How long.** A few minutes with frost, longer in summer. While you heat,
-  the time is kept short so the room cools down by no more than two degrees
-  (you choose that number).
+- **How long.** A few minutes with frost, longer in summer. The time counts
+  on every window of the room that opens, so the advice asks you to open all
+  of them. While you heat, the time is kept short so the room cools down by no
+  more than two degrees (you choose that number). In hard frost that can be a
+  single minute.
+- **Done when the air is fresh.** With a CO2 or humidity sensor the room says
+  it is aired enough once the measurements show it, not just when the time is
+  up. When the air is still stale it asks you to keep the window open a little
+  longer, except while you heat: then it asks you to close the window and air
+  again a bit later.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due.
 - **No window contacts needed.** A window contact in the room's area is used
   when there is one. Without it the airing is recognised from the drop in
   CO2, or in cold weather from the room cooling and drying at the same time.
-  You can also tap **Mark as aired**.
+  You can also tap **Mark as aired**. When an airing was recognised from the
+  measurements, the room offers **Window is closed** and **I did not air** to
+  correct it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
-  room next to it, and the advice says which one.
+  room next to it, and the advice says which window to open and which doors to
+  leave open. When no such room can be found, the advice asks you to choose
+  one in the settings.
 - **Cooling down in summer.** When it is warm inside and cooler outside the
   advice is to open the windows, and to keep them closed while it is warmer
   outside.
@@ -214,12 +225,17 @@ phone through the Home Assistant app:
 - **Time to air**, with the reason and the number of minutes. It has a
   **Done** and a **Snooze** button.
 - **Aired enough**, when the air is fresh again.
-- **Close the window**, when the room cools down too far or the window has
-  been open too long while the heating is on.
+- **Close the window**, when the room cools down too far, when the time that
+  was kept short for the warmth is up, or when the window has been open too
+  long while the heating is on.
 
 Messages go to the phones of the people who are at home, to every phone or to
-the phones you pick. Quiet hours keep the night silent, and a room does not
-ask again within the time you set.
+the phones you pick. "People who are at home" needs a phone linked to a
+person in Home Assistant (Settings, People); until one is, every phone gets
+the messages, and the settings say so. Quiet hours keep the night silent: an
+**Aired enough** or **Close the window** message that falls in them is sent
+when they end, if it still applies. A room does not ask again within the time
+you set, and a room without a way to air it gets no message to open a window.
 
 ### Entities, actions and events
 
@@ -229,9 +245,11 @@ need**, **Recommended airing time**, **Mould risk**, **Humidity at the wall**,
 **Airing time today**, **Airings today**, the binary sensors **Airing
 recommended** and **Airing**, and a **Mark as aired** button.
 
-Three actions work on one room or on all of them:
-`smarthomeshop.mark_room_aired`, `smarthomeshop.snooze_air_advice` and
-`smarthomeshop.reset_air_learning`.
+Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
+aired, `smarthomeshop.snooze_air_advice` pauses the advice of the rooms you
+name or of every room, and `smarthomeshop.reset_air_learning` makes the rooms
+you name, or every room, start learning again. Resetting is for
+administrators and automations.
 
 For your own automations the event `smarthomeshop_air_advice` fires with a
 `type` of `airing_recommended`, `airing_started`, `aired_enough`,

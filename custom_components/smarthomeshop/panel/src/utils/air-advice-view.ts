@@ -11,6 +11,8 @@ export interface AirAiring {
   elapsed_minutes: number;
   planned_minutes: number | null;
   remaining_minutes: number | null;
+  /** Past the planned time, because the air is not fresh yet. */
+  extended?: boolean;
   replaced: number | null;
   cooled: number | null;
 }
@@ -36,7 +38,7 @@ export interface AirAdvice {
   co2_estimated: boolean;
   outdoor_temperature: number | null;
   airing: AirAiring | null;
-  close_reason: 'cooled' | 'long' | 'heat' | null;
+  close_reason: 'cooled' | 'long' | 'heat' | 'limit' | null;
   last_aired: string | null;
   next_airing: string | null;
   airings_today: number;
@@ -49,6 +51,12 @@ export interface AirAdvice {
 export interface AirRoute {
   has_window: boolean;
   via_names: string[];
+  /** No window of its own and no room to air it through. */
+  route_missing?: boolean;
+  /** Windows the advised time counts on: more than one means open them all. */
+  route_windows?: number;
+  /** Doors between the room and the window it is aired through. */
+  route_doors?: number;
 }
 
 export type AirTone = 'good' | 'warn' | 'urgent' | 'info' | 'active' | 'muted';
@@ -81,7 +89,7 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
     case 'aired_enough':
       return { label: 'Aired enough', tone: 'good' };
     case 'close_window':
-      return { label: 'Close the window', tone: 'urgent' };
+      return { label: 'Close the window', tone: advice.close_reason === 'limit' ? 'warn' : 'urgent' };
     case 'ok':
       return { label: 'Air is fine', tone: 'good' };
     default:
@@ -91,37 +99,61 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
 
 const joinNames = (names: string[]): string => names.join(', ');
 
+/** Which sentence asks to open the windows: one or all of them, one door or more. */
+const OPEN_VIA: Record<string, string> = {
+  'one,one': 'Open a window in {rooms} for about {minutes} minutes and keep the door open.',
+  'one,many': 'Open a window in {rooms} for about {minutes} minutes and keep the doors open.',
+  'many,one': 'Open the windows in {rooms} for about {minutes} minutes and keep the door open.',
+  'many,many': 'Open the windows in {rooms} for about {minutes} minutes and keep the doors open.',
+};
+
 /** The one sentence that says what to do. */
 export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase => {
   if (!advice) return ['Waiting for measurements from this room.'];
   const via = route && !route.has_window && route.via_names.length ? joinNames(route.via_names) : '';
+  // The advised time counts on every window that opens, so ask for all of them.
+  const windows = (route?.route_windows ?? 1) > 1 ? 'many' : 'one';
+  const doors = route && (route.via_names.length > 1 || (route.route_doors ?? 1) > 1) ? 'many' : 'one';
   switch (advice.state) {
     case 'air':
     case 'air_briefly':
+      if (route?.route_missing) {
+        return ['This room needs fresh air but has no window. Leave its door open, or choose in the settings which room it is aired through.'];
+      }
       if (advice.minutes == null) {
         return via
           ? ['Open a window in {rooms} and keep the door open to let cooler air in.', { rooms: via }]
           : ['Open the windows to let cooler air in.'];
       }
-      return via
-        ? ['Open a window in {rooms} for about {minutes} minutes and keep the door open.', { rooms: via, minutes: advice.minutes }]
+      if (via) return [OPEN_VIA[`${windows},${doors}`], { rooms: via, minutes: advice.minutes }];
+      return windows === 'many'
+        ? ['Open the windows for about {minutes} minutes.', { minutes: advice.minutes }]
         : ['Open a window for about {minutes} minutes.', { minutes: advice.minutes }];
     case 'wait':
       return ['Airing does not help right now.'];
     case 'keep_closed':
-      return ['Keep the windows closed while it is warmer outside.'];
+      return advice.outdoor_temperature != null && advice.temperature != null && advice.outdoor_temperature <= advice.temperature
+        ? ['Keep the windows closed: the outdoor air is not cool enough to help yet.']
+        : ['Keep the windows closed while it is warmer outside.'];
     case 'airing': {
       const airing = advice.airing;
       if (!airing) return ['The window is open.'];
+      const elapsed = Math.round(airing.elapsed_minutes);
+      if (airing.extended) {
+        return airing.remaining_minutes
+          ? ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about {remaining} more minutes.', { elapsed, remaining: airing.remaining_minutes }]
+          : ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open a little longer.', { elapsed }];
+      }
       return airing.planned_minutes
-        ? ['Window open for {elapsed} of about {planned} minutes.', { elapsed: Math.round(airing.elapsed_minutes), planned: airing.planned_minutes }]
-        : ['Window open for {elapsed} minutes.', { elapsed: Math.round(airing.elapsed_minutes) }];
+        ? ['Window open for {elapsed} of about {planned} minutes.', { elapsed, planned: airing.planned_minutes }]
+        : ['Window open for {elapsed} minutes.', { elapsed }];
     }
     case 'aired_enough':
       return ['The air is refreshed. You can close the window.'];
     case 'close_window':
       if (advice.close_reason === 'cooled') return ['The room is cooling down. Close the window.'];
       if (advice.close_reason === 'heat') return ['It is getting warmer outside. Close the window.'];
+      if (advice.close_reason === 'limit') return ['Close the window now so the room stays warm. Air again a little later.'];
       return ['The window has been open long enough. Close it.'];
     case 'ok':
       return ['No need to air right now.'];
@@ -148,7 +180,7 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
     case 'mould':
       return advice.surface_humidity == null
         ? null
-        : ['Humidity at the coldest wall is about {value}%, which lets mould grow.', { value: Math.round(advice.surface_humidity) }];
+        : ['Humidity at the coldest wall is probably about {value}%. If it stays that high, mould can grow.', { value: Math.round(advice.surface_humidity) }];
     case 'cooling':
       if (advice.temperature == null || advice.outdoor_temperature == null) return null;
       return ['It is {indoor} °C inside and {outdoor} °C outside.', {
@@ -167,7 +199,7 @@ export const airEffect = (advice: AirAdvice | null): AirPhrase | null => {
   if (advice.effect === 'neutral') return ['The outdoor air is about as humid as inside, so airing does not change the humidity.'];
   return advice.humidity_after == null
     ? ['The outdoor air is drier, so airing dries this room.']
-    : ['The outdoor air is drier: airing brings the humidity to about {value}%.', { value: Math.round(advice.humidity_after) }];
+    : ['The outdoor air is drier: after this airing the humidity is about {value}% once the room is warm again.', { value: Math.round(advice.humidity_after) }];
 };
 
 /** Why the advised time is shorter than a full air change. */
@@ -206,6 +238,10 @@ export const airMoment = (iso: string | null | undefined, now: number): AirPhras
   if (minutes > 0) return [days === 1 ? 'in {count} day' : 'in {count} days', { count: days }];
   return [days === 1 ? '{count} day ago' : '{count} days ago', { count: days }];
 };
+
+/** The line under the progress bar of an airing. */
+export const airReplacedLabel = (percent: number): AirPhrase =>
+  percent >= 95 ? ['Nearly all of the air is replaced.'] : ['About {percent}% of the air is replaced.', { percent }];
 
 /** Share of the air that an airing has replaced, as a whole percentage. */
 export const airReplacedPercent = (advice: AirAdvice | null): number | null => {

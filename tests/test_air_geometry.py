@@ -152,13 +152,32 @@ def test_the_users_choice_beats_the_plan():
         {
             "bathroom": {"window_mode": "window"},
             "bedroom": {"window_mode": "none"},
-            "office": {"via_room_ids": ["bedroom", "office", "gone"]},
+            "office": {"via_room_ids": ["bathroom", "office", "gone"]},
         },
     )
     assert routes["bathroom"] == geometry.AiringRoute(True, (), 0, "setting")
     # The bedroom has no window by choice; the bathroom next to it now has one.
     assert routes["bedroom"] == geometry.AiringRoute(False, ("bathroom",), 1, "setting")
-    assert routes["office"] == geometry.AiringRoute(False, ("bedroom",), 1, "setting")
+    assert routes["office"] == geometry.AiringRoute(False, ("bathroom",), 1, "setting")
+
+
+def test_a_room_without_a_window_cannot_air_another():
+    rooms = [
+        _room("bathroom", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, 0, windows=[_WINDOW]),
+    ]
+    # Choosing the windowless bathroom does nothing: the bedroom keeps its own window.
+    routes = geometry.airing_routes(rooms, {"bedroom": {"via_room_ids": ["bathroom"]}})
+    assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "plan")
+    assert not routes["bedroom"].missing
+
+
+def test_a_room_without_any_route_says_so():
+    rooms = [_room("cellar", 0, 0), _room("living", 9000, 0, windows=[_WINDOW])]
+    routes = geometry.airing_routes(rooms, {"cellar": {"window_mode": "none"}})
+    assert routes["cellar"] == geometry.AiringRoute(False, (), 0, "setting")
+    assert routes["cellar"].missing
+    assert not routes["living"].missing
 
 
 def test_capacity_of_a_room_with_its_own_window():

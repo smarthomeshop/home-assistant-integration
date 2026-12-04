@@ -11,13 +11,20 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .air_geometry import airing_routes, floor_area, room_opening, room_volume
+from .air_geometry import (
+    airing_capacity,
+    airing_routes,
+    floor_area,
+    room_opening,
+    room_volume,
+)
 from .air_runtime import (
     AIR_ADVICE_COORDINATOR,
     AirAdviceCoordinator,
     area_window_entities,
     find_weather_entity,
     mobile_notify_services,
+    phones_linked,
 )
 from .air_settings import default_room_air_settings, normalise_room_air_settings
 from .const import DOMAIN, SIGNAL_AIR_CHANGED
@@ -64,6 +71,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
     stored_rooms = [room for room in store.get_rooms() if room.get("id")]
     routes = airing_routes(stored_rooms, settings["rooms"])
     names = {str(room["id"]): str(room.get("name") or "Room") for room in stored_rooms}
+    by_id = {str(room["id"]): room for room in stored_rooms}
 
     rooms: list[dict[str, Any]] = []
     for room in stored_rooms:
@@ -72,6 +80,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
         opening = room_opening(room)
         area = floor_area(room)
         volume = room_volume(room)
+        _volume, route_opening, _slowdown = airing_capacity(room_id, by_id, route)
         rooms.append(
             {
                 "room_id": room_id,
@@ -87,6 +96,9 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
                     "via": list(route.via),
                     "via_names": [names[other] for other in route.via],
                     "route_source": route.source,
+                    "route_missing": route.missing,
+                    "route_windows": 0 if route.missing else route_opening.count,
+                    "route_doors": route.doors_away,
                     "area_contacts": area_window_entities(hass, room.get("haAreaId")),
                 },
             }
@@ -104,6 +116,7 @@ def air_overview(hass: HomeAssistant) -> dict[str, Any]:
             ],
             "detected_weather_entity": find_weather_entity(hass),
             "notify_services": mobile_notify_services(hass),
+            "phones_linked": phones_linked(hass),
             "contacts": _contact_options(hass),
         },
     }
@@ -128,16 +141,27 @@ def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     {
         vol.Required("type"): "smarthomeshop/air/settings",
         vol.Required("settings"): dict,
+        vol.Optional("rooms"): {str: dict},
     }
 )
 @websocket_api.async_response
 async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    """Save the settings of the home; the rooms keep theirs."""
+    """Save the settings of the home and, in the same go, of changed rooms.
+
+    Everything is checked before anything is stored, so a save either keeps
+    every change or none. Rooms that are not named keep their settings.
+    """
     if not connection.user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
         return
     store = hass.data[DOMAIN]["store"]
-    rooms = store.get_air_settings()["rooms"]
+    changed = msg.get("rooms") or {}
+    if any(store.get_room(room_id) is None for room_id in changed):
+        connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    rooms = dict(store.get_air_settings()["rooms"])
+    for room_id, room_settings in changed.items():
+        rooms[room_id] = normalise_room_air_settings(room_settings)
     await store.async_set_air_settings({**msg["settings"], "rooms": rooms})
     await _apply(hass)
     connection.send_result(msg["id"], air_overview(hass))
@@ -179,6 +203,26 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     coordinator = _coordinator(hass)
     if coordinator is None or not await coordinator.async_mark_aired([msg["room_id"]]):
         connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    connection.send_result(msg["id"], air_overview(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "smarthomeshop/air/end_airing",
+        vol.Required("room_id"): str,
+        vol.Optional("aired", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """End a recognised airing: the window is closed, or there was no airing."""
+    coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
+    if not await coordinator.async_end_airing(msg["room_id"], msg["aired"]):
+        connection.send_error(msg["id"], "not_found", "No airing in this room")
         return
     connection.send_result(msg["id"], air_overview(hass))
 
@@ -232,6 +276,7 @@ def async_register_air_websocket(hass: HomeAssistant) -> None:
         ws_set_air_settings,
         ws_set_air_room,
         ws_mark_aired,
+        ws_end_airing,
         ws_snooze_air,
         ws_reset_air_learning,
     ):

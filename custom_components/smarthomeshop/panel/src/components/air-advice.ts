@@ -9,6 +9,7 @@ import {
   airLimit,
   airMoment,
   airReason,
+  airReplacedLabel,
   airReplacedPercent,
   airSnoozed,
   type AirAdvice,
@@ -30,6 +31,9 @@ interface AirPlan {
   has_window: boolean;
   via: string[];
   via_names: string[];
+  route_missing?: boolean;
+  route_windows?: number;
+  route_doors?: number;
   area_contacts: string[];
 }
 
@@ -70,15 +74,20 @@ interface AirOverview {
   settings: AirHomeSettings;
   rooms: AirRoom[];
   outdoor: { temperature?: number | null; humidity?: number | null; weather_entity?: string | null };
+  /** False when the last update of the advice failed: what is shown may be old. */
+  available?: boolean;
   options: {
     weather_entities: AirNamedEntity[];
     detected_weather_entity: string | null;
     notify_services: string[];
+    phones_linked?: boolean;
     contacts: AirNamedEntity[];
   };
 }
 
 const REFRESH_MS = 20000;
+const NOTICE_MS = 8000;
+const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), ha-switch, summary';
 const SNOOZE_HOURS = [1, 2, 4, 8];
 const HEATING_DOMAINS = ['climate', 'switch', 'input_boolean', 'binary_sensor'];
 
@@ -103,7 +112,10 @@ export class AirAdviceSection extends LitElement {
   @state() private _dialogError = '';
   @state() private _confirmReset = '';
   @state() private _forgotten: string[] = [];
+  @state() private _notices: Record<string, string> = {};
   private _changedRooms = new Set<string>();
+  private _noticeTimers = new Map<string, number>();
+  private _opener: HTMLElement | null = null;
   private _timer?: number;
   private _unsupported = false;
   private _loading = false;
@@ -148,8 +160,11 @@ export class AirAdviceSection extends LitElement {
       border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px);
       background: var(--card-background-color); min-width: 0;
     }
-    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .room-name { font-size: 14px; font-weight: 600; color: var(--primary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .room-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .room-name {
+      min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--primary-text-color);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+    }
     .badge { flex: 0 0 auto; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
     .badge.good { color: #15803d; background: rgba(34, 197, 94, 0.14); }
     .badge.warn { color: #b45309; background: rgba(245, 158, 11, 0.16); }
@@ -170,6 +185,13 @@ export class AirAdviceSection extends LitElement {
     .hint.moistens ha-icon { color: #d97706; }
     .progress { height: 6px; border-radius: 999px; background: var(--secondary-background-color); overflow: hidden; }
     .progress > span { display: block; height: 100%; border-radius: 999px; background: var(--shs-primary); transition: width 0.6s ease; }
+    .progress.good > span { background: #22c55e; }
+    .progress.warn > span { background: #f59e0b; }
+    .progress.urgent > span { background: #ef4444; }
+    .status { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.45; color: var(--primary-text-color); background: color-mix(in srgb, var(--shs-primary) 9%, transparent); }
+    .status ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; margin-top: 1px; color: var(--shs-primary); }
+    .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
+    .note.stale ha-icon { color: #d97706; }
     .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
@@ -199,6 +221,7 @@ export class AirAdviceSection extends LitElement {
     .error { margin: 0 0 12px; color: var(--error-color, #ef4444); font-size: 12.5px; }
 
     .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, 0.56); }
+    .dialog:focus { outline: none; }
     .dialog {
       display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(820px, 92vh);
       border: 1px solid var(--divider-color); border-radius: 16px; background: var(--card-background-color);
@@ -262,6 +285,8 @@ export class AirAdviceSection extends LitElement {
     super.disconnectedCallback();
     if (this._timer) window.clearInterval(this._timer);
     this._timer = undefined;
+    for (const timer of this._noticeTimers.values()) window.clearTimeout(timer);
+    this._noticeTimers.clear();
   }
 
   protected willUpdate(): void {
@@ -291,19 +316,25 @@ export class AirAdviceSection extends LitElement {
       this._error = '';
     } catch (error: any) {
       if (error?.code === 'unknown_command') this._unsupported = true;
-      else if (this._overview) this._error = this._t('Could not refresh the air advice.');
+      else this._error = this._t('Could not refresh the air advice.');
     } finally {
       this._loading = false;
     }
   }
 
-  private async _act(key: string, message: Record<string, unknown>): Promise<void> {
+  private async _act(
+    key: string,
+    message: Record<string, unknown>,
+    notice?: (overview: AirOverview) => string,
+  ): Promise<void> {
     if (this._busy) return;
     this._busy = key;
     try {
-      this._overview = await this.hass.callWS<AirOverview>(message);
+      const overview = await this.hass.callWS<AirOverview>(message);
+      this._overview = overview;
       this._now = Date.now();
       this._error = '';
+      if (notice && typeof message.room_id === 'string') this._notice(message.room_id, notice(overview));
     } catch {
       this._error = this._t('That did not work. Try again in a moment.');
     } finally {
@@ -312,8 +343,35 @@ export class AirAdviceSection extends LitElement {
     }
   }
 
+  /** Say on the card what an action did, for a few seconds. */
+  private _notice(roomId: string, text: string): void {
+    window.clearTimeout(this._noticeTimers.get(roomId));
+    this._notices = { ...this._notices, [roomId]: text };
+    this._noticeTimers.set(roomId, window.setTimeout(() => {
+      const { [roomId]: _gone, ...rest } = this._notices;
+      this._notices = rest;
+      this._noticeTimers.delete(roomId);
+    }, NOTICE_MS));
+  }
+
+  private _markAired(roomId: string): void {
+    void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId }, overview => {
+      const state = overview.rooms.find(room => room.room_id === roomId)?.advice?.state;
+      return state === 'air' || state === 'air_briefly'
+        ? this._t('Airing recorded, but the sensors still ask for fresh air.')
+        : this._t('Airing recorded.');
+    });
+  }
+
+  private _endAiring(roomId: string, aired: boolean): void {
+    void this._act(`end:${roomId}`, { type: 'smarthomeshop/air/end_airing', room_id: roomId, aired },
+      () => this._t(aired ? 'Airing ended.' : 'Noted: this was no airing.'));
+  }
+
   private _openSettings(): void {
     if (!this._overview) return;
+    const active = this.shadowRoot?.activeElement;
+    this._opener = active instanceof HTMLElement ? active : null;
     this._home = clone(this._overview.settings);
     this._rooms = Object.fromEntries(this._overview.rooms.map(room => [room.room_id, clone(room.settings)]));
     this._changedRooms = new Set();
@@ -321,12 +379,44 @@ export class AirAdviceSection extends LitElement {
     this._confirmReset = '';
     this._forgotten = [];
     this._dialog = true;
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.dialog')?.focus());
   }
 
   private _closeSettings(): void {
     if (this._saving) return;
     this._dialog = false;
     void this._load();
+    this._restoreFocus();
+  }
+
+  private _restoreFocus(): void {
+    const opener = this._opener;
+    this._opener = null;
+    void this.updateComplete.then(() => opener?.isConnected && opener.focus());
+  }
+
+  /** Escape closes the dialog and Tab stays inside it, as in any modal dialog. */
+  private _dialogKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this._closeSettings();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = event.currentTarget as HTMLElement;
+    const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(item => item.offsetParent !== null);
+    if (!items.length) return;
+    const active = this.shadowRoot?.activeElement;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && (active === first || active === dialog)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   private _setHome(patch: Partial<AirHomeSettings>): void {
@@ -343,16 +433,14 @@ export class AirAdviceSection extends LitElement {
     this._saving = true;
     this._dialogError = '';
     try {
-      let overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air/settings', settings: this._home });
-      for (const roomId of this._changedRooms) {
-        overview = await this.hass.callWS<AirOverview>({
-          type: 'smarthomeshop/air/room',
-          room_id: roomId,
-          settings: this._rooms[roomId],
-        });
-      }
-      this._overview = overview;
+      // One call, so a save keeps every change or none of them.
+      this._overview = await this.hass.callWS<AirOverview>({
+        type: 'smarthomeshop/air/settings',
+        settings: this._home,
+        rooms: Object.fromEntries([...this._changedRooms].map(roomId => [roomId, this._rooms[roomId]])),
+      });
       this._dialog = false;
+      this._restoreFocus();
     } catch {
       this._dialogError = this._t('Could not save the air advice settings.');
     } finally {
@@ -396,7 +484,19 @@ export class AirAdviceSection extends LitElement {
 
   protected render() {
     const overview = this._overview;
-    if (!overview) return nothing;
+    if (!overview) {
+      // Nothing yet: stay out of sight, unless asking for the advice failed.
+      return this._error ? html`
+        <section class="section" aria-label=${this._t('Air advice')}>
+          <div class="section-header"><h2 class="section-title">${this._t('Air advice')}</h2></div>
+          <div class="note stale" role="alert">
+            <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
+            <span>${this._error}</span>
+            <button class="btn" type="button" ?disabled=${this._loading} @click=${() => this._load()}>${this._t('Try again')}</button>
+          </div>
+        </section>
+      ` : nothing;
+    }
     const admin = Boolean(this.hass.user?.is_admin);
     const rooms = overview.rooms.filter(room => room.settings.enabled);
     return html`
@@ -413,6 +513,12 @@ export class AirAdviceSection extends LitElement {
           </div>
         </div>
         ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+        ${overview.settings.enabled && overview.available === false && rooms.length ? html`
+          <div class="note stale" role="status">
+            <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
+            <span>${this._t('The air advice could not be updated just now. What you see may be out of date.')}</span>
+          </div>
+        ` : nothing}
         ${!overview.settings.enabled ? html`
           <div class="note">
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
@@ -473,18 +579,20 @@ export class AirAdviceSection extends LitElement {
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
     const through = !room.plan.has_window && room.plan.via_names.length ? room.plan.via_names.join(', ') : '';
+    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent));
+    const notice = this._notices[room.room_id];
     return html`
       <article class="room">
         <div class="room-head">
-          <span class="room-name" data-i18n-ignore>${room.room_name}</span>
+          <span class="room-name" title=${room.room_name} data-i18n-ignore>${room.room_name}</span>
           <span class="badge ${badge.tone}">${this._t(badge.label)}</span>
         </div>
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Advice is paused until {time}.', { time: this._time(advice.snoozed_until) })
           : this._p(airHeadline(advice, room.plan))}</p>
         ${airing && percent != null ? html`
-          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent}><span style="width: ${percent}%"></span></div>
-          <p class="progress-label">${this._t('About {percent}% of the air is replaced.', { percent })}</p>
+          <div class="progress ${badge.tone}" role="progressbar" aria-label=${this._t('Airing progress')} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent} aria-valuetext=${progressLabel}><span style="width: ${percent}%"></span></div>
+          <p class="progress-label" aria-hidden="true">${progressLabel}</p>
         ` : nothing}
         ${reason ? html`<p class="why">${reason}</p>` : nothing}
         ${effect ? html`
@@ -505,10 +613,15 @@ export class AirAdviceSection extends LitElement {
         <div class="facts">
           <span>${lastAired ? this._t('Last aired {when}', { when: this._p(lastAired) }) : this._t('Not aired yet')}</span>
           ${next ? html`<span>${this._t('Next airing {when}', { when: this._p(next) })}</span>` : nothing}
-          ${advice && advice.airings_today > 0 ? html`<span>${this._t(advice.airings_today === 1 ? 'Aired once today, {minutes} min' : 'Aired {count} times today, {minutes} min', { count: advice.airings_today, minutes: advice.minutes_today })}</span>` : nothing}
+          ${advice && advice.airings_today > 0 ? html`<span>${advice.minutes_today >= 1
+            ? this._t(advice.airings_today === 1 ? 'Aired once today, {minutes} min' : 'Aired {count} times today, {minutes} min', { count: advice.airings_today, minutes: advice.minutes_today })
+            : this._t(advice.airings_today === 1 ? 'Aired once today' : 'Aired {count} times today', { count: advice.airings_today })}</span>` : nothing}
           ${through ? html`<span>${this._t('Aired through')}: <span data-i18n-ignore>${through}</span></span>` : nothing}
-          <span>${advice?.learned ? this._t('Learned from {count} airings', { count: samples }) : this._t('Still learning this room')}</span>
+          <span>${advice?.learned
+            ? samples === 1 ? this._t('Learned from 1 airing') : this._t('Learned from {count} airings', { count: samples })
+            : this._t('Still learning this room')}</span>
         </div>
+        <div role="status" aria-live="polite">${notice ? html`<p class="status"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${notice}</span></p>` : nothing}</div>
         ${advice ? this._renderActions(room, advice, snoozed) : nothing}
       </article>
     `;
@@ -527,10 +640,19 @@ export class AirAdviceSection extends LitElement {
         </div>
       `;
     }
+    // An airing recognised from the readings can be corrected; a window contact knows best.
+    const detected = advice.airing?.source === 'detected';
     return html`
       <div class="actions">
-        ${advice.airing ? nothing : html`
-          <button class="btn" type="button" ?disabled=${this._busy === `aired:${id}`} @click=${() => this._act(`aired:${id}`, { type: 'smarthomeshop/air/mark_aired', room_id: id })}>
+        ${detected ? html`
+          <button class="btn" type="button" ?disabled=${Boolean(this._busy)} @click=${() => this._endAiring(id, true)}>
+            <ha-icon icon="mdi:window-closed-variant"></ha-icon>${this._t('Window is closed')}
+          </button>
+          <button class="btn" type="button" ?disabled=${Boolean(this._busy)} @click=${() => this._endAiring(id, false)}>
+            <ha-icon icon="mdi:close"></ha-icon>${this._t('I did not air')}
+          </button>
+        ` : advice.airing ? nothing : html`
+          <button class="btn" type="button" ?disabled=${this._busy === `aired:${id}`} @click=${() => this._markAired(id)}>
             <ha-icon icon="mdi:check"></ha-icon>${this._t('Mark as aired')}
           </button>
         `}
@@ -580,7 +702,7 @@ export class AirAdviceSection extends LitElement {
     `;
     return html`
       <div class="backdrop" @click=${() => this._closeSettings()}>
-        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="air-settings-title" @click=${(event: Event) => event.stopPropagation()}>
+        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="air-settings-title" tabindex="-1" @click=${(event: Event) => event.stopPropagation()} @keydown=${(event: KeyboardEvent) => this._dialogKeydown(event)}>
           <div class="dialog-head">
             <div>
               <h2 id="air-settings-title">${this._t('Air advice settings')}</h2>
@@ -688,6 +810,9 @@ export class AirAdviceSection extends LitElement {
                     <option value="services" ?selected=${home.notify.targets === 'services'}>${this._t('Chosen phones')}</option>
                   </select>
                 </div>
+                ${home.notify.targets === 'home' && options.notify_services.length && options.phones_linked === false
+                  ? html`<p class="muted">${this._t('No phone is linked to a person in Home Assistant yet, so every phone gets the messages for now.')}</p>`
+                  : nothing}
                 ${home.notify.targets === 'services' ? html`
                   <div class="checks">
                     ${options.notify_services.map(service => html`
@@ -745,7 +870,9 @@ export class AirAdviceSection extends LitElement {
     const id = room.room_id;
     const settings = this._rooms[id];
     if (!settings) return html``;
-    const others = overview.rooms.filter(other => other.room_id !== id);
+    // Only a room with a window that opens can air another room.
+    const others = overview.rooms.filter(other => other.room_id !== id
+      && (other.plan.has_window || settings.via_room_ids.includes(other.room_id)));
     const contacts = overview.options.contacts;
     const windowless = settings.window_mode === 'none' || (settings.window_mode === 'auto' && !room.plan.has_window);
     const facts = [
@@ -776,7 +903,9 @@ export class AirAdviceSection extends LitElement {
           </div>
           ${windowless && others.length ? html`
             <p class="sub">${this._t('Aired through')}</p>
-            <p class="muted">${this._t('Leave empty to follow the doors in the floor plan.')}</p>
+            <p class="muted">${room.plan.route_missing && !settings.via_room_ids.length
+              ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
+              : this._t('Leave blank to follow the doors in the floor plan.')}</p>
             <div class="checks">
               ${others.map(other => html`
                 <label class="check">
@@ -801,7 +930,7 @@ export class AirAdviceSection extends LitElement {
             </div>
           ` : nothing}
           <div class="field">
-            <label for="air-room-target-${id}">${this._t('Highest comfortable humidity (%)')}<small>${this._t('Empty follows the home.')}</small></label>
+            <label for="air-room-target-${id}">${this._t('Highest comfortable humidity (%)')}<small>${this._t('Leave blank to use the home setting.')}</small></label>
             <input id="air-room-target-${id}" type="number" min="40" max="75" step="1" placeholder=${String(this._home?.humidity_target ?? '')} .value=${settings.humidity_target == null ? '' : String(settings.humidity_target)} @change=${(event: Event) => {
               const raw = value(event).trim();
               const parsed = Number(raw);

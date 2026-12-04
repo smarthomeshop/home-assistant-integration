@@ -127,13 +127,19 @@ export function paintSpace(plan, camera, selected, {
         </g>`;
     });
 
-    const labels = plan.rooms.filter(room => Math.min(room.width, room.depth) >= 2).map(room => {
-        const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * .68 });
-        const [x, y] = project([label.x, label.y]);
-        // A host can hang one short line under the name of a room: { text, tone }.
+    // A host can hang one short line under the name of a room: { text, tone }.
+    // It is its own text, so a room too small for its name still shows it and
+    // it stays readable when a person walks behind the name.
+    const labels = plan.rooms.map(room => {
         const note = roomNotes?.get(room.haRoom ?? room.id);
-        return `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}${note?.text
-            ? `<tspan class="fp-space-room-note" data-tone="${escapeText(note.tone ?? '')}" x="${x}" dy="1.3em">${escapeText(note.text)}</tspan>` : ''}</text>`;
+        const named = Math.min(room.width, room.depth) >= 2;
+        if (!named && !note?.text) return '';
+        const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named ? .68 : .5) });
+        const [x, y] = project([label.x, label.y]);
+        const name = named
+            ? `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>` : '';
+        return name + (note?.text
+            ? `<text class="fp-space-room-label fp-space-room-note" data-tone="${escapeText(note.tone ?? '')}" x="${x}" y="${y}" dy="${named ? '1.6em' : '0'}">${escapeText(note.text)}</text>` : '');
     });
     const markers = plan.sensors.map((item, index) => {
         const { mount } = devices[item.model];

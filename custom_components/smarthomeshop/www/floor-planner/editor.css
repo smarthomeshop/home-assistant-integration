@@ -2522,9 +2522,12 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron {
   opacity: .16;
 }
 .fp-space-room-note {
-  font-size: .82em;
+  font-size: calc(var(--fp-space-label, .27px) * .82);
   font-weight: 700;
   fill: #2f5fd0;
+}
+.fp-space-room-note[data-near-person] {
+  opacity: .55;
 }
 .fp-space-room-note[data-tone=good] {
   fill: #1f7a45;

@@ -9,6 +9,7 @@ Home Assistant, so a whole day can be replayed in a test.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 import math
 from typing import Any
@@ -111,6 +112,47 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     state["recommended_since"] = None
     state["snoozed_until"] = None
     return state
+
+
+def end_airing(
+    state: dict[str, Any],
+    now: datetime,
+    *,
+    latest: dict[str, Any] | None,
+    aired: bool,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return the state after somebody ended a recognised airing by hand.
+
+    `aired` True means the window was closed just now: the airing counts and
+    is learned from. False means the readings fooled the recognition and no
+    window was open: the airing is dropped without a trace.
+    """
+    state = normalise_room_state(state)
+    session = state["session"]
+    if session is None:
+        return state, []
+    events: list[dict[str, Any]] = []
+    if not aired:
+        state["session"] = None
+        events.append(
+            {"type": "airing_finished", "minutes": 0, "source": "manual", "counted": False}
+        )
+        return state, events
+    started = _parse(session.get("started")) or now
+    elapsed = max(0.0, (now - started).total_seconds() / 60)
+    ending = {
+        key: (latest or {}).get(key)
+        for key in ("co2", "absolute_humidity", "temperature")
+    }
+    _finish(state, events, elapsed, ending, now)
+    if not events:
+        # Too short to count, but the window is closed all the same.
+        events.append(
+            {"type": "airing_finished", "minutes": round(elapsed), "source": "manual", "counted": False}
+        )
+    else:
+        events[-1]["source"] = "manual"
+    return state, events
 
 
 def step_room(
@@ -226,6 +268,7 @@ def step_room(
             "co2": co2,
             "absolute_humidity": indoor_absolute,
             "temperature": temperature,
+            "humidity": humidity,
         }
     )
     while samples and minute - samples[0]["minute"] > SAMPLE_MINUTES:
@@ -239,11 +282,27 @@ def step_room(
             opening_height_m=model.opening_height_m,
             slowdown=model.slowdown,
         )
+        basis = advice
+        if source == "detected":
+            # Noticed after a few minutes: plan the airing from the room as it
+            # was when the window opened, not from the air it already got.
+            basis = evaluate(
+                replace(
+                    conditions,
+                    temperature=_first(first.get("temperature"), temperature),
+                    humidity=_first(first.get("humidity"), humidity),
+                    co2=_first(first.get("co2"), effective_co2),
+                ),
+                model,
+                limits,
+            )
         session = {
             "started": started.isoformat(),
             "source": source,
-            "planned_minutes": advice.minutes,
-            "reason": advice.reason,
+            "planned_minutes": basis.minutes,
+            "reason": basis.reason,
+            "targets": dict(basis.targets),
+            "limited_by": basis.limited_by,
             "start": {
                 "co2": first.get("co2"),
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
@@ -323,6 +382,9 @@ def step_room(
             conditions,
             limits,
             session.get("time_constant"),
+            targets=session.get("targets") if isinstance(session.get("targets"), dict) else None,
+            limited_by=session.get("limited_by"),
+            outdoor_absolute=outdoor_absolute,
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
@@ -338,6 +400,7 @@ def step_room(
             "elapsed_minutes": round(elapsed, 1),
             "planned_minutes": session.get("planned_minutes"),
             "remaining_minutes": progress["remaining_minutes"],
+            "extended": progress["extended"],
             "replaced": progress["replaced"],
             "cooled": progress["cooled"],
         }
@@ -501,6 +564,10 @@ def _roll_day(state: dict[str, Any], local_date: str) -> None:
         state["today"] = local_date
         state["airings_today"] = 0
         state["minutes_today"] = 0.0
+
+
+def _first(value: Any, fallback: Any) -> Any:
+    return fallback if value is None else value
 
 
 def _parse(value: Any) -> datetime | None:

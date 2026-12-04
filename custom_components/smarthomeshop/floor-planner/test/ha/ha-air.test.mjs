@@ -82,3 +82,38 @@ test('a regional language falls back to its base language', () => {
     assert.equal(airText('pt-BR'), airText('en'));
     assert.equal(airText(undefined), airText('en'));
 });
+
+test('a room without a window says where to air it, or that it needs a way', () => {
+    const asking = advice({ state: 'air', need: 70, recommended: true, minutes: 8 });
+    const notes = airRoomNotes({
+        settings: { enabled: true },
+        rooms: [
+            { room_id: 'bath', settings: { enabled: true }, advice: asking, plan: { has_window: false, via_names: ['Hall'] } },
+            { room_id: 'cellar', settings: { enabled: true }, advice: asking, plan: { has_window: false, via_names: [], route_missing: true } },
+            { room_id: 'hot', settings: { enabled: true }, advice: { ...asking, minutes: null }, plan: { has_window: false, via_names: ['Hall'] } },
+        ],
+    }, 'en', NOW);
+    assert.deepEqual(notes, {
+        bath: { text: 'Air via Hall, 8 min', tone: 'warn' },
+        cellar: { text: 'Needs fresh air', tone: 'warn' },
+        hot: { text: 'Air via Hall', tone: 'warn' },
+    });
+});
+
+test('an airing past its time and a planned stop read differently', () => {
+    const notes = airRoomNotes(overview({
+        longer: advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 7, extended: true } }),
+        planned: advice({ state: 'close_window', close_reason: 'limit' }),
+    }), 'en', NOW);
+    assert.deepEqual(notes, {
+        longer: { text: 'Not fresh yet, keep it open', tone: 'active' },
+        planned: { text: 'Close the window', tone: 'warn' },
+    });
+});
+
+test('advice that could not be updated stays off the plan', () => {
+    const asking = advice({ state: 'air', need: 70, recommended: true, minutes: 6 });
+    assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: false }, 'en', NOW), {});
+    assert.deepEqual(airRoomNotes({ ...overview({ a: asking }), available: true }, 'en', NOW),
+        { a: { text: 'Air now, 6 min', tone: 'warn' } });
+});

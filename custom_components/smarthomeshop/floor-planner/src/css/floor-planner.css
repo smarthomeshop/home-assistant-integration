@@ -563,7 +563,8 @@ details[open] > .fp-toolbar-trigger .fp-toolbar-chevron { transform: rotate(180d
 .fp-space-room-label { fill: #282522; stroke: #f1e7d7c4; stroke-width: .038px; paint-order: stroke; stroke-linejoin: round; font-size: var(--fp-space-label, .27px); font-weight: 620; text-anchor: middle; pointer-events: none; }
 .fp-space-room-label { transition: opacity .25s ease; }
 .fp-space-room-label[data-near-person] { opacity: .16; }
-.fp-space-room-note { font-size: .82em; font-weight: 700; fill: #2f5fd0; }
+.fp-space-room-note { font-size: calc(var(--fp-space-label, .27px) * .82); font-weight: 700; fill: #2f5fd0; }
+.fp-space-room-note[data-near-person] { opacity: .55; }
 .fp-space-room-note[data-tone="good"] { fill: #1f7a45; }
 .fp-space-room-note[data-tone="warn"] { fill: #a85a06; }
 .fp-space-room-note[data-tone="urgent"] { fill: #b3261e; }

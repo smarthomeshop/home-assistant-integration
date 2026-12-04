@@ -7,26 +7,36 @@
 const airCopy = {
     nl: {
         air: 'Nu luchten, {minutes} min', airOpen: 'Nu luchten', brief: 'Kort luchten, {minutes} min',
+        via: 'Luchten via {rooms}, {minutes} min', viaOpen: 'Luchten via {rooms}', noWindow: 'Frisse lucht nodig',
+        more: 'Nog niet fris, raam open laten',
         airing: 'Aan het luchten, {elapsed} van {planned} min', airingOpen: 'Aan het luchten, {elapsed} min',
         enough: 'Genoeg gelucht', close: 'Raam dicht', keepClosed: 'Ramen dicht houden',
     },
     en: {
         air: 'Air now, {minutes} min', airOpen: 'Air now', brief: 'Air briefly, {minutes} min',
+        via: 'Air via {rooms}, {minutes} min', viaOpen: 'Air via {rooms}', noWindow: 'Needs fresh air',
+        more: 'Not fresh yet, keep it open',
         airing: 'Airing, {elapsed} of {planned} min', airingOpen: 'Airing, {elapsed} min',
         enough: 'Aired enough', close: 'Close the window', keepClosed: 'Keep windows closed',
     },
     de: {
         air: 'Jetzt lüften, {minutes} Min.', airOpen: 'Jetzt lüften', brief: 'Kurz lüften, {minutes} Min.',
+        via: 'Über {rooms} lüften, {minutes} Min.', viaOpen: 'Über {rooms} lüften', noWindow: 'Braucht frische Luft',
+        more: 'Noch nicht frisch, offen lassen',
         airing: 'Wird gelüftet, {elapsed} von {planned} Min.', airingOpen: 'Wird gelüftet, {elapsed} Min.',
         enough: 'Genug gelüftet', close: 'Fenster schließen', keepClosed: 'Fenster geschlossen halten',
     },
     fr: {
         air: 'Aérez maintenant, {minutes} min', airOpen: 'Aérez maintenant', brief: 'Aérez brièvement, {minutes} min',
+        via: 'Aérez par {rooms}, {minutes} min', viaOpen: 'Aérez par {rooms}', noWindow: "Besoin d'air frais",
+        more: 'Pas encore frais, laissez ouvert',
         airing: 'Aération, {elapsed} sur {planned} min', airingOpen: 'Aération, {elapsed} min',
         enough: 'Assez aéré', close: 'Fermez la fenêtre', keepClosed: 'Gardez les fenêtres fermées',
     },
     es: {
         air: 'Ventila ahora, {minutes} min', airOpen: 'Ventila ahora', brief: 'Ventila brevemente, {minutes} min',
+        via: 'Ventila por {rooms}, {minutes} min', viaOpen: 'Ventila por {rooms}', noWindow: 'Necesita aire fresco',
+        more: 'Aún no está fresco, déjala abierta',
         airing: 'Ventilando, {elapsed} de {planned} min', airingOpen: 'Ventilando, {elapsed} min',
         enough: 'Ventilación suficiente', close: 'Cierra la ventana', keepClosed: 'Mantén las ventanas cerradas',
     },
@@ -36,7 +46,7 @@ export const airText = language => airCopy[String(language ?? '').split('-')[0].
 
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 
-function roomNote(advice, text, now) {
+function roomNote(advice, plan, text, now) {
     if (!advice) return null;
     const airing = advice.airing;
     switch (advice.state) {
@@ -45,11 +55,16 @@ function roomNote(advice, text, now) {
             // Paused advice stays off the plan as well.
             if (!advice.recommended || Date.parse(advice.snoozed_until ?? '') > now) return null;
             const tone = advice.need >= 85 ? 'urgent' : 'warn';
+            if (plan?.route_missing) return { text: text.noWindow, tone };
+            // A room without a window says where to open one.
+            const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(', ') : '';
+            if (rooms) return { text: fill(advice.minutes == null ? text.viaOpen : text.via, { rooms, minutes: advice.minutes }), tone };
             if (advice.minutes == null) return { text: text.airOpen, tone };
             return { text: fill(advice.state === 'air' ? text.air : text.brief, { minutes: advice.minutes }), tone };
         }
         case 'airing': {
             const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
+            if (airing?.extended) return { text: text.more, tone: 'active' };
             return { text: airing?.planned_minutes
                 ? fill(text.airing, { elapsed, planned: airing.planned_minutes })
                 : fill(text.airingOpen, { elapsed }), tone: 'active' };
@@ -57,7 +72,8 @@ function roomNote(advice, text, now) {
         case 'aired_enough':
             return { text: text.enough, tone: 'good' };
         case 'close_window':
-            return { text: text.close, tone: 'urgent' };
+            // Closing at a planned limit is routine; a room that cooled down is not.
+            return { text: text.close, tone: advice.close_reason === 'limit' ? 'warn' : 'urgent' };
         case 'keep_closed':
             return { text: text.keepClosed, tone: 'warn' };
         default:
@@ -66,12 +82,13 @@ function roomNote(advice, text, now) {
 }
 
 export function airRoomNotes(overview, language, now = Date.now()) {
-    if (!overview?.settings?.enabled) return {};
+    // Old advice is worse than none: an update that failed shows nothing.
+    if (!overview?.settings?.enabled || overview.available === false) return {};
     const text = airText(language);
     const notes = {};
     for (const room of overview.rooms ?? []) {
         if (room.settings?.enabled === false) continue;
-        const note = roomNote(room.advice, text, now);
+        const note = roomNote(room.advice, room.plan, text, now);
         if (note) notes[room.room_id] = note;
     }
     return notes;

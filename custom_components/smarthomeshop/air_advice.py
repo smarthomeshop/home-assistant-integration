@@ -136,6 +136,10 @@ class Advice:
     surface_temperature: float | None = None
     mould_level: str | None = None
     humidity_after: float | None = None
+    # What the airing should bring the room to, so an airing in progress can
+    # check the measurements instead of the clock: "co2" in ppm and
+    # "absolute_humidity" in g/m3.
+    targets: dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Return the advice as plain values for entities and the panel."""
@@ -304,10 +308,6 @@ def evaluate(
                 soaked = absolute_humidity(outdoor, 100)
                 if advice.absolute_humidity - soaked >= HUMIDITY_MARGIN_G_M3:
                     advice.effect = "dries"
-        if temperature is not None:
-            advice.humidity_after = humidity_after_full_exchange(
-                temperature, advice.outdoor_absolute_humidity
-            )
 
     cooling_possible = (
         temperature is not None
@@ -377,7 +377,25 @@ def evaluate(
         advice.minutes, advice.limited_by = _duration(
             conditions, model, settings, advice, helped
         )
+    advice.humidity_after = _humidity_after(advice, temperature)
     return advice
+
+
+def _humidity_after(advice: Advice, temperature: float | None) -> float | None:
+    """Return the humidity once the advised airing is over and the room is warm again."""
+    if (
+        temperature is None
+        or advice.minutes is None
+        or not advice.time_constant
+        or advice.absolute_humidity is None
+        or advice.outdoor_absolute_humidity is None
+    ):
+        return None
+    share = fraction_replaced(advice.minutes, advice.time_constant)
+    after = advice.absolute_humidity + share * (
+        advice.outdoor_absolute_humidity - advice.absolute_humidity
+    )
+    return humidity_after_full_exchange(temperature, after)
 
 
 def _duration(
@@ -394,9 +412,11 @@ def _duration(
     temperature = conditions.temperature
     fractions: list[float] = []
     fresh_air_fraction: float | None = None
+    targets: dict[str, float] = {}
 
     if helped.get("co2") and conditions.co2 is not None:
-        target = max(OUTDOOR_CO2_PPM + 150, settings.co2_good - 150)
+        target = fresh_co2_target(settings)
+        targets["co2"] = target
         fraction = fraction_to_reach(conditions.co2, target, OUTDOOR_CO2_PPM)
         fresh_air_fraction = BEST_EFFORT_FRACTION if fraction is None else fraction
         fractions.append(fresh_air_fraction)
@@ -418,9 +438,13 @@ def _duration(
             fraction = fraction_to_reach(
                 advice.absolute_humidity, goal, advice.outdoor_absolute_humidity
             )
+            if fraction is not None:
+                # Only a goal the outdoor air can reach is worth checking.
+                targets["absolute_humidity"] = round(goal, 2)
             fractions.append(BEST_EFFORT_FRACTION if fraction is None else fraction)
 
     cooling_only = bool(helped.get("cooling")) and not fractions
+    advice.targets = targets
     if cooling_only and helped.get("cooling", 0) >= ACTION_NEED:
         # Cooling works for as long as it is cooler outside: no fixed time.
         return None, None
@@ -463,8 +487,17 @@ def _duration(
         if needed is not None and minutes > max(needed, settings.min_minutes):
             minutes, limited_by = max(needed, settings.min_minutes), "dry_air"
 
+    if limited_by in ("temperature", "maximum"):
+        # A ceiling is never rounded past, not even to reach the usual minimum:
+        # in hard frost a minute or two is all a room can take.
+        return max(1, math.floor(minutes + 1e-6)), limited_by
     minutes = max(settings.min_minutes, minutes)
     return math.ceil(minutes - 1e-6), limited_by
+
+
+def fresh_co2_target(settings: AirSettings) -> float:
+    """Return the CO2 level at which an airing has done its work."""
+    return max(OUTDOOR_CO2_PPM + 150, settings.co2_good - 150)
 
 
 def airing_progress(
@@ -474,39 +507,60 @@ def airing_progress(
     now: Conditions,
     settings: AirSettings | None = None,
     time_constant: float | None = None,
+    *,
+    targets: dict[str, float] | None = None,
+    limited_by: str | None = None,
+    outdoor_absolute: float | None = None,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
     Returns the state ("airing", "aired_enough" or "close_window"), why the
-    window should close ("cooled", "long" or "heat"), the part of the air
-    that is fresh by now and the minutes still to go.
+    window should close ("cooled", "long", "limit" or "heat"), the part of the
+    air that is fresh by now, the minutes still to go and whether the airing
+    runs past its planned time because the air is not fresh yet.
+
+    The measurements decide when an airing has done its work. The clock only
+    decides for what no sensor can check, and for the limits: in the heating
+    season a planned time that was cut short to keep the warmth in ends the
+    airing, also when the air is not fresh yet.
     """
     settings = settings or AirSettings()
+    targets = targets or {}
     replaced = (
         fraction_replaced(elapsed_minutes, time_constant) if time_constant else None
     )
+    measured_co2 = now.co2 is not None and not now.co2_estimated
     if (
-        start.co2 is not None
-        and now.co2 is not None
-        and not now.co2_estimated
+        measured_co2
+        and start.co2 is not None
         and start.co2 - OUTDOOR_CO2_PPM > 150
     ):
         # The CO2 sensor shows directly how much of the old air is gone.
         measured = (start.co2 - now.co2) / (start.co2 - OUTDOOR_CO2_PPM)
         replaced = min(1.0, max(0.0, measured))
 
-    fresh_target = max(OUTDOOR_CO2_PPM + 150, settings.co2_good - 150)
-    enough = False
-    if planned_minutes is not None and elapsed_minutes >= planned_minutes:
-        enough = True
-    if (
-        now.co2 is not None
-        and not now.co2_estimated
-        and start.co2 is not None
-        and start.co2 >= settings.co2_good
-        and now.co2 <= fresh_target + 50
-    ):
-        enough = True
+    # Every target a sensor can check right now: (reached, minutes to go).
+    checks: list[tuple[bool, float | None]] = []
+    co2_target = targets.get("co2")
+    if co2_target is None and start.co2 is not None and start.co2 >= settings.co2_good:
+        co2_target = fresh_co2_target(settings)
+    if measured_co2 and co2_target is not None and start.co2 is not None:
+        reached = now.co2 <= co2_target + 50
+        checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
+    humidity_target = targets.get("absolute_humidity")
+    if humidity_target is not None and now.temperature is not None and now.humidity is not None:
+        current = absolute_humidity(now.temperature, now.humidity)
+        reached = current <= humidity_target + HUMIDITY_MARGIN_G_M3
+        to_go = (
+            _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant)
+            if outdoor_absolute is not None
+            else None
+        )
+        checks.append((reached, to_go))
+
+    time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
+    enough = all(reached for reached, _ in checks) if checks else time_done
+    extended = time_done and not enough
 
     close_reason: str | None = None
     cooled = None
@@ -516,6 +570,9 @@ def airing_progress(
         longest = max(10.0, 2 * (planned_minutes or settings.max_minutes / 2))
         if cooled is not None and cooled >= settings.max_temperature_drop:
             close_reason = "cooled"
+        elif extended and limited_by in ("temperature", "maximum"):
+            # The time was kept short on purpose: stop now, air again later.
+            close_reason = "limit"
         elif elapsed_minutes >= longest:
             close_reason = "long"
     elif (
@@ -528,8 +585,13 @@ def airing_progress(
         close_reason = "heat"
 
     remaining = None
-    if planned_minutes is not None:
+    if planned_minutes is not None and not time_done:
         remaining = max(0, math.ceil(planned_minutes - elapsed_minutes - 1e-6))
+    elif extended:
+        to_go = [minutes for reached, minutes in checks if not reached and minutes is not None]
+        remaining = max(1, math.ceil(max(to_go) - 1e-6)) if to_go else None
+    elif planned_minutes is not None:
+        remaining = 0
     return {
         "state": (
             "close_window" if close_reason else "aired_enough" if enough else "airing"
@@ -537,8 +599,21 @@ def airing_progress(
         "close_reason": close_reason,
         "replaced": None if replaced is None else round(replaced, 2),
         "remaining_minutes": remaining,
+        "extended": extended and not close_reason,
         "cooled": _rounded(cooled, 1),
     }
+
+
+def _minutes_to_go(
+    current: float, target: float, outdoor: float, time_constant: float | None
+) -> float | None:
+    """Return the minutes of airing still needed to bring a value to its target."""
+    if not time_constant:
+        return None
+    fraction = fraction_to_reach(current, target, outdoor)
+    if fraction is None:
+        return None
+    return minutes_to_replace(min(fraction, 0.98), time_constant)
 
 
 def minutes_until_needed(

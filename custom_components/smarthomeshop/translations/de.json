@@ -350,7 +350,7 @@
     },
     "reset_air_learning": {
       "name": "Gelerntes Lüftungsverhalten zurücksetzen",
-      "description": "Vergisst, was ein Raum darüber gelernt hat, wie schnell er lüftet und wie schnell CO2 und Feuchtigkeit ansteigen. Ohne Raum gilt es für jeden Raum.",
+      "description": "Vergisst, was ein Raum darüber gelernt hat, wie schnell er lüftet und wie schnell CO2 und Feuchtigkeit ansteigen. Ohne Raum gilt es für jeden Raum. Nur für Administratoren.",
       "fields": {
         "device_id": {
           "name": "Raum",
