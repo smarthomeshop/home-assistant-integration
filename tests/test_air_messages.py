@@ -361,3 +361,35 @@ def test_percentages_have_no_space_in_any_language():
     for language in LANGUAGES:
         for key, sentence in messages._TEXT[language].items():
             assert " %" not in sentence, (language, key)
+
+
+def test_a_brief_airing_and_the_longest_time_close_with_their_own_reason():
+    room = {"room_name": "Bedroom", "close_reason": "brief", "airing": {"brief": "humid"}}
+    assert build_message("close", room, "en")[1] == (
+        "The planned time is over. Close the window now: the air outside is more humid."
+    )
+    assert build_message("close", {**room, "airing": {"brief": "hot"}}, "nl")[1] == (
+        "De geplande tijd is om. Doe het raam nu dicht: buiten is het warmer."
+    )
+    # Closed for another room that is already dry: that room is named.
+    other = {**room, "airing": {}, "close_from": {"room_name": "Bathroom", "brief": "dry"}}
+    assert build_message("close", other, "en")[1] == (
+        "The planned time is over. Close the window now: Bathroom is already dry."
+    )
+    longest = {"room_name": "Bedroom", "close_reason": "limit", "airing": {"limited_by": "maximum"}}
+    assert build_message("close", longest, "en")[1] == (
+        "This is the longest airing time set. Close the window now to keep the warmth in. Air again a little later."
+    )
+
+
+def test_a_message_says_which_other_rooms_its_buttons_count_for():
+    room = {
+        "room_name": "Kitchen", "reason": "co2", "co2": 1300, "minutes": 10, "state": "air",
+        "also_for": ["Hall"], "buttons_for": ["Living room", "Hall"],
+    }
+    assert build_message("recommend", room, "en")[1].endswith(
+        "Keep the door to Hall open too, so it is aired as well. The buttons also count for Living room and Hall."
+    )
+    assert build_message("recommend", room, "de")[1].endswith(
+        "Die Schaltflächen gelten auch für Living room und Hall."
+    )

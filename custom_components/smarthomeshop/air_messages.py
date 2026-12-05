@@ -44,6 +44,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_limit_from": "Close {the_window} now so {other} does not cool down too far. Air again a little later.",
         "mould_hours": "Over the past {hours} hours the humidity near the coldest wall was about {surface}%. If it stays that high, mould can grow.",
         "close_humid": "The room is now about as humid as the air outside, so airing longer does not dry it. Close {the_window}.",
+        "close_brief": "The planned time is over. Close {the_window} now: {why}",
+        "close_maximum": "This is the longest airing time set. Close {the_window} now to keep the warmth in. Air again a little later.",
+        "why_dry_for": "{room} is already dry.",
+        "buttons_also": "The buttons also count for {rooms}.",
         "open_title": "{room}: the window is still open",
         "still_open": "This airing counts by itself once the window is closed.",
         "test_title": "SmartHomeShop: test message",
@@ -100,6 +104,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_limit_from": "Doe {the_window} nu dicht, zodat {other} niet te ver afkoelt. Lucht straks nog een keer.",
         "mould_hours": "De afgelopen {hours} uur was de luchtvochtigheid bij de koudste muur ongeveer {surface}%. Blijft dat zo, dan kan er schimmel groeien.",
         "close_humid": "De kamer is nu ongeveer even vochtig als de buitenlucht, dus langer luchten droogt niet meer. Doe {the_window} dicht.",
+        "close_brief": "De geplande tijd is om. Doe {the_window} nu dicht: {why}",
+        "close_maximum": "Dit is de langste ingestelde luchttijd. Doe {the_window} nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
+        "why_dry_for": "{room} is al droog.",
+        "buttons_also": "De knoppen gelden ook voor {rooms}.",
         "open_title": "{room}: het raam staat nog open",
         "still_open": "Deze luchtbeurt telt vanzelf mee zodra het raam dicht is.",
         "test_title": "SmartHomeShop: testbericht",
@@ -156,6 +164,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_limit_from": "Schließen Sie {the_window} jetzt, damit {other} nicht zu stark auskühlt. Lüften Sie etwas später noch einmal.",
         "mould_hours": "In den vergangenen {hours} Stunden lag die Luftfeuchtigkeit an der kältesten Wand bei etwa {surface}%. Bleibt das so, kann sich Schimmel bilden.",
         "close_humid": "Der Raum ist jetzt etwa so feucht wie die Außenluft, längeres Lüften trocknet ihn nicht mehr. Schließen Sie {the_window}.",
+        "close_brief": "Die geplante Zeit ist um. Schließen Sie {the_window} jetzt: {why}",
+        "close_maximum": "Das ist die längste eingestellte Lüftungszeit. Schließen Sie {the_window} jetzt, damit die Wärme drinnen bleibt. Lüften Sie etwas später noch einmal.",
+        "why_dry_for": "{room} ist bereits trocken.",
+        "buttons_also": "Die Schaltflächen gelten auch für {rooms}.",
         "open_title": "{room}: das Fenster ist noch offen",
         "still_open": "Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
         "test_title": "SmartHomeShop: Testnachricht",
@@ -212,6 +224,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_limit_from": "Fermez {the_window} maintenant pour que {other} ne refroidisse pas trop. Aérez de nouveau un peu plus tard.",
         "mould_hours": "Ces dernières {hours} heures, l'humidité près du mur le plus froid était d'environ {surface}%. Si cela dure, de la moisissure peut se former.",
         "close_humid": "La pièce est maintenant à peu près aussi humide que l'air extérieur : aérer plus longtemps ne l'assèche plus. Fermez {the_window}.",
+        "close_brief": "Le temps prévu est écoulé. Fermez {the_window} maintenant : {why}",
+        "close_maximum": "C'est la durée d'aération la plus longue réglée. Fermez {the_window} maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
+        "why_dry_for": "l'air de {room} est déjà sec.",
+        "buttons_also": "Les boutons valent aussi pour {rooms}.",
         "open_title": "{room} : la fenêtre est encore ouverte",
         "still_open": "Cette aération compte d'elle-même dès que la fenêtre est fermée.",
         "test_title": "SmartHomeShop : message de test",
@@ -268,6 +284,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_limit_from": "Cierra {the_window} ahora para que {other} no se enfríe demasiado. Vuelve a ventilar un poco más tarde.",
         "mould_hours": "En las últimas {hours} horas, la humedad junto a la pared más fría fue de un {surface}%. Si sigue así, puede aparecer moho.",
         "close_humid": "La habitación ya está casi tan húmeda como el aire de fuera, así que ventilar más no la seca. Cierra {the_window}.",
+        "close_brief": "El tiempo previsto ha terminado. Cierra {the_window} ahora: {why}",
+        "close_maximum": "Es el tiempo de ventilación más largo configurado. Cierra {the_window} ahora para mantener el calor. Vuelve a ventilar un poco más tarde.",
+        "why_dry_for": "el aire de {room} ya está seco.",
+        "buttons_also": "Los botones también cuentan para {rooms}.",
         "open_title": "{room}: la ventana sigue abierta",
         "still_open": "Esta ventilación cuenta sola en cuanto cierres la ventana.",
         "test_title": "SmartHomeShop: mensaje de prueba",
@@ -386,6 +406,18 @@ def build_message(
         source = room.get("close_from") or {}
         if reason == "heat":
             return title, text["close_heat"].format(the_window=the_window)
+        if reason == "brief":
+            # Advised briefly: the planned time ends it, for the reason the
+            # first message gave.
+            brief = (source if source.get("room_name") else airing).get("brief")
+            if brief == "dry" and source.get("room_name"):
+                why = text["why_dry_for"].format(room=source["room_name"])
+            else:
+                why = text[{"dry": "why_dry", "hot": "why_hot"}.get(str(brief), "why_humid")]
+            return title, text["close_brief"].format(the_window=the_window, why=why)
+        if reason == "limit" and (source if source.get("room_name") else airing).get("limited_by") == "maximum":
+            # The longest airing time ended it, not the cooling of a room.
+            return title, text["close_maximum"].format(the_window=the_window)
         if source.get("room_name") and reason in ("cooled", "limit"):
             # The shared window closes for the sake of another room: name it.
             return title, text[f"close_{reason}_from"].format(
@@ -441,6 +473,13 @@ def build_message(
     also = (
         " " + text[f"{also_kind}_many" if len(also_for) > 1 else f"{also_kind}_one"].format(rooms=_names(also_for, text))
         if also_for
+        else ""
+    )
+    # Aired and Pause count for the other rooms of the request too.
+    buttons_for = [str(name) for name in room.get("buttons_for") or []]
+    also += (
+        " " + text["buttons_also"].format(rooms=_names(buttons_for, text))
+        if buttons_for
         else ""
     )
     minutes = room.get("minutes")

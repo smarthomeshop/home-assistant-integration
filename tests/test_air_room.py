@@ -753,3 +753,65 @@ def test_an_airing_noticed_later_follows_the_plan_of_when_it_began():
     # Before anything was known, the oldest plan; without a history, the current one.
     assert _plan_at(history, start - timedelta(minutes=5), late) is early
     assert _plan_at([], start, late) is late
+
+
+def test_an_airing_advised_briefly_ends_at_its_planned_time():
+    # Stale air, but the outdoor air is more humid: a short airing only.
+    humid = {"temperature": 24.0, "mean_temperature": 20.0, "humidity": 85.0, "wind_speed": 1.0}
+    room = Room(temperature=21.0, humidity=72.0, co2=1500.0, occupied=True, outdoor=humid)
+    room.step()
+    assert room.result["state"] == "air_briefly"
+    planned = room.result["minutes"]
+    room.step(window_open=True)
+    assert room.state["session"]["brief"] == "humid"
+    kinds = []
+    for _ in range(math.ceil(planned) + 1):
+        kinds += room.step(co2=1300.0)
+    # Past its time and the air is not fresh yet: close all the same.
+    assert room.result["state"] == "close_window"
+    assert room.result["close_reason"] == "brief"
+    assert room.result["airing"]["brief"] == "humid"
+    assert kinds.count("close_window") == 1
+
+
+def test_an_airing_across_a_gap_ends_where_it_was_last_seen():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    for _ in range(3):
+        room.step(co2=1200.0)
+    samples = room.result["model"]["exchange_samples"]
+    # The advice was off for half an hour; the window is closed by then.
+    assert room.step(30, window_open=False, co2=700.0) == ["airing_finished"]
+    finished = room.events[-1]
+    # Counted up to where it was last seen, and nothing learned from it.
+    assert finished["aired_minutes"] == 3
+    assert finished["counted"] is True and finished["learned"] is False
+    assert room.result["minutes_today"] == 3
+    assert room.result["model"]["exchange_samples"] == samples
+    assert room.result["airing"] is None
+
+    # A window still open after the gap starts a new airing.
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(co2=1300.0)
+    assert room.step(30, co2=900.0) == ["airing_finished", "airing_started"]
+    assert room.result["airing"]["elapsed_minutes"] == 0
+
+
+def test_a_room_without_readings_follows_the_time_of_its_request():
+    # No readings and no presence sensor: nothing to plan an airing from.
+    room = Room(temperature=None, humidity=None, co2=None, occupied=None)
+    room.step()
+    assert room.result["state"] == "unknown"
+    plan = {"minutes": 9, "limited_by": None, "limit_room_id": None}
+    room.step(window_open=True, plan=plan)
+    airing = room.result["airing"]
+    assert airing["planned_minutes"] == 9
+    assert airing["borrowed"] is True and airing["open_ended"] is False
+    for _ in range(9):
+        room.step()
+    # The time is over; nothing measured the air, so nothing calls it fresh.
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["timed"] is True

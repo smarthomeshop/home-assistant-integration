@@ -30,6 +30,11 @@ export interface HomeAssistant {
     time_zone?: string;
   };
   language: string;
+  /** The user's profile: language and how numbers are written. */
+  locale?: {
+    language?: string;
+    number_format?: string;
+  };
 }
 
 export interface HassState {

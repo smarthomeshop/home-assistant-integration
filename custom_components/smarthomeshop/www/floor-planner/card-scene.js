@@ -3324,7 +3324,10 @@ var airCopy = {
     warmVia: "Wacht tot {rooms} weer warm is",
     warmViaMany: "Wacht tot {rooms} weer warm zijn",
     doorOpen: "Deur open laten",
-    airIn: "Over {minutes} min luchten"
+    airIn: "Over {minutes} min luchten",
+    openFor: "Raam open voor {rooms}, {minutes} min",
+    openForOpen: "Raam open voor {rooms}",
+    openWindow: "Raam open"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -3382,7 +3385,10 @@ var airCopy = {
     warmVia: "Wait for {rooms} to warm up",
     warmViaMany: "Wait for {rooms} to warm up",
     doorOpen: "Leave the door open",
-    airIn: "Air in {minutes} min"
+    airIn: "Air in {minutes} min",
+    openFor: "Open the window for {rooms}, {minutes} min",
+    openForOpen: "Open the window for {rooms}",
+    openWindow: "Open the window"
   },
   de: {
     humid: "Trocknet nicht mehr, Fenster schließen",
@@ -3440,7 +3446,10 @@ var airCopy = {
     warmVia: "Warten, bis {rooms} wieder warm ist",
     warmViaMany: "Warten, bis {rooms} wieder warm sind",
     doorOpen: "Tür offen lassen",
-    airIn: "In {minutes} Min. lüften"
+    airIn: "In {minutes} Min. lüften",
+    openFor: "Fenster öffnen für {rooms}, {minutes} Min.",
+    openForOpen: "Fenster öffnen für {rooms}",
+    openWindow: "Fenster öffnen"
   },
   fr: {
     humid: "N'assèche plus, fermez la fenêtre",
@@ -3498,7 +3507,10 @@ var airCopy = {
     warmVia: "Attendez que {rooms} se réchauffe",
     warmViaMany: "Attendez que {rooms} se réchauffent",
     doorOpen: "Laissez la porte ouverte",
-    airIn: "Aérez dans {minutes} min"
+    airIn: "Aérez dans {minutes} min",
+    openFor: "Ouvrez la fenêtre pour {rooms}, {minutes} min",
+    openForOpen: "Ouvrez la fenêtre pour {rooms}",
+    openWindow: "Ouvrez la fenêtre"
   },
   es: {
     humid: "Ya no seca, cierra la ventana",
@@ -3556,7 +3568,10 @@ var airCopy = {
     warmVia: "Espera a que {rooms} se caliente",
     warmViaMany: "Espera a que {rooms} se calienten",
     doorOpen: "Deja la puerta abierta",
-    airIn: "Ventila en {minutes} min"
+    airIn: "Ventila en {minutes} min",
+    openFor: "Abre la ventana para {rooms}, {minutes} min",
+    openForOpen: "Abre la ventana para {rooms}",
+    openWindow: "Abre la ventana"
   }
 };
 var airLanguage = (language) => {
@@ -3592,6 +3607,8 @@ var shortOf = {
   laterVia: "later",
   keepClosed: "keepShut",
   noWindow: "doorOpen",
+  openFor: "openForOpen",
+  openForOpen: "openWindow",
   enoughOwn: "close",
   coolOwn: "close",
   timeUpOwn: "close",
@@ -3616,6 +3633,7 @@ var shortOf = {
   humidViaMany: "closeViaMany"
 };
 var tinyOf = {
+  openFor: "openWindow",
   via: "airOpen",
   viaOpen: "airOpen",
   laterVia: "airLater",
@@ -3681,9 +3699,16 @@ function roomNote(advice, plan, text, now, list2) {
       if (airing?.cooling) return closeNote(many ? "coolOwnMany" : "coolOwn", "coolVia", "good");
       return closeNote(many ? "enoughOwnMany" : "enoughOwn", "enoughVia", "good");
     case "close_window":
-      if (advice.close_reason === "limit") return closeNote("timeToClose", "timeToCloseVia", "warn");
+      if (advice.close_reason === "limit" || advice.close_reason === "brief") return closeNote("timeToClose", "timeToCloseVia", "warn");
       if (advice.close_reason === "humid") return closeNote(many ? "humidMany" : "humid", "humidVia", "warn");
       return closeNote(many ? "closeMany" : "close", "closeVia", "urgent");
+    case "ok":
+    case "unknown": {
+      const shared = advice.shared;
+      if (!plan?.has_window || airing || !shared?.rooms?.length || !shared.asked?.length) return null;
+      const names = list2(shared.rooms);
+      return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
+    }
     case "keep_closed":
       return note("keepClosed", "info");
     case "wait":

@@ -27,6 +27,10 @@ export interface AirAiring {
   humid?: boolean;
   /** Aired to cool the room: it ends on the temperature, not on fresh air. */
   cooling?: boolean;
+  /** Advised briefly, and why: the planned time ends it. */
+  brief?: 'humid' | 'hot' | 'dry' | null;
+  /** What kept the time short: "temperature" or "maximum". */
+  limited_by?: string | null;
 }
 
 /** The one plan for a window that rooms share: the same on every screen and on the phone. */
@@ -82,9 +86,14 @@ export interface AirAdvice {
   /** True or false from a window contact, null when none reports. */
   window_open?: boolean | null;
   airing: AirAiring | null;
-  close_reason: 'cooled' | 'long' | 'heat' | 'limit' | 'humid' | null;
+  close_reason: 'cooled' | 'long' | 'heat' | 'limit' | 'brief' | 'humid' | null;
   /** A shared window closes for the sake of this other room. */
-  close_from?: { room_name: string; cooled: number | null } | null;
+  close_from?: {
+    room_name: string;
+    cooled: number | null;
+    limited_by?: string | null;
+    brief?: 'humid' | 'hot' | 'dry' | null;
+  } | null;
   /** Why the airing going on was started: cooling ends on the temperature. */
   airing_reason?: string | null;
   last_aired: string | null;
@@ -94,6 +103,8 @@ export interface AirAdvice {
   snoozed_until: string | null;
   /** The other rooms Mark as aired, Pause and Resume on this card count for. */
   action_rooms?: string[];
+  /** The same rooms by id. */
+  action_room_ids?: string[];
   /** Minutes the room warms up after an airing that had to stop early. */
   warm_up_minutes?: number | null;
   /** The wait is for the rooms this room is aired through, named here. */
@@ -216,7 +227,7 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
     case 'aired_enough':
       // The clock ended it, so nothing says the air is fresh: a sensor went
       // quiet, or the outdoor humidity is unknown.
-      if (advice.airing?.unmeasured || advice.airing?.timed) return { label: 'Time is up', tone: 'info' };
+      if (advice.airing?.unmeasured || advice.airing?.timed) return { label: 'Airing time is over', tone: 'info' };
       return advice.airing?.cooling
         ? { label: 'Cool enough', tone: 'good' }
         : { label: 'Aired enough', tone: 'good' };
@@ -224,11 +235,11 @@ export const airBadge = (advice: AirAdvice | null, now: number): { label: string
       // Waiting for the room it is aired through: this room is not warming up.
       return advice.warm_up_via
         ? { label: 'Wait before airing', tone: 'info' }
-        : { label: 'Warming up', tone: 'info' };
+        : { label: 'Warming up after airing', tone: 'info' };
     case 'close_window':
-      // Closing at the planned limit, or when the outdoor air stopped drying
-      // the room, is routine; a room that cools down is not.
-      return advice.close_reason === 'limit' || advice.close_reason === 'humid'
+      // Closing at the planned limit or time, or when the outdoor air stopped
+      // drying the room, is routine; a room that cools down is not.
+      return advice.close_reason === 'limit' || advice.close_reason === 'brief' || advice.close_reason === 'humid'
         ? { label: 'Time to close', tone: 'warn' }
         : { label: 'Close the window', tone: 'urgent' };
     case 'ok':
@@ -294,6 +305,14 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['Close the window now so the room stays warm. Air again a little later.', 'Close the window in {rooms} now so the room stays warm. Air again a little later.'],
     many: ['Close the windows now so the room stays warm. Air again a little later.', 'Close the windows in {rooms} now so the room stays warm. Air again a little later.'],
   },
+  maximum: {
+    one: ['This is the longest airing time set. Close the window now to keep the warmth in.', 'This is the longest airing time set. Close the window in {rooms} now to keep the warmth in.'],
+    many: ['This is the longest airing time set. Close the windows now to keep the warmth in.', 'This is the longest airing time set. Close the windows in {rooms} now to keep the warmth in.'],
+  },
+  brief: {
+    one: ['The planned time is over. Close the window now.', 'The planned time is over. Close the window in {rooms} now.'],
+    many: ['The planned time is over. Close the windows now.', 'The planned time is over. Close the windows in {rooms} now.'],
+  },
   limit_from: {
     one: ['Close the window now so {other} stays warm. Air again a little later.', 'Close the window in {rooms} now so {other} stays warm. Air again a little later.'],
     many: ['Close the windows now so {other} stays warm. Air again a little later.', 'Close the windows in {rooms} now so {other} stays warm. Air again a little later.'],
@@ -320,6 +339,9 @@ const closing = (key: string, windows: 'one' | 'many', via: string[], other = ''
 const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   const reason = advice.close_reason && advice.close_reason in CLOSE ? advice.close_reason : 'long';
   const other = advice.close_from?.room_name || '';
+  // The longest airing time ended it, not the cooling of a room.
+  const limitedBy = other ? advice.close_from?.limited_by : advice.airing?.limited_by;
+  if (reason === 'limit' && limitedBy === 'maximum') return { key: 'maximum', other: '' };
   if (other && (reason === 'cooled' || reason === 'limit')) return { key: `${reason}_from`, other };
   return { key: reason, other: '' };
 };
@@ -540,6 +562,23 @@ export const airShared = (advice: AirAdvice | null, route: AirRoute | null): Air
     : ['Keep the door to {rooms} open too, so it is aired as well.', { rooms }];
 };
 
+/**
+ * On the card of a room with a window that does not ask itself, while a
+ * request needs its window for the rooms aired through it: open it for them.
+ */
+export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
+  const shared = advice?.shared;
+  const rooms = shared?.rooms;
+  if (!advice || !route?.has_window || advice.airing || !['ok', 'unknown'].includes(advice.state)) return null;
+  if (!rooms?.length || !shared?.asked?.length) return null;
+  if (shared.rooms_cool) return ['This window is needed to cool {rooms}: open it for as long as it stays cooler outside.', { rooms }];
+  const minutes = shared.minutes;
+  if (minutes == null) return ['This window is needed to air {rooms}.', { rooms }];
+  return minutes === 1
+    ? ['This window is needed to air {rooms}: open it for about 1 minute.', { rooms }]
+    : ['This window is needed to air {rooms}: open it for about {minutes} minutes.', { rooms, minutes }];
+};
+
 /** Kept short to keep the warmth in: of this room, or of another room at its window. */
 const keptWarm = (maxDrop: number, number: AirNumber, room: string | null): AirPhrase => {
   const degrees = number(maxDrop, Number.isInteger(maxDrop) ? 0 : 1);
@@ -559,6 +598,13 @@ export const airLimit = (
   maxDrop: number,
   number: AirNumber = plainNumber,
 ): AirPhrase | null => {
+  if (advice?.state === 'close_window' && advice.close_reason === 'brief') {
+    // Closed at the end of a brief airing: why it was brief.
+    const brief = advice.close_from?.room_name ? advice.close_from.brief : advice.airing?.brief;
+    if (brief === 'dry') return ['Kept short because the air is already dry.'];
+    if (brief === 'hot') return ['Kept short because it is warmer outside.'];
+    return ['Kept short because the outdoor air is more humid.'];
+  }
   if (!advice || !ADVISING.includes(advice.state)) return null;
   const shared = advice.shared;
   if (shared && airPlannedMinutes(advice) !== advice.minutes) {
@@ -576,6 +622,14 @@ export const airLimit = (
     }
   }
   return null;
+};
+
+/** The icon of the line that says why an airing is kept short. */
+export const airLimitIcon = (limit: AirPhrase | null): string => {
+  const key = limit?.[0] ?? '';
+  if (key.includes('humid') || key.includes('already dry')) return 'mdi:water-percent';
+  if (key.includes('warmer outside')) return 'mdi:thermometer-high';
+  return 'mdi:thermometer-chevron-down';
 };
 
 /** How long ago or how far ahead a moment is. */

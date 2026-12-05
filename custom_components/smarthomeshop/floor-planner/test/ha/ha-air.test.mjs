@@ -439,3 +439,20 @@ test('a long line has a short form that keeps what to do', () => {
         }
     }
 });
+
+test('the room whose window a request needs says to open it for the rooms behind it', () => {
+    const shared = { minutes: 9, rooms: ['Bijkeuken', 'Gastentoilet'], asked: ['r38', 'r39'], cooling: false };
+    const data = overview({ guest: advice({ shared }), other: advice({ shared: { ...shared, asked: [] } }) });
+    for (const room of data.rooms) room.plan = { has_window: true, via_names: [] };
+    const notes = roomNotesWithShort(data, 'en', NOW);
+    assert.equal(notes.guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
+    assert.equal(notes.guest.tone, 'urgent');
+    assert.equal(notes.guest.short, 'Open the window for Bijkeuken and Gastentoilet');
+    assert.equal(notes.guest.tiny, 'Open the window');
+    // Nobody asks: no line.
+    assert.equal(notes.other, undefined);
+    assert.equal(roomNotesWithShort(data, 'nl', NOW).guest.text, 'Raam open voor Bijkeuken en Gastentoilet, 9 min');
+    // Closing at the end of a brief airing is routine.
+    const brief = airRoomNotes(overview({ a: advice({ state: 'close_window', close_reason: 'brief', airing: { elapsed_minutes: 7, planned_minutes: 6 } }) }), 'en', NOW);
+    assert.deepEqual(brief, { a: { text: 'Time to close', tone: 'warn' } });
+});

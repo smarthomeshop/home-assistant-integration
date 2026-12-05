@@ -641,11 +641,13 @@ def airing_progress(
     limited_by: str | None = None,
     outdoor_absolute: float | None = None,
     cooling: bool = False,
+    brief: str | None = None,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
     Returns the state ("airing", "aired_enough" or "close_window"), why the
-    window should close ("cooled", "long", "limit", "heat" or "humid"), the part of the
+    window should close ("cooled", "long", "limit", "brief", "heat" or
+    "humid"), the part of the
     air that is fresh by now, the minutes still to go, whether the airing
     runs past its planned time because the air is not fresh yet, whether
     a sensor the airing counted on stopped reporting (then the planned time
@@ -660,6 +662,10 @@ def airing_progress(
     An airing to cool the room (`cooling`) has no planned time and is done
     once the room is back at the temperature where cooling starts; fresh air
     reached on the way does not end it.
+
+    An airing advised briefly (`brief`: "humid", "hot" or "dry", why it was
+    kept short) ends at its planned time, also when the air is not fresh yet:
+    longer would make the room more humid, warmer or too dry.
     """
     settings = settings or AirSettings()
     targets = targets or {}
@@ -693,9 +699,12 @@ def airing_progress(
         and start.co2 >= settings.co2_good
     ):
         co2_target = fresh_co2_target(settings)
+    # A reading of this room judges a target, not only the clock.
+    sensed = False
     if measured_co2 and co2_target is not None and start.co2 is not None:
         reached = now.co2 <= co2_target + 50
         checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
+        sensed = True
     elif targets.get("co2") is not None and start.co2 is not None:
         # The sensor measured the start and went quiet since.
         unmeasured = True
@@ -713,6 +722,7 @@ def airing_progress(
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
         reached = current <= humidity_target + HUMIDITY_MARGIN_G_M3
+        sensed = sensed or reached or outdoor_absolute is not None
         if reached:
             checks.append((True, None))
         elif outdoor_absolute is None:
@@ -734,6 +744,7 @@ def airing_progress(
     if cooling:
         if now.temperature is not None:
             checks.append((now.temperature <= settings.cooling_from, None))
+            sensed = True
         else:
             unmeasured = True
 
@@ -769,6 +780,10 @@ def airing_progress(
         # advised briefly in the heat for fresh air gets its planned minutes
         # first; only past them does the heat close it.
         close_reason = "heat"
+    if close_reason is None and brief and extended:
+        # Advised briefly, as the open window also makes something worse:
+        # the planned time ends it, as the message said.
+        close_reason = "brief"
     if close_reason is None and humid and enough:
         # Everything else is reached and longer would not dry the room any
         # more: close and wait for drier air, rather than call it aired enough.
@@ -799,6 +814,8 @@ def airing_progress(
         # also when the one reading it counted on stopped reporting.
         "open_ended": planned_minutes is None
         and (not checks or (unmeasured and len(checks) == 1)),
+        # A reading of the room itself judges the airing, not only the clock.
+        "judged": sensed,
     }
 
 

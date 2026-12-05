@@ -332,7 +332,7 @@ def test_marking_an_unknown_room_is_an_error(hass):
 
 def test_forgetting_a_room_without_air_advice_says_so(hass):
     connection = _call(air_websocket.ws_reset_air_learning, hass, _Connection(), room_id="attic")
-    assert connection.error == ("not_found", "Air advice is off for this room")
+    assert connection.error == ("not_found", "Nothing learned for this room yet")
 
 
 def test_resume_on_a_card_ends_the_pause_of_the_rooms_paused_with_it(hass):

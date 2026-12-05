@@ -68,10 +68,10 @@ NOTIFY_TRIES = 3
 # window was opened this recently: somebody was just at it.
 QUIET_HOURS_WINDOW_MINUTES = 60
 # When rooms share a window and one says close, this reason wins.
-_CLOSE_PRIORITY = ("heat", "cooled", "limit", "long", "humid")
+_CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "humid")
 # Reasons that are about the window and so close it for every room at it.
 # "humid" is about one room: its target is out of reach, not the window.
-_WINDOW_LIMITS = ("heat", "cooled", "limit", "long")
+_WINDOW_LIMITS = ("heat", "cooled", "limit", "brief", "long")
 # Thermostat modes in which it can heat.
 _HEATING_MODES = ("heat", "auto", "heat_cool")
 # A thermostat that stopped heating a moment ago still means heating season.
@@ -593,12 +593,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # Kept for an hour: much longer than an airing takes to be noticed.
             while len(history) > 1 and history[1][0] <= now - timedelta(hours=1):
                 history.pop(0)
-        # Which other rooms the actions on a card count for, by name.
+        # Which other rooms the actions on a card count for, by id and name.
         for room_id, room in data.items():
-            room["action_rooms"] = [
-                str((data.get(other) or {}).get("room_name") or "Room")
+            others = [
+                other
                 for other in _action_rooms(data, self._runtime, room_id, now)
                 if other != room_id
+            ]
+            room["action_room_ids"] = others
+            room["action_rooms"] = [
+                str((data.get(other) or {}).get("room_name") or "Room") for other in others
             ]
         for room_id, result, state, events in stepped:
             # Events tell what the room shows once the shared windows agree.
@@ -654,6 +658,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if plan is None:
                 return {**room, "also_for": []}
             others = also_for.get(room_id, [])
+            # Aired and Pause on this message count for these rooms as well.
+            # Said when the message does not name every one of them already.
+            with_it = [other for other in plan["asked"] if other != room_id]
+            unnamed = set(with_it) - set(others)
             own, minutes = room.get("minutes"), plan["minutes"]
             if minutes is None and not plan["cooling"]:
                 # No room in the request has a time: this room keeps its own.
@@ -669,6 +677,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 if plan["cut"] and plan["limited_by"] == "temperature"
                 else None,
                 "also_for": [str(data[other].get("room_name") or "Room") for other in others],
+                "asked_ids": with_it,
+                "buttons_for": [str(data[other].get("room_name") or "Room") for other in with_it]
+                if unnamed
+                else [],
                 # Every room behind it is aired to cool down (no time, no heating).
                 "also_cooling": bool(others) and all(
                     data[other].get("minutes") is None and not data[other].get("heating")
@@ -701,8 +713,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                             other for other in asked if other != room_id
                         ]
             if room_id in speakers:
-                # Another room speaks for this window.
-                return sent
+                # Another room speaks for this window, when its message says
+                # the same; otherwise this room says it itself.
+                kind = _AIRING_KIND.get(room["state"])
+                if kind is None or any(
+                    _AIRING_KIND.get((data.get(voice) or {}).get("state")) == kind
+                    for voice in speakers[room_id]
+                ):
+                    return sent
             if not await self._notify_airing(room, state, settings, now):
                 return sent
             # The rooms aired through this window heard it too.
@@ -755,7 +773,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             last = None
         cooldown = timedelta(minutes=settings["notify"]["cooldown_minutes"])
         since = str(room.get("recommended_since") or "")
-        if last is not None and now - last < cooldown:
+        # The request grew since the last message, for example a room behind
+        # this window started to ask: the message says so now, cooldown or
+        # not, and replaces the old one on the phone.
+        grew = bool(set(room.get("asked_ids") or []) - set(notified.get("also_for") or []))
+        if last is not None and now - last < cooldown and not grew:
             if self._missed(state, "recommend", since):
                 # Sent, but not every phone took it: try those again.
                 await self._notify_each("recommend", room, state, settings, now, since)
@@ -1166,8 +1188,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return done
 
     async def async_reset_learning(self, room_ids: list[str] | None) -> list[str]:
-        """Forget what rooms learned about themselves."""
-        done = self._known_rooms(room_ids)
+        """Forget what rooms learned about themselves.
+
+        Also for a room whose advice is off: what it learned is kept for when
+        it is switched on again. A room never followed has nothing to forget.
+        """
+        rooms = [str(room["id"]) for room in self.store.get_rooms() if room.get("id")]
+        named = rooms if room_ids is None else [room_id for room_id in room_ids if room_id in rooms]
+        done = [room_id for room_id in named if isinstance(self._runtime.get(room_id), dict)]
         for room_id in done:
             state = normalise_room_state(self._runtime.get(room_id))
             state["model"] = default_model()
@@ -1253,8 +1281,9 @@ def _action_rooms(
     """The rooms Mark as aired and Pause or Resume on a room's card count for.
 
     A paused room: the rooms paused together with it that are still paused.
-    A room that asks for air: every room its request asks to air. Otherwise
-    the room alone.
+    A room that asks for air, or whose window a request needs for the rooms
+    aired through it: every room that request asks to air. Otherwise the
+    room alone.
     """
     state = runtime.get(room_id) or {}
     paused = dt_util.parse_datetime(str(state.get("snoozed_until") or ""))
@@ -1266,10 +1295,10 @@ def _action_rooms(
                 together.append(str(other))
         return [room_id, *together]
     shown = data.get(room_id) or {}
-    if not shown.get("recommended"):
+    shared = shown.get("shared") or {}
+    if not shown.get("recommended") and not (shown.get("has_window") and shared.get("rooms")):
         return [room_id]
-    asked = (shown.get("shared") or {}).get("asked") or []
-    return [room_id, *(str(other) for other in asked if other != room_id)]
+    return [room_id, *(str(other) for other in shared.get("asked") or [] if other != room_id)]
 
 
 def _window_requests(
@@ -1428,6 +1457,11 @@ def _window_requests(
     return covered, also_for, plans
 
 
+def _follows(airing: dict[str, Any]) -> bool:
+    """An airing nothing in its own room judges: no time, or the request's time."""
+    return bool(airing.get("open_ended") or airing.get("borrowed"))
+
+
 def _share_windows(
     data: dict[str, dict[str, Any]], runtime: dict[str, Any]
 ) -> dict[str, list[str]]:
@@ -1505,6 +1539,9 @@ def _share_windows(
                 room["close_from"] = {
                     "room_name": data[source]["room_name"],
                     "cooled": (data[source].get("airing") or {}).get("cooled"),
+                    # What kept that room's time short, and why it was brief.
+                    "limited_by": (data[source].get("airing") or {}).get("limited_by"),
+                    "brief": (data[source].get("airing") or {}).get("brief"),
                 }
             if origin != room_id:
                 session = (runtime.get(room_id) or {}).get("session")
@@ -1512,12 +1549,12 @@ def _share_windows(
                     # So the room warms up afterwards as if it closed itself.
                     session["group_close_reason"] = reason
             continue
-        # A room whose airing nothing can judge, such as one without
+        # An airing nothing in its own room judges, such as one without
         # readings, does not keep the window open for the others.
         waiting = [
             other
             for other in sharing[room_id]
-            if before[other][0] == "airing" and not data[other]["airing"].get("open_ended")
+            if before[other][0] == "airing" and not _follows(data[other]["airing"])
         ]
         dried_out = before[room_id] == ("close_window", "humid")
         done_here = before[room_id][0] == "aired_enough" or dried_out

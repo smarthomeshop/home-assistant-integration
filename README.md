@@ -176,6 +176,18 @@ the air outside. Window contacts, outdoor sensors and the thermostat can be of
 any brand. You find it on the **Dashboard** of the panel, on Live Home in the
 room itself, and as entities of the room.
 
+In short, each room card shows one of these:
+
+- **Air now** or **Air briefly**, with the minutes and which window to open.
+- **Airing**, with what is left, and then **Aired enough**, **Time to close**
+  or **Close the window**, with the reason.
+- **Air is fine**, with when the next airing is due.
+- **Keep windows closed** or **Wait before airing**, when airing would not
+  help now, and **Warming up after airing** after an airing that had to stop
+  early.
+
+The details:
+
 - **Does airing help?** The advice compares how much water the air holds
   inside and outside. Cold winter air is dry even when it rains, so airing
   dries the room. On a muggy summer day the air outside holds more water than
@@ -214,13 +226,18 @@ room itself, and as entities of the room.
   so. A drying airing aims 5 points below the highest comfortable humidity
   you set, or lower when the coldest wall needs it against mould. When the
   air outside is too humid to get there, an airing dries the room as far as
-  it can:
-  once the room is about as humid as the air outside, longer would not help
-  and the room asks you to close the window. A room that shares that window
+  it can: once the room is about as humid as the air outside, longer would
+  not help and the room asks you to close the window. A room that shares that window
   and still needs fresh air keeps it open, and the drier room waits for it: it
   says it cannot get any drier now, without a message to close.
   A room asks to be aired from about 8 points above that comfortable
-  humidity; the settings show the exact level.
+  humidity; the settings show the exact level. When the advice is to air only
+  briefly (the air outside is more humid, or warmer on a hot day), the room
+  asks you to close the window when those minutes are up and says why, even
+  when the CO2 is not down yet. When the longest airing time you set ends an
+  airing while you heat, the message says that, and to air again a little
+  later. A room without its own readings follows the time of the request it
+  is aired in, and says when that time is over.
 - **Warming up.** When an airing had to stop early so the room would not cool
   down too far, the room warms up first: for about 20 minutes, or until it is
   within half a degree of where it started. Then it asks again, with a shorter
@@ -246,7 +263,10 @@ room itself, and as entities of the room.
   with a short message that says so. When an airing was recognised from the
   measurements, the room offers **Window is closed** and **I did not air** to
   correct it, and so does a room whose window contact stopped reporting;
-  while its contact reports the window open again, the airing goes on.
+  while its contact reports the window open again, the airing goes on. When
+  no update came for 15 minutes during an airing (Home Assistant was off, or
+  the advice was switched off), the airing ends where it was last seen and
+  the room does not learn from it; a window still open starts a new one.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -289,10 +309,11 @@ phone through the Home Assistant app:
   airing to cool down. When a sensor stopped reporting, or the outdoor
   humidity is unknown, it says that the airing time is over instead.
 - **Close the window**, when the room cools down too far, when the time that
-  was kept short for the warmth is up, when the window has been open too long
-  while the heating is on, when it gets warmer outside than inside (a short
-  airing for fresh air on a hot day first gets its minutes), or when the room
-  is as humid as the air outside, so airing does not dry it any further.
+  was kept short for the warmth or for a brief airing is up, when the window
+  has been open too long while the heating is on, when it gets warmer outside
+  than inside (a short airing for fresh air on a hot day first gets its
+  minutes), or when the room is as humid as the air outside, so airing does
+  not dry it any further.
 
 Messages go to the phones of the people who are at home, to every phone or to
 the phones you pick. "People who are at home" needs a phone linked to a
@@ -311,13 +332,15 @@ Rooms aired through the same window get one request. Rooms without a window
 that are aired through the same room, and a hallway aired through two rooms,
 join the same request too:
 
-- **One message per window.** A room with a window that asks for air sends
-  its own message, and asks you to keep the door open to the rooms aired
-  through it. A room without a window stays silent when the windows it needs
-  are asked for already; otherwise it sends the message and names the
-  windows it needs.
+- **One message per window.** Each window that a request needs gets one
+  message, from the room with that window, which asks you to keep the doors
+  open to the rooms aired through it. A room without a window stays silent
+  while the room with its window asks for it; otherwise it sends its own
+  message and names the windows it needs. When its airing ends and the room
+  with its window does not say the same (**Aired enough** or **Close the
+  window**), it sends that message itself.
 - **One time.** The time is that of the room that needs it longest, but no
-  longer than any room at that window may be aired. While you heat, the room
+  longer than any room in the request may be aired. While you heat, the room
   that would cool down too far first sets the end, and the message names it
   ("longer would cool Bedroom too far"); otherwise the longest airing does. A
   room that needs cooling makes it open-ended: keep the window open while it
@@ -327,11 +350,16 @@ join the same request too:
   time, so the window does not close earlier than the message said. The
   cards ask to keep the same doors open as the message, and a room whose time
   another room keeps short says which room. When that time is up, the message
-  to close names that room.
+  to close names that room. A room that is fine itself but whose window the
+  request needs says so on its card and in Live Home: open the window for
+  the rooms behind it.
 - **For all of them.** **Aired** and **Pause 1 hour** on any message of the
-  request, and **Mark as aired** and **Pause reminders** on the card of any
-  room in it, count for every room that asks in it; the card says which
-  rooms. Rooms paused together resume together.
+  request, **Mark as aired** and **Pause reminders** on the card of any room
+  in it, and the **Mark as aired** button entity of such a room, count for
+  every room that asks in it. The card says which rooms, and a message names
+  the rooms its buttons count for that it does not name already. After a tap
+  the card says which rooms were recorded or paused. Rooms paused together
+  resume together.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -363,9 +391,11 @@ aired (a room whose window contact reports the window open is left out, and
 the action fails when that leaves nothing), `smarthomeshop.pause_air_advice`
 pauses the advice of the rooms you name or of every room, and
 `smarthomeshop.reset_air_learning` makes the rooms you name, or every room,
-start learning again. Resetting is for administrators and automations. All
-three leave out the rooms without air advice (switched off for the home or
-for that room), and fail when that leaves nothing.
+start learning again. Resetting is for administrators and automations. The
+first two leave out the rooms without air advice (switched off for the home
+or for that room); resetting also works for those, so what a room learned
+can be forgotten before you switch it on again. Each fails when nothing is
+left to do.
 
 For your own automations the event `smarthomeshop_air_advice` fires with a
 `type` of `airing_recommended`, `airing_started`, `aired_enough`,
@@ -376,7 +406,7 @@ own advised time; `shared_minutes` is the time of the one request when the
 room shares a window with other rooms, and empty otherwise.
 `airing_started` and `airing_finished` tell the `source`
 (`window`, `detected` or `manual`); `close_window` tells the `close_reason`
-(`cooled`, `limit`, `long`, `heat` or `humid`); `airing_finished` also tells
+(`cooled`, `limit`, `brief`, `long`, `heat` or `humid`); `airing_finished` also tells
 how long the window was open in `aired_minutes`, whether the airing `counted`
 and whether the room `learned` from it (an airing marked by hand has
 `aired_minutes` 0 and `learned` false). A paused room fires no

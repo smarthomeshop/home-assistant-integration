@@ -5,7 +5,7 @@ import {
   airBadge,
   airEffect,
   airHeadline,
-  airLimit,
+  airLimit, airLimitIcon,
   airList,
   airMoment,
   airMouldNote,
@@ -15,6 +15,7 @@ import {
   airReplacedPercent,
   airShared,
   airSnoozed,
+  airWindowNeeded,
   airUrgency,
   HUMIDITY_REQUEST_POINTS,
 } from '../src/utils/air-advice-view.ts';
@@ -374,7 +375,7 @@ test('every text of the air advice section is translated in every language', () 
 
 test('a room that warms up after a cut short airing says when to air again', () => {
   const warming = advice({ state: 'warming_up', warm_up_minutes: 12 });
-  assert.deepEqual(airBadge(warming, NOW), { label: 'Warming up', tone: 'info' });
+  assert.deepEqual(airBadge(warming, NOW), { label: 'Warming up after airing', tone: 'info' });
   assert.deepEqual(airHeadline(warming, window), ['The room is warming up after airing. Air again in about {minutes} minutes.', { minutes: 12 }]);
   assert.deepEqual(airHeadline(advice({ state: 'warming_up', warm_up_minutes: 1 }), window), ['The room is warming up after airing. Air again in about 1 minute.']);
   // Why it still needs air is said too.
@@ -473,7 +474,7 @@ test('cooling through another room asks to keep every door on the way open', () 
 
 test('an airing ended by the clock is not called aired enough', () => {
   const ended = advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, unmeasured: true } });
-  assert.deepEqual(airBadge(ended, NOW), { label: 'Time is up', tone: 'info' });
+  assert.deepEqual(airBadge(ended, NOW), { label: 'Airing time is over', tone: 'info' });
   assert.equal(airHeadline(ended, window)[0], 'The planned airing time is over. You can close the window.');
   assert.deepEqual(airReplacedLabel(52, true), ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent: 52 }]);
 });
@@ -638,7 +639,7 @@ test('a room without measurements asks only an administrator to check its sensor
 test('an airing ended by the clock never claims the room is dry', () => {
   // Without the outdoor humidity a humid room has no target to check.
   const timed = advice({ state: 'aired_enough', airing: { elapsed_minutes: 7, planned_minutes: 6, timed: true } });
-  assert.deepEqual(airBadge(timed, NOW), { label: 'Time is up', tone: 'info' });
+  assert.deepEqual(airBadge(timed, NOW), { label: 'Airing time is over', tone: 'info' });
   assert.equal(airHeadline(timed, window)[0], 'The planned airing time is over. You can close the window.');
   const held = advice({ state: 'airing', airing: { elapsed_minutes: 8, planned_minutes: 6, timed: true, waiting_for: ['Bathroom'] } });
   assert.equal(airHeadline(held, window)[0], 'The planned time is over here. Keep the window open a little longer for {rooms}.');
@@ -663,4 +664,36 @@ test('the humidity help names the level at which a room asks for air', () => {
   const anchors = source.match(/settings\.humidity_target,\s*settings\.humidity_target \+ (\d+),/);
   assert.ok(anchors, 'humidity anchors not found');
   assert.equal(Number(anchors[1]), HUMIDITY_REQUEST_POINTS);
+});
+
+test('the room whose window a request needs says so while it does not ask itself', () => {
+  const fresh = advice({ state: 'ok', recommended: false, shared: plan({ rooms: ['Bijkeuken', 'Gastentoilet'], asked: ['r38', 'r39'] }) });
+  assert.deepEqual(airWindowNeeded(fresh, window), ['This window is needed to air {rooms}: open it for about {minutes} minutes.', { rooms: ['Bijkeuken', 'Gastentoilet'], minutes: 9 }]);
+  assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: 1 }) }), window), ['This window is needed to air {rooms}: open it for about 1 minute.', { rooms: ['Bathroom'] }]);
+  assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: null, cooling: true, rooms_cool: true }) }), window), ['This window is needed to cool {rooms}: open it for as long as it stays cooler outside.', { rooms: ['Bathroom'] }]);
+  // Asking itself, airing, or without a window: the other lines say it.
+  assert.equal(airWindowNeeded(advice({ shared: plan() }), window), null);
+  assert.equal(airWindowNeeded(advice({ ...fresh, airing: { started: '2026-01-10T11:55:00Z' } }), window), null);
+  assert.equal(airWindowNeeded(fresh, { has_window: false, via_names: ['Bedroom'] }), null);
+  assert.equal(airWindowNeeded(advice({ ...fresh, shared: plan({ asked: [] }) }), window), null);
+});
+
+test('a brief airing and the longest airing time close with their own words', () => {
+  const airing = { started: '2026-01-10T11:50:00Z', source: 'window', elapsed_minutes: 7, planned_minutes: 6, remaining_minutes: null, replaced: 0.5, cooled: null };
+  const brief = advice({ state: 'close_window', recommended: false, close_reason: 'brief', airing: { ...airing, brief: 'humid' } });
+  assert.deepEqual(airHeadline(brief, window, true), ['The planned time is over. Close the window now.']);
+  assert.deepEqual(airBadge(brief, NOW), { label: 'Time to close', tone: 'warn' });
+  assert.deepEqual(airLimit(brief, 2), ['Kept short because the outdoor air is more humid.']);
+  // Closed for another room that is already dry.
+  const fromOther = advice({ ...brief, airing, close_from: { room_name: 'Bathroom', cooled: null, brief: 'dry' } });
+  assert.deepEqual(airLimit(fromOther, 2), ['Kept short because the air is already dry.']);
+  const longest = advice({ state: 'close_window', recommended: false, close_reason: 'limit', airing: { ...airing, limited_by: 'maximum' } });
+  assert.deepEqual(airHeadline(longest, window, true), ['This is the longest airing time set. Close the window now to keep the warmth in.']);
+});
+
+test('the line that says why an airing is kept short has an icon for its reason', () => {
+  assert.equal(airLimitIcon(['Kept short because the outdoor air is more humid.']), 'mdi:water-percent');
+  assert.equal(airLimitIcon(['Kept short because the air is already dry.']), 'mdi:water-percent');
+  assert.equal(airLimitIcon(['Kept short because it is warmer outside.']), 'mdi:thermometer-high');
+  assert.equal(airLimitIcon(['Kept short so the room does not cool down more than {drop} degrees.', { drop: '2' }]), 'mdi:thermometer-chevron-down');
 });

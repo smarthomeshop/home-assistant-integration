@@ -47,6 +47,9 @@ SAMPLE_MINUTES = 20.0
 MIN_AIRING_MINUTES = 2.0
 # An airing whose window sensor stopped reporting is closed after this long.
 MAX_UNKNOWN_MINUTES = 720.0
+# Not followed for longer than this, with the advice off or Home Assistant
+# stopped: an airing going on is ended where it was last seen.
+SESSION_GAP_MINUTES = 15.0
 # Right after an airing the room gives moisture back; that is no build-up.
 REBOUND_MINUTES = 20.0
 # After "I did not air" the readings that fooled the recognition are ignored
@@ -311,6 +314,26 @@ def step_room(
     if occupied:
         state["presence_minutes"] += step
 
+    running = state["session"]
+    if (
+        isinstance(running, dict)
+        and previous is not None
+        and (now - previous).total_seconds() / 60 > SESSION_GAP_MINUTES
+    ):
+        # Not followed for a while, with the advice off or Home Assistant
+        # stopped: when the window closed is not known. The airing ends where
+        # it was last seen, counts when it was long enough and is not learned
+        # from. A window that is still open starts a new airing.
+        started = _parse(running.get("started")) or previous
+        _finish(
+            state,
+            events,
+            max(0.0, (previous - started).total_seconds() / 60),
+            {},
+            previous,
+            learn=False,
+        )
+
     day_absolute, day_hours = _day_humidity(state, now, indoor_absolute)
     warm_up, still_cooled = _warm_up(state, now, temperature)
     running = state["session"]
@@ -431,17 +454,38 @@ def step_room(
                 # cooling request stays a cooling airing.
                 was_recommended=state["recommended_since"] is not None,
             )
+        # Aired to cool the room: done once it is cool, not on fresh air.
+        # A room that already asked keeps asking a little below the action
+        # level, and so does its cooling.
+        cooling = (
+            basis.scores.get("cooling", 0) >= ACTION_NEED - ACTION_HYSTERESIS
+            and "cooling" not in basis.blocked
+            and basis.minutes is None
+        )
         planned, limited_by, limit_room = basis.minutes, basis.limited_by, None
         chosen = plan
         if source == "detected" and earlier_plans:
             # Noticed after a few minutes: the plan of the request as it was
             # when the window opened.
             chosen = _plan_at(earlier_plans, started, plan)
-        if chosen and chosen.get("minutes") is not None and basis.minutes is not None:
+        borrowed = False
+        if chosen and chosen.get("minutes") is not None and not cooling:
             # Asked together with the other rooms at this window: one time,
-            # and the room whose limit kept it short closes it.
+            # and the room whose limit kept it short closes it. A room with no
+            # time of its own, such as one without readings, follows it too.
             planned, limited_by = chosen["minutes"], chosen.get("limited_by")
             limit_room = chosen.get("limit_room_id")
+            borrowed = basis.minutes is None
+        # Advised briefly: the planned time ends it, unless the request airs
+        # this room longer for another one.
+        brief = None
+        if (
+            basis.state == "air_briefly"
+            and basis.minutes is not None
+            and planned is not None
+            and planned <= basis.minutes
+        ):
+            brief = _brief_reason(basis, _first(first.get("temperature"), temperature), outdoor_temperature)
         session = {
             "started": started.isoformat(),
             "source": source,
@@ -450,6 +494,10 @@ def step_room(
             "targets": dict(basis.targets),
             "limited_by": limited_by,
             "limit_room": limit_room,
+            # Why an airing advised briefly was kept short.
+            "brief": brief,
+            # The time is the request's: this room had none of its own.
+            "borrowed": borrowed,
             "start": {
                 "co2": first.get("co2"),
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
@@ -466,12 +514,7 @@ def step_room(
             "time_constant": advice.time_constant,
             "heating": heating,
             "max_drop": limits.max_temperature_drop,
-            # Aired to cool the room: done once it is cool, not on fresh air.
-            # A room that already asked keeps asking a little below the
-            # action level, and so does its cooling.
-            "cooling": basis.scores.get("cooling", 0) >= ACTION_NEED - ACTION_HYSTERESIS
-            and "cooling" not in basis.blocked
-            and basis.minutes is None,
+            "cooling": cooling,
             "enough_sent": False,
             "close_sent": False,
         }
@@ -543,6 +586,7 @@ def step_room(
             limited_by=session.get("limited_by"),
             outdoor_absolute=outdoor_absolute,
             cooling=bool(session.get("cooling")),
+            brief=session.get("brief"),
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
@@ -569,13 +613,26 @@ def step_room(
             "planned_minutes": session.get("planned_minutes"),
             # The room whose limit ends this airing, when another room's.
             "limit_room": session.get("limit_room"),
+            # What kept the time short: the warmth, the longest airing.
+            "limited_by": session.get("limited_by"),
+            # Advised briefly, and why: the close message says it.
+            "brief": session.get("brief"),
+            # The time came from the request: this room had no need of its own.
+            "borrowed": bool(session.get("borrowed")),
             "remaining_minutes": progress["remaining_minutes"],
             "extended": progress["extended"],
             "replaced": progress["replaced"],
             "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],
             "unmeasured": progress["unmeasured"],
-            "timed": progress["timed"],
+            # The clock ended it, so nothing says the air is fresh; also for a
+            # room that only followed the time of the request.
+            "timed": progress["timed"]
+            or (
+                bool(session.get("borrowed"))
+                and not progress["judged"]
+                and shown_state == "aired_enough"
+            ),
             "open_ended": progress["open_ended"],
             # Aired to cool the room: "cool enough" is about this, not about
             # which need was highest when it started.
@@ -683,18 +740,35 @@ def step_room(
     return state, result, events
 
 
+def _brief_reason(advice: Any, temperature: float | None, outdoor: float | None) -> str:
+    """Why an airing was advised briefly, as the message says it."""
+    if advice.limited_by == "dry_air":
+        return "dry"
+    if (
+        "cooling" in advice.blocked
+        and temperature is not None
+        and outdoor is not None
+        and outdoor > temperature
+    ):
+        return "hot"
+    return "humid"
+
+
 def _finish(
     state: dict[str, Any],
     events: list[dict[str, Any]],
     elapsed: float,
     current: dict[str, Any],
     now: datetime,
+    *,
+    learn: bool = True,
 ) -> None:
     """Close the airing in progress and say so with an `airing_finished` event.
 
     It counts as an airing from two minutes on, or sooner when the advice
     itself asked for less than that. Learning needs two minutes or more, which
-    `learn_from_airing` checks for itself.
+    `learn_from_airing` checks for itself. `learn` False is for an airing
+    whose end is not known: it counts, but nothing is learned from it.
     """
     session = state["session"] or {}
     state["session"] = None
@@ -725,14 +799,16 @@ def _finish(
         # exchange. The moment the target was reached measures it better.
         learn_minutes = reached["minutes"]
         learn_end = {key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature")}
-    state["model"], seen = learn_from_airing(
-        state["model"],
-        minutes=learn_minutes,
-        modelled_time_constant=session.get("modelled_time_constant"),
-        start=session.get("start") or {},
-        end=learn_end,
-        outdoor=session.get("outdoor") or {},
-    )
+    seen = False
+    if learn:
+        state["model"], seen = learn_from_airing(
+            state["model"],
+            minutes=learn_minutes,
+            modelled_time_constant=session.get("modelled_time_constant"),
+            start=session.get("start") or {},
+            end=learn_end,
+            outdoor=session.get("outdoor") or {},
+        )
     replaced = (
         fraction_replaced(elapsed, session["time_constant"])
         if session.get("time_constant")

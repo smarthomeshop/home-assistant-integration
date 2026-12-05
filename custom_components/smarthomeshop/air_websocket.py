@@ -238,7 +238,8 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if not done:
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
-    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
+    # The rooms that were recorded: one with its window still open is not.
+    connection.send_result(msg["id"], {**air_overview(hass, connection.user.is_admin), "changed": done})
 
 
 @websocket_api.websocket_command(
@@ -285,8 +286,8 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     # A pause is for every room the request asked to air with it.
     room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
-    await coordinator.async_snooze(room_ids, msg["hours"])
-    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
+    done = await coordinator.async_snooze(room_ids, msg["hours"])
+    connection.send_result(msg["id"], {**air_overview(hass, connection.user.is_admin), "changed": done})
 
 
 @websocket_api.websocket_command(
@@ -307,8 +308,8 @@ async def ws_reset_air_learning(hass: HomeAssistant, connection, msg: dict[str, 
         return
     done = await coordinator.async_reset_learning([msg["room_id"]] if msg.get("room_id") else None)
     if msg.get("room_id") and not done:
-        # Air advice is off for this room: there is nothing to forget.
-        connection.send_error(msg["id"], "not_found", "Air advice is off for this room")
+        # Never followed: there is nothing to forget.
+        connection.send_error(msg["id"], "not_found", "Nothing learned for this room yet")
         return
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 

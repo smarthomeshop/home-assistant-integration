@@ -1,9 +1,14 @@
 """Tests for the air advice entities of a room."""
 
+import asyncio
 import json
 from pathlib import Path
 
-from custom_components.smarthomeshop.air_entities import ADVICE_OPTIONS, AIR_SENSORS
+from custom_components.smarthomeshop.air_entities import (
+    ADVICE_OPTIONS,
+    AIR_SENSORS,
+    SmartHomeShopMarkAiredButton,
+)
 
 COMPONENT = Path(__file__).parents[1] / "custom_components" / "smarthomeshop"
 
@@ -60,3 +65,22 @@ def test_a_room_that_waits_for_another_room_says_wait_and_which_room():
     sensor = next(sensor for sensor in AIR_SENSORS if sensor.key == "air_advice")
     assert {"warm_up_rooms", "warm_up_minutes"} <= set(sensor.attributes)
 
+
+
+def test_the_mark_as_aired_button_counts_for_the_whole_request():
+    calls = []
+
+    class Coordinator:
+        def asked_with(self, room_id):
+            return [room_id, "bathroom"]
+
+        async def async_mark_aired(self, room_ids):
+            calls.append(room_ids)
+            return room_ids
+
+    button = object.__new__(SmartHomeShopMarkAiredButton)
+    button.coordinator = Coordinator()
+    button._room_id = "bedroom"
+    asyncio.run(button.async_press())
+    # As Mark as aired on the card: for every room the request asks to air.
+    assert calls == [["bedroom", "bathroom"]]

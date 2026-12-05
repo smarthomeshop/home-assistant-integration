@@ -344,7 +344,8 @@ class SmartHomeShopMarkAiredButton(_AirEntity, ButtonEntity):
         super().__init__(coordinator, room, "air_mark_aired")
 
     async def async_press(self) -> None:
-        await self.coordinator.async_mark_aired([self._room_id])
+        # For every room the request asks to air with it, as on the card.
+        await self.coordinator.async_mark_aired(self.coordinator.asked_with(self._room_id))
 
 
 def _build_sensors(
