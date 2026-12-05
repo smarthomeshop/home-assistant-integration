@@ -102,7 +102,7 @@ def test_each_reason_has_its_own_sentence():
     assert humid.startswith("Humidity is 71% and the air outside is drier.")
     _title, mould = build_message("recommend", _room(reason="mould", surface_humidity=86.2), "en")
     assert mould.startswith(
-        "Over the past day the humidity near the coldest wall was about 86%. "
+        "Over the past day the estimated humidity near the coldest wall was about 86%. "
         "If it stays that high, mould can grow."
     )
     # The risk is judged on the day average, so the text names that number.
@@ -266,7 +266,7 @@ def test_the_mould_reason_says_how_many_hours_it_knows():
     _title, text = build_message(
         "recommend", _room(reason="mould", surface_humidity_day=84.0, day_hours=9), "en"
     )
-    assert text.startswith("Over the past 9 hours the humidity near the coldest wall was about 84%.")
+    assert text.startswith("Over the past 9 hours the estimated humidity near the coldest wall was about 84%.")
     _title, text = build_message(
         "recommend", _room(reason="mould", surface_humidity_day=84.0, day_hours=24), "en"
     )

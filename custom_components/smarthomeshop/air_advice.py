@@ -34,6 +34,12 @@ ACTION_NEED = 60
 # Once a room asks for air it keeps asking until its need is this much lower,
 # so a reading that hovers around the limit does not ask again and again.
 ACTION_HYSTERESIS = 10
+# In need points the humidity and the temperature move fast, so they keep
+# asking until they are clearly better in their own units: the humidity until
+# it is this many percent above its target, the temperature until it is this
+# many degrees above where cooling starts.
+HOLD_HUMIDITY_PERCENT = 4.0
+HOLD_COOLING_DEGREES = 1.0
 # The mould risk needs this many hours of humidity history: in the first
 # hours one shower would count as the whole day.
 MOULD_HISTORY_HOURS = 6.0
@@ -287,6 +293,26 @@ def _wall_outdoor(conditions: Conditions) -> float | None:
     return conditions.outdoor_temperature
 
 
+def _humidity_need(humidity: float, settings: AirSettings) -> int:
+    target = settings.humidity_target
+    return need_score(humidity, target, target + 8, target + 20)
+
+
+def _cooling_need(temperature: float, settings: AirSettings) -> int:
+    start = settings.cooling_from
+    return need_score(temperature, start, start + 2, start + 5)
+
+
+def hold_levels(settings: AirSettings) -> dict[str, int]:
+    """The need at which each reason keeps asking once a room asks for air."""
+    return {
+        "co2": ACTION_NEED - ACTION_HYSTERESIS,
+        "mould": ACTION_NEED - ACTION_HYSTERESIS,
+        "humidity": _humidity_need(settings.humidity_target + HOLD_HUMIDITY_PERCENT, settings),
+        "cooling": _cooling_need(settings.cooling_from + HOLD_COOLING_DEGREES, settings),
+    }
+
+
 def evaluate(
     conditions: Conditions,
     model: RoomModel | None = None,
@@ -318,12 +344,7 @@ def evaluate(
     if temperature is not None and humidity is not None:
         advice.absolute_humidity = absolute_humidity(temperature, humidity)
         advice.dew_point = dew_point(temperature, humidity)
-        scores["humidity"] = need_score(
-            humidity,
-            settings.humidity_target,
-            settings.humidity_target + 8,
-            settings.humidity_target + 20,
-        )
+        scores["humidity"] = _humidity_need(humidity, settings)
         wall_outdoor = _wall_outdoor(conditions)
         if wall_outdoor is not None:
             advice.surface_temperature = surface_temperature(
@@ -377,12 +398,7 @@ def evaluate(
         and (outdoor is None or outdoor <= temperature - COOLING_MARGIN)
     )
     if temperature is not None and not conditions.heating:
-        cooling = need_score(
-            temperature,
-            settings.cooling_from,
-            settings.cooling_from + 2,
-            settings.cooling_from + 5,
-        )
+        cooling = _cooling_need(temperature, settings)
         if cooling:
             scores["cooling"] = cooling
 
@@ -433,11 +449,11 @@ def evaluate(
         advice.state = "unknown"
         return advice
 
-    threshold = ACTION_NEED - ACTION_HYSTERESIS if was_recommended else ACTION_NEED
-    if top_helped >= threshold:
+    levels = hold_levels(settings) if was_recommended else {}
+    if any(score >= levels.get(reason, ACTION_NEED) for reason, score in helped.items()):
         advice.recommended = True
         advice.minutes, advice.limited_by = _duration(
-            conditions, model, settings, advice, helped, threshold
+            conditions, model, settings, advice, helped, levels
         )
         # Fresh air is needed, but the open window also makes something worse.
         worsens = (
@@ -459,7 +475,7 @@ def evaluate(
     elif top_blocked >= ACTION_NEED:
         advice.reason = max(blocked, key=lambda reason: scores[reason])
         advice.state = "keep_closed" if advice.reason == "cooling" else "wait"
-    elif cool_later >= (ACTION_NEED - ACTION_HYSTERESIS if was_hinting else ACTION_NEED):
+    elif cool_later >= (hold_levels(settings)["cooling"] if was_hinting else ACTION_NEED):
         # "Open a window once it is cooler outside": no time, no request.
         advice.state = "air"
         advice.reason = "cooling"
@@ -496,13 +512,18 @@ def _duration(
     settings: AirSettings,
     advice: Advice,
     helped: dict[str, int],
-    threshold: int = ACTION_NEED,
+    levels: dict[str, int] | None = None,
 ) -> tuple[int | None, str | None]:
     """Return the minutes to air and what, if anything, cut them short.
 
-    `threshold` is the need at which this room asks for air right now: lower
-    while it already asks, so a request keeps the same kind of airing.
+    `levels` holds the need at which each reason asks for air right now:
+    lower while the room already asks, so a request keeps the same kind of
+    airing. A reason not in it asks from the action need.
     """
+
+    def asks(reason: str) -> bool:
+        return helped.get(reason, 0) >= (levels or {}).get(reason, ACTION_NEED)
+
     time_constant = advice.time_constant
     if time_constant is None:
         return None, None
@@ -555,7 +576,7 @@ def _duration(
             targets["absolute_humidity"] = round(goal, 2)
         fractions.append(BEST_EFFORT_FRACTION)
 
-    if helped.get("cooling", 0) >= threshold:
+    if asks("cooling"):
         # Cooling works for as long as it is cooler outside: no fixed time.
         # Fresh air comes along with it, so the window does not close early
         # for a CO2 or humidity goal that is reached on the way.
@@ -564,9 +585,7 @@ def _duration(
     advice.targets = targets
 
     fraction = max(fractions, default=0.0)
-    if fraction < ROUTINE_FRACTION and not any(
-        score >= threshold for score in helped.values()
-    ):
+    if fraction < ROUTINE_FRACTION and not any(asks(reason) for reason in helped):
         fraction = ROUTINE_FRACTION
     minutes = minutes_to_replace(min(fraction, 0.98), time_constant)
     if minutes is None:

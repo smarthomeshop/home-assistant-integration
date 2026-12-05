@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import voluptuous as vol
@@ -161,10 +162,15 @@ def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
-async def _save_settings(store, connection, msg: dict[str, Any], settings: dict[str, Any]) -> bool:
-    """Store the settings, or answer save_failed and keep the settings that run."""
+async def _save_settings(
+    store, connection, msg: dict[str, Any], change: Callable[[dict[str, Any]], dict[str, Any]]
+) -> bool:
+    """Store the changed settings, or answer save_failed and keep the ones that run.
+
+    The change is made to the settings as the save before it left them.
+    """
     try:
-        await store.async_set_air_settings(settings)
+        await store.async_update_air_settings(change)
     except Exception:
         LOGGER.exception("Failed to save the air advice settings")
         connection.send_error(msg["id"], "save_failed", "The air advice settings could not be saved.")
@@ -194,10 +200,14 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
     if any(store.get_room(room_id) is None for room_id in changed):
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
-    rooms = dict(store.get_air_settings()["rooms"])
-    for room_id, room_settings in changed.items():
-        rooms[room_id] = normalise_room_air_settings(room_settings)
-    if not await _save_settings(store, connection, msg, {**msg["settings"], "rooms": rooms}):
+
+    def change(current: dict[str, Any]) -> dict[str, Any]:
+        rooms = dict(current["rooms"])
+        for room_id, room_settings in changed.items():
+            rooms[room_id] = normalise_room_air_settings(room_settings)
+        return {**msg["settings"], "rooms": rooms}
+
+    if not await _save_settings(store, connection, msg, change):
         return
     await _apply(hass)
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
@@ -220,9 +230,12 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     if store.get_room(msg["room_id"]) is None:
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
-    settings = store.get_air_settings()
-    settings["rooms"][msg["room_id"]] = normalise_room_air_settings(msg["settings"])
-    if not await _save_settings(store, connection, msg, settings):
+
+    def change(current: dict[str, Any]) -> dict[str, Any]:
+        rooms = {**current["rooms"], msg["room_id"]: normalise_room_air_settings(msg["settings"])}
+        return {**current, "rooms": rooms}
+
+    if not await _save_settings(store, connection, msg, change):
         return
     await _apply(hass)
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
@@ -293,6 +306,9 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         vol.Optional("hours", default=1): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=24)
         ),
+        # For this room alone, not for the request it is in: the own
+        # reminders of a room whose window a request needs.
+        vol.Optional("alone", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -306,7 +322,11 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         connection.send_error(msg["id"], "not_found", "No room with air advice to pause")
         return
     # A pause is for every room the request asked to air with it.
-    room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
+    room_ids = (
+        ([msg["room_id"]] if msg.get("alone") else coordinator.asked_with(msg["room_id"]))
+        if msg.get("room_id")
+        else None
+    )
     done = await coordinator.async_snooze(room_ids, msg["hours"], pressed=msg.get("room_id"))
     if not done:
         connection.send_error(msg["id"], "not_found", "No room with air advice to pause")

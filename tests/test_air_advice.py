@@ -733,6 +733,36 @@ def test_a_room_that_asks_for_air_keeps_asking_until_clearly_better():
     assert asks(1100, True) is False
 
 
+def test_humidity_and_heat_that_hover_around_the_limit_keep_asking_until_clearly_better():
+    def asks(was_recommended, humidity):
+        # Mild outside, so the coldest wall is no reason by itself.
+        conditions = Conditions(
+            temperature=20, humidity=humidity, co2=600, outdoor_temperature=15, outdoor_humidity=50
+        )
+        advice = evaluate(conditions, BEDROOM, was_recommended=was_recommended)
+        assert advice.scores["mould"] < 50
+        return advice.recommended
+
+    # Humidity, target 60: asks from 68 percent, then keeps asking down to 64.
+    assert asks(False, humidity=68.2) is True
+    assert asks(False, humidity=67.5) is False
+    assert asks(True, humidity=66.5) is True
+    assert asks(True, humidity=64.2) is True
+    assert asks(True, humidity=63.5) is False
+    # Cooling from 24 degrees: asks from 26, then keeps asking down to 25.
+    def cools(temperature, was_recommended):
+        conditions = Conditions(
+            temperature=temperature, humidity=50, co2=600, outdoor_temperature=15, outdoor_humidity=60
+        )
+        return evaluate(conditions, BEDROOM, was_recommended=was_recommended).recommended
+
+    assert cools(26.1, False) is True
+    assert cools(25.6, False) is False
+    assert cools(25.6, True) is True
+    assert cools(25.1, True) is True
+    assert cools(24.8, True) is False
+
+
 def test_a_cooling_request_stays_a_cooling_airing_while_it_keeps_asking():
     warm = Conditions(temperature=25.85, humidity=50, co2=600, outdoor_temperature=18, outdoor_humidity=70)
     assert evaluate(warm, BEDROOM).recommended is False

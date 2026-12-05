@@ -28,6 +28,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .air_advice import STATES
 from .air_runtime import AIR_ADVICE_COORDINATOR, AirAdviceCoordinator, window_needed
@@ -39,24 +40,57 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # "airing_time_over" is only shown here: the clock ended an airing whose
 # sensors went quiet, so nobody knows the air is fresh.
 # "window_needed": fine itself, but a request needs its window for the rooms
-# aired through it.
+# aired through it. "time_to_close": the window closes as planned, at the
+# time or limit of the airing, or once the outdoor air no longer dries the
+# room. "paused": a request held back by paused reminders.
 # Shown as states of their own, so the entity says what the panel says.
 ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "airing_time_over",
     "cool_enough",
     "air_when_cooler",
     "window_needed",
+    "time_to_close",
+    "paused",
 ]
+# Closing for these reasons is routine; a room that cooled down too far, or
+# that was open far too long, is asked to close in so many words.
+ROUTINE_CLOSE = ("limit", "brief", "humid")
 MOULD_OPTIONS = ["low", "raised", "high"]
+
+
+def _air_when_cooler(advice: dict[str, Any]) -> bool:
+    """To cool down while the outdoor temperature is unknown: a hint, no request."""
+    return (
+        advice.get("state") == "air"
+        and advice.get("reason") == "cooling"
+        and advice.get("outdoor_temperature") is None
+        and advice.get("minutes") is None
+    )
+
+
+def _paused(advice: dict[str, Any]) -> bool:
+    """Paused reminders hold back a request of this room, or of the rooms paused with it."""
+    until = _timestamp(advice.get("snoozed_until"))
+    if until is None or until <= dt_util.utcnow():
+        return False
+    state = advice.get("state")
+    if state in ("air", "air_briefly"):
+        # A hint for once it is cooler outside sends no reminders to pause.
+        return not _air_when_cooler(advice)
+    return bool(advice.get("paused_request")) and state in ("ok", "unknown", "keep_closed", "wait")
 
 
 def _advice_state(advice: dict[str, Any]) -> str | None:
     if window_needed(advice):
         # As on its card: open the window here for the rooms behind it.
         return "window_needed"
+    if _paused(advice):
+        return "paused"
     state = advice.get("state")
     if state == "unknown":
         return None
+    if state == "close_window" and advice.get("close_reason") in ROUTINE_CLOSE:
+        return "time_to_close"
     airing = advice.get("airing") or {}
     if state == "aired_enough" and (airing.get("unmeasured") or airing.get("timed")):
         return "airing_time_over"
@@ -67,14 +101,8 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
         # A room without a window waits while the room it is aired through
         # warms up: it is not warming up itself (`warm_up_rooms` says which).
         return "wait"
-    if (
-        state == "air"
-        and advice.get("reason") == "cooling"
-        and advice.get("outdoor_temperature") is None
-        and advice.get("minutes") is None
-    ):
-        # To cool down while the outdoor temperature is unknown: a hint, also
-        # while its reminders are paused.
+    if _air_when_cooler(advice):
+        # Also while its reminders are paused.
         return "air_when_cooler"
     shared = advice.get("shared") or {}
     own = advice.get("minutes")
@@ -129,7 +157,8 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         attributes=(
             "reason", "effect", "blocked", "limited_by", "minutes", "humidity_after",
             "has_window", "via_names", "co2_estimated", "outdoor_humidity_assumed",
-            "warm_up_minutes", "warm_up_rooms", "shared_minutes",
+            "warm_up_minutes", "warm_up_rooms", "shared_minutes", "close_reason",
+            "snoozed_until",
         ),
         shared=True,
     ),

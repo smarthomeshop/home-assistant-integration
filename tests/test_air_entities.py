@@ -54,12 +54,33 @@ def test_cooling_says_cool_enough_and_a_hint_is_no_request():
     assert _advice_value({"state": "aired_enough", "airing_reason": "cooling", "airing": {}}) == "aired_enough"
     hint = {"state": "air", "reason": "cooling", "recommended": False, "outdoor_temperature": None, "minutes": None}
     assert _advice_value(hint) == "air_when_cooler"
-    # A cooling request that is paused is still a request, not the hint.
-    paused = {**hint, "outdoor_temperature": 18.0, "snoozed_until": "2026-12-04T20:00:00+00:00"}
-    assert _advice_value(paused) == "air"
+    # A cooling request that is paused is a paused request, not the hint.
+    paused = {**hint, "outdoor_temperature": 18.0, "snoozed_until": "2099-12-04T20:00:00+00:00"}
+    assert _advice_value(paused) == "paused"
+    # The hint itself sends no reminders, so a pause does not show there.
+    assert _advice_value({**hint, "snoozed_until": "2099-12-04T20:00:00+00:00"}) == "air_when_cooler"
     assert _advice_value({**hint, "recommended": True, "outdoor_temperature": 18.0}) == "air"
     # An airing the clock ended because the outdoor air is unknown.
     assert _advice_value({"state": "aired_enough", "airing": {"timed": True}}) == "airing_time_over"
+
+
+def test_the_entity_says_time_to_close_and_paused_as_the_card_does():
+    # Closing as planned is routine; a room that cooled down is told to close.
+    for reason in ("limit", "brief", "humid"):
+        assert _advice_value({"state": "close_window", "close_reason": reason}) == "time_to_close"
+    for reason in ("heat", "cooled", "long"):
+        assert _advice_value({"state": "close_window", "close_reason": reason}) == "close_window"
+    # Paused while it asks, or while it holds back the request it was paused with.
+    later, earlier = "2099-12-04T20:00:00+00:00", "2020-12-04T20:00:00+00:00"
+    assert _advice_value({"state": "air", "snoozed_until": later}) == "paused"
+    assert _advice_value({"state": "air_briefly", "snoozed_until": later, "minutes": 4}) == "paused"
+    assert _advice_value({"state": "ok", "snoozed_until": later, "paused_request": True}) == "paused"
+    assert _advice_value({"state": "ok", "snoozed_until": later}) == "ok"
+    # A pause that ended, or a room being aired, shows what the room does.
+    assert _advice_value({"state": "air", "snoozed_until": earlier}) == "air"
+    assert _advice_value({"state": "airing", "snoozed_until": later, "airing": {}}) == "airing"
+    attributes = next(sensor for sensor in AIR_SENSORS if sensor.key == "air_advice").attributes
+    assert {"close_reason", "snoozed_until"} <= set(attributes)
 
 
 def test_a_window_room_that_a_request_needs_says_window_needed():

@@ -16,7 +16,9 @@
           "warming_up": "mdi:radiator",
           "cool_enough": "mdi:snowflake-check",
           "air_when_cooler": "mdi:thermometer-chevron-down",
-          "window_needed": "mdi:window-open-variant"
+          "window_needed": "mdi:window-open-variant",
+          "time_to_close": "mdi:window-closed",
+          "paused": "mdi:bell-sleep-outline"
         }
       },
       "air_need": {

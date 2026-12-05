@@ -83,8 +83,8 @@ class _Store:
     def get_air_settings(self):
         return normalise_air_settings(self.settings)
 
-    async def async_set_air_settings(self, settings):
-        self.settings = normalise_air_settings(settings)
+    async def async_update_air_settings(self, change):
+        self.settings = normalise_air_settings(change(self.get_air_settings()))
         return self.get_air_settings()
 
 
@@ -324,6 +324,19 @@ def test_mark_aired_and_pause_on_a_card_count_for_the_whole_request(hass):
         ("aired", ["bathroom", "bedroom"]),
         ("snooze", ["bedroom", "bathroom"], 1.0),
     ]
+
+
+def test_the_own_reminders_of_a_window_room_can_be_turned_on_alone(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    asked = ["bathroom"]
+    coordinator.data = {
+        "bedroom": {"state": "ok", "has_window": True, "shared": {"rooms": ["Bathroom"], "asked": asked}},
+        "bathroom": {"state": "air", "recommended": True, "shared": {"asked": asked}},
+    }
+    visitor = _Connection(admin=False)
+    connection = _call(air_websocket.ws_snooze_air, hass, visitor, room_id="bedroom", hours=0.0, alone=True)
+    assert connection.result["changed"] == ["bedroom"]
+    assert coordinator.calls == [("snooze", ["bedroom"], 0.0)]
 
 
 def test_marking_an_unknown_room_is_an_error(hass):

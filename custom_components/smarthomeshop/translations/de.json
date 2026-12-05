@@ -212,7 +212,9 @@
           "warming_up": "Wärmt nach dem Lüften auf",
           "cool_enough": "Kühl genug",
           "air_when_cooler": "Lüften, wenn es draußen kühler ist",
-          "window_needed": "Fenster nötig"
+          "window_needed": "Fenster nötig",
+          "time_to_close": "Zeit zum Schließen",
+          "paused": "Pausiert"
         }
       },
       "air_need": {

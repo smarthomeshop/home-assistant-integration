@@ -212,7 +212,9 @@
           "warming_up": "Warmt op na het luchten",
           "cool_enough": "Koel genoeg",
           "air_when_cooler": "Luchten zodra het buiten koeler is",
-          "window_needed": "Raam nodig"
+          "window_needed": "Raam nodig",
+          "time_to_close": "Tijd om dicht te doen",
+          "paused": "Gepauzeerd"
         }
       },
       "air_need": {

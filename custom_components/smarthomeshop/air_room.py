@@ -15,8 +15,6 @@ import math
 from typing import Any
 
 from .air_advice import (
-    ACTION_HYSTERESIS,
-    ACTION_NEED,
     AirSettings,
     Conditions,
     RoomModel,
@@ -24,6 +22,7 @@ from .air_advice import (
     evaluate,
     exchange_minutes,
     fresh_co2_target,
+    hold_levels,
     minutes_until_needed,
 )
 from .air_detection import airing_end, airing_started, airing_stopped
@@ -459,7 +458,7 @@ def step_room(
         # A room that already asked keeps asking a little below the action
         # level, and so does its cooling.
         cooling = (
-            basis.scores.get("cooling", 0) >= ACTION_NEED - ACTION_HYSTERESIS
+            basis.scores.get("cooling", 0) >= hold_levels(limits)["cooling"]
             and "cooling" not in basis.blocked
             and basis.minutes is None
         )

@@ -176,6 +176,18 @@ the air outside. Window contacts, outdoor sensors and the thermostat can be of
 any brand. You find it on the **Dashboard** of the panel, on Live Home in the
 room itself, and as entities of the room.
 
+What you do with it:
+
+1. Open the window the card or the message names, for the minutes it says,
+   and keep open the doors it names.
+2. Close it when the card says **Aired enough**, **Time to close** or **Close
+   the window**. The airing is recognised by itself from a window contact or
+   the measurements; when it is not, tap **Mark as aired**.
+3. Not now? Tap **Pause reminders** on the card, or **Pause 1 hour** on the
+   message.
+4. Rooms that share a window get one request: one message, one time, and the
+   buttons count for all of them (see **Rooms that share a window** below).
+
 In short, each room card shows one of these:
 
 - **Air now** or **Air briefly**, with the minutes and which window to open.
@@ -308,18 +320,25 @@ The details:
   not look fresh for a moment and an airing still ends on the measurements.
   After that the CO2 estimate carries on.
 - **Steady advice.** Once a room asks for air it keeps asking until it is
-  clearly better, so CO2 that hovers around the limit does not ask again and
-  again. The hint to air once it is cooler outside stays put the same way.
+  clearly better, so a reading that hovers around the limit does not ask
+  again and again: CO2 until it is a little below its limit, humidity until it
+  is no more than 4 points above the comfortable humidity, and heat until the
+  room is no more than 1 degree above where cooling starts. The hint to air
+  once it is cooler outside stays put the same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
 from your own outdoor temperature and humidity sensors. The advice also keeps
 an average outdoor temperature over about a day, for the heating season and
-the mould risk. Through a gap in the outdoor readings it keeps that average
-for up to 12 hours; after that it counts as unknown until the readings come
-back, and then it starts again from them. Open the settings with
-the cog next to **Air advice** on the Dashboard (administrators only). A save
-is only kept once Home Assistant has written it; when that fails, the
-settings dialog says so and the advice keeps the settings it had.
+the mould risk. Until it has a day of readings, that is the plain average of
+the readings it has, so one cold night reading does not count for a whole
+day. Through a gap in the outdoor readings it keeps that average for up to 12
+hours; after that it counts as unknown until the readings come back, and then
+it starts again from them. Open the settings with the cog next to **Air
+advice** on the Dashboard (administrators only). A save is only kept once Home
+Assistant has written it, and until then the advice keeps running on the
+settings it had; when the write fails, the settings dialog says so and those
+settings stay. Two saves at the same time are made one after the other, so
+neither undoes the other.
 
 ### Notifications
 
@@ -345,8 +364,8 @@ the phones you pick. "People who are at home" needs a phone linked to a
 person in Home Assistant (Settings, People); until one is, every phone gets
 the messages, and the settings say so. Quiet hours keep the night silent: an
 **Aired enough** or **Close the window** message that falls in them is sent
-when they end, if it still applies. Only when the window was opened less than
-an hour ago it comes right away, so a window you just opened is not forgotten.
+when they end, if it still applies. It comes right away only when the window
+was opened less than an hour ago, so a window you just opened is not forgotten.
 A room does not ask again within the time you set, and a room without a way
 to air it gets no message to open a window. A message counts as sent to a
 phone once Home Assistant has handed it to that phone's notify service;
@@ -356,7 +375,13 @@ the message still applies. After the third try the message counts as sent,
 so a phone that is switched off does not get a new try every minute, and the
 phones that got it are not sent it twice. When the advice of a room is turned
 off, its message is taken off the phones, and the buttons of a copy that is
-left do nothing.
+left do nothing. A message to air is also taken off the phones once no room
+it asked for still asks, for example when the air got better without an
+airing being recognised; the time before the room asks again still counts
+from that message.
+
+<details>
+<summary><strong>Rooms that share a window</strong></summary>
 
 Rooms aired through the same window get one request. Rooms without a window
 that are aired through the same room, and a hallway aired through two rooms,
@@ -396,17 +421,27 @@ join the same request too:
   name already, also the room whose window it needs. While one of them is
   busy, the card you pressed says what is being done, for example "Recording
   the airing for Bijkeuken, Gastentoilet, and Gastenkamer...", and the other
-  cards of the request wait. After a tap the card says
-  which rooms were recorded or paused, and which of them still need fresh air
-  when their sensors still ask. When the advice of the room was turned off in
-  the meantime, it says "Air advice was turned off for this room." Rooms
-  paused together resume together, and the room whose window they need shows
-  **Paused** with them. A room with a window that was paused on its own still
-  shows **Window needed** when a room behind it asks, also when it asks for
-  air itself, as that room's request is not paused, and says until when its
-  own reminders are paused. A pause of the request does not shorten a longer
-  pause that room had on its own: it keeps that pause, and Resume on the
-  request does not end it.
+  cards of the request wait and say which card they wait for. After a tap the
+  card says which rooms were recorded or paused, and which of them still need
+  fresh air when their sensors still ask, or that they are still too warm
+  when they only ask to cool down. When the advice of the room was turned off
+  in the meantime, it says so, for example "Air advice was turned off for
+  Bedroom." Rooms paused together resume together, and the room whose window
+  they need shows **Paused** with them.
+- **A window room paused on its own.** A room with a window that was paused
+  on its own still shows **Window needed** when a room behind it asks, also
+  when it asks for air itself, as that room's request is not paused, and says
+  until when its own reminders are paused. **Turn its own reminders on**, on
+  that line, ends its own pause and nothing else. A pause of the request, from
+  any card or message of it and also from that room's own card, does not
+  shorten a longer pause that room had on its own: it keeps that pause, and
+  Resume on the request does not end it. **Mark as aired** on the request
+  records the airing of that room as well, and that ends its own pause: the
+  room was just aired. A room that is paused again on its own, or aired,
+  leaves the rooms it was paused with, so their Resume no longer ends its
+  pause.
+
+</details>
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -428,8 +463,13 @@ warms up (its `warm_up_rooms` attribute names them), and **Window needed** for
 a room that does not ask itself while a request needs its window for the
 rooms aired through it (**Airing recommended** stays off there, as the room
 itself does not ask; a room that asks but whose own reminders are paused
-shows it too). **Air advice** stays available as **Window needed** and during
-an airing, also in a room without readings of its own. When the room shares a
+shows it too). Like the card, it shows **Time to close** when the window
+closes as planned (the planned time or limit is reached, or the outdoor air no
+longer dries the room) and **Close the window** for the other reasons, and
+**Paused** while paused reminders hold back a request; its `close_reason` and
+`snoozed_until` attributes say why and until when. **Air advice** stays
+available as **Window needed** and during an airing, also in a room without
+readings of its own. When the room shares a
 window with other rooms, the `shared_minutes` attribute of **Air advice** and
 **Recommended airing time** holds the time of their one request; the state of
 **Recommended airing time** stays the room's own time. A room that would air

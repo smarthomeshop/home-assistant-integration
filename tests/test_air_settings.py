@@ -1,6 +1,8 @@
 """Tests for the stored settings of the room air advice."""
 
 import asyncio
+import contextlib
+import copy
 
 import pytest
 
@@ -233,3 +235,68 @@ def test_air_settings_that_were_written_are_kept():
     store = _store(saved=normalise_air_settings({"humidity_target": 65}))
     assert asyncio.run(store.async_set_air_settings({"humidity_target": 65}))["humidity_target"] == 65.0
     assert store.get_air_settings()["humidity_target"] == 65.0
+
+
+def _slow_store(fail):
+    """A store whose write waits until the test lets it go on."""
+    store = SmartHomeShopStore.__new__(SmartHomeShopStore)
+    store._data = {"air_advice": normalise_air_settings({"humidity_target": 55})}
+    written = {}
+
+    class Writer:
+        def __init__(self):
+            self.go_on = asyncio.Event()
+            self.writing = asyncio.Event()
+
+        async def async_save(self, data):
+            self.writing.set()
+            await self.go_on.wait()
+            if fail:
+                raise OSError("disk full")
+            written.update(copy.deepcopy(data))
+
+        async def async_load(self):
+            return copy.deepcopy(written)
+
+    store._store = Writer()
+    return store
+
+
+@pytest.mark.parametrize("fail", [True, False])
+def test_the_advice_runs_on_the_old_settings_until_a_save_is_confirmed(fail):
+    store = _slow_store(fail)
+    seen = []
+
+    async def run():
+        saving = asyncio.create_task(store.async_set_air_settings({"humidity_target": 65}))
+        await store._store.writing.wait()
+        # An update of the advice while the settings are being written.
+        seen.append(store.get_air_settings()["humidity_target"])
+        store._store.go_on.set()
+        with contextlib.suppress(OSError):
+            await saving
+
+    asyncio.run(run())
+    assert seen == [55.0]
+    assert store.get_air_settings()["humidity_target"] == (55.0 if fail else 65.0)
+
+
+def test_two_settings_saves_at_the_same_time_both_keep_their_change():
+    store = _slow_store(False)
+    store._store.go_on.set()
+
+    def room(room_id):
+        def change(current):
+            rooms = {**current["rooms"], room_id: {"enabled": False}}
+            return {**current, "rooms": rooms}
+
+        return change
+
+    async def run():
+        await asyncio.gather(
+            store.async_update_air_settings(room("bedroom")),
+            store.async_update_air_settings(room("kitchen")),
+        )
+
+    asyncio.run(run())
+    assert set(store.get_air_settings()["rooms"]) == {"bedroom", "kitchen"}

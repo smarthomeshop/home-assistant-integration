@@ -10,6 +10,7 @@ import os
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -99,6 +100,13 @@ class SmartHomeShopStore:
         lock = getattr(self, "_room_lock", None)
         if lock is None:
             lock = self._room_lock = asyncio.Lock()
+        return lock
+
+    def _air_lock(self) -> asyncio.Lock:
+        """Return the air advice settings lock, including lightweight tests."""
+        lock = getattr(self, "_air_settings_lock", None)
+        if lock is None:
+            lock = self._air_settings_lock = asyncio.Lock()
         return lock
 
     def _ev_lock(self) -> asyncio.Lock:
@@ -623,33 +631,56 @@ class SmartHomeShopStore:
     # ---- Room air advice: settings and what every room learned ----
 
     def get_air_settings(self) -> dict[str, Any]:
-        """Return the air advice settings, complete and valid."""
+        """Return the air advice settings, complete and valid.
+
+        While a save is not confirmed yet, these are the settings from before it.
+        """
+        confirmed = getattr(self, "_air_confirmed", None)
+        if confirmed is not None:
+            return normalise_air_settings(confirmed[1])
         return normalise_air_settings(self._data.get("air_advice"))
 
     async def async_set_air_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
-        """Save the air advice settings and confirm Home Assistant wrote them.
+        """Save the air advice settings and confirm Home Assistant wrote them."""
+        return await self.async_update_air_settings(lambda _current: settings)
 
-        A write that fails, also one Home Assistant only logs, puts the previous
-        settings back, so the advice never runs on settings a restart would lose.
+    async def async_update_air_settings(
+        self, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Change the air advice settings and confirm Home Assistant wrote them.
+
+        Saves run one at a time, each from the settings the one before left.
+        Until the write is read back the advice keeps running on the previous
+        settings. A write that fails, also one Home Assistant only logs, puts
+        them back, so the advice never runs on settings a restart would lose.
+        The new settings are in the store data during the write, so another
+        save of the store in the meantime does not write the old ones back.
         """
-        had = "air_advice" in self._data
-        previous = self._data.get("air_advice")
-        expected = normalise_air_settings(settings)
-        self._data["air_advice"] = copy.deepcopy(expected)
-        try:
-            await self.async_save()
-            store = getattr(self, "_store", None)
-            if store is not None and hasattr(store, "async_load"):
-                persisted = await store.async_load()
-                if not isinstance(persisted, dict) or persisted.get("air_advice") != expected:
-                    raise OSError("Air advice settings storage write was not confirmed")
-        except Exception:
-            if had:
-                self._data["air_advice"] = previous
-            else:
-                self._data.pop("air_advice", None)
-            raise
-        return self.get_air_settings()
+        async with self._air_lock():
+            had = "air_advice" in self._data
+            previous = copy.deepcopy(self._data.get("air_advice"))
+            expected = normalise_air_settings(change(self.get_air_settings()))
+            self._air_confirmed = (had, previous)
+            self._data["air_advice"] = copy.deepcopy(expected)
+            try:
+                await self.async_save()
+                store = getattr(self, "_store", None)
+                if store is not None and hasattr(store, "async_load"):
+                    persisted = await store.async_load()
+                    if not isinstance(persisted, dict) or persisted.get("air_advice") != expected:
+                        raise OSError("Air advice settings storage write was not confirmed")
+            except Exception:
+                if had:
+                    self._data["air_advice"] = previous
+                else:
+                    self._data.pop("air_advice", None)
+                # Another save in the meantime may have written the new ones.
+                with suppress(Exception):
+                    await self.async_save()
+                raise
+            finally:
+                self._air_confirmed = None
+            return self.get_air_settings()
 
     def get_air_runtime(self) -> dict[str, Any]:
         """Return what the air advice remembers between restarts."""

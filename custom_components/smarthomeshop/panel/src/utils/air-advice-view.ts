@@ -503,8 +503,8 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
       // A home followed for less than a day says how many hours it knows.
       const hours = advice.day_hours;
       return hours != null && hours < 24
-        ? ['Over the past {hours} hours the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.', { hours, value: Math.round(surface) }]
-        : ['Over the past day the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.', { value: Math.round(surface) }];
+        ? ['Over the past {hours} hours the estimated humidity near the coldest wall was about {value}%. If it stays that high, mould can grow.', { hours, value: Math.round(surface) }]
+        : ['Over the past day the estimated humidity near the coldest wall was about {value}%. If it stays that high, mould can grow.', { value: Math.round(surface) }];
     }
     case 'cooling':
       if (advice.temperature == null) return null;

@@ -198,7 +198,7 @@ test('the reason is only given with advice it explains', () => {
   assert.deepEqual(airReason(advice({ reason: 'humidity', humidity: 71.6 })), ['Humidity is {value}%.', { value: 72 }]);
   assert.deepEqual(
     airReason(advice({ reason: 'mould', surface_humidity: 84 })),
-    ['Over the past day the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.', { value: 84 }],
+    ['Over the past day the estimated humidity near the coldest wall was about {value}%. If it stays that high, mould can grow.', { value: 84 }],
   );
   // The risk is judged on the day average, so that is the number given.
   assert.deepEqual(
@@ -639,10 +639,10 @@ test('a high mould risk while the room is dry says where it comes from', () => {
 test('the mould reason says how many hours it is based on until a day is known', () => {
   assert.deepEqual(
     airReason(advice({ reason: 'mould', surface_humidity_day: 83.6, day_hours: 9 })),
-    ['Over the past {hours} hours the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.', { hours: 9, value: 84 }],
+    ['Over the past {hours} hours the estimated humidity near the coldest wall was about {value}%. If it stays that high, mould can grow.', { hours: 9, value: 84 }],
   );
   assert.equal(airReason(advice({ reason: 'mould', surface_humidity_day: 83.6, day_hours: 24 }))[0],
-    'Over the past day the humidity at the coldest wall was about {value}%. If it stays that high, mould can grow.');
+    'Over the past day the estimated humidity near the coldest wall was about {value}%. If it stays that high, mould can grow.');
 });
 
 test('a room without measurements asks only an administrator to check its sensors', () => {
@@ -678,7 +678,7 @@ test('a pause does not hide the hint to air once it is cooler outside', () => {
 test('the humidity help names the level at which a room asks for air', () => {
   // The humidity score reaches the action need this many points above the setting.
   const source = readFileSync(new URL('../../air_advice.py', import.meta.url), 'utf8');
-  const anchors = source.match(/settings\.humidity_target,\s*settings\.humidity_target \+ (\d+),/);
+  const anchors = source.match(/need_score\(humidity, target, target \+ (\d+), target \+ \d+\)/);
   assert.ok(anchors, 'humidity anchors not found');
   assert.equal(Number(anchors[1]), HUMIDITY_REQUEST_POINTS);
 });

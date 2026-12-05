@@ -429,11 +429,19 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return now - seen < timedelta(minutes=HEATING_HOLD_MINUTES)
 
     def _outdoor_mean(self, temperature: float | None, now: datetime) -> float | None:
-        """Return the outdoor temperature averaged over about a day."""
+        """Return the outdoor temperature averaged over about a day.
+
+        Until there is a day of readings it is the plain average of the
+        readings there are, each weighed by the minutes it stands for, so a
+        first cold night reading does not count for a whole day.
+        """
         home = self._runtime.get(HOME_KEY)
         if not isinstance(home, dict):
             home = self._runtime[HOME_KEY] = {}
         mean = _number(home.get("outdoor_mean"))
+        # The minutes of readings in the average; an average kept from before
+        # this was counted already covered a day.
+        span = _number(home.get("outdoor_mean_span"))
         try:
             previous = datetime.fromisoformat(str(home.get("outdoor_mean_at")))
         except ValueError:
@@ -445,14 +453,22 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if temperature is None:
             return None if stale else mean
         if mean is None or stale:
-            mean = temperature
+            mean, span = temperature, 0.0
         else:
             minutes = max(0.0, (now - previous).total_seconds() / 60)
-            mean += (temperature - mean) * (1 - math.exp(-minutes / OUTDOOR_MEAN_MINUTES))
+            if span is None:
+                span = float(OUTDOOR_MEAN_MINUTES)
+            if span < OUTDOOR_MEAN_MINUTES:
+                if span + minutes > 0:
+                    mean += (temperature - mean) * minutes / (span + minutes)
+            else:
+                mean += (temperature - mean) * (1 - math.exp(-minutes / OUTDOOR_MEAN_MINUTES))
+            span = min(span + minutes, float(OUTDOOR_MEAN_MINUTES))
         # Full precision: a step of one minute moves a day long average by
         # less than a rounding step, so a rounded value would never change.
         home["outdoor_mean"] = mean
         home["outdoor_mean_at"] = now.isoformat()
+        home["outdoor_mean_span"] = span
         return mean
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
@@ -659,6 +675,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return
         if isinstance(self._sending, asyncio.Task) and not self._sending.done():
             return
+        self._withdraw_answered(data, settings)
         self._sending = self.hass.async_create_task(
             self._send_notifications(data, speakers, settings, now)
         )
@@ -760,6 +777,24 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if any(results):
             await self.store.async_set_air_runtime(self._runtime, immediate=True)
 
+    def _withdraw_answered(
+        self, data: dict[str, dict[str, Any]], settings: dict[str, Any]
+    ) -> None:
+        """Take a message to air off the phones once no room it asked for still asks.
+
+        For example when the CO2 went down slowly with a door open, so no
+        airing was recognised. A message about an airing going on stays, and
+        so does the cooldown: a new request soon after waits for it as usual.
+        """
+        for room_id, state in self._runtime.items():
+            notified = state.get("notified") if isinstance(state, dict) else None
+            if not isinstance(notified, dict) or notified.get("showing") != "recommend":
+                continue
+            asked = [room_id, *(notified.get("also_for") or [])]
+            if any((data.get(other) or {}).get("recommended") for other in asked):
+                continue
+            self._clear_notification(room_id, settings)
+
     def _remember(
         self, room_id: str, state: dict[str, Any] | None, kind: str, value: str
     ) -> None:
@@ -812,6 +847,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if not await self._notify_each("recommend", room, state, settings, now, since):
             return False
         self._remember(room["room_id"], state, "recommend", now.isoformat())
+        # What the phones show now, until it is answered or taken off.
+        self._remember(room["room_id"], state, "showing", "recommend")
         return True
 
     async def _notify_airing(
@@ -839,6 +876,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if not await self._notify_each(kind, room, state, settings, now, str(started)):
             return False
         self._remember(room["room_id"], state, kind, started)
+        self._remember(room["room_id"], state, "showing", kind)
         return True
 
     async def _notify_each(
@@ -996,6 +1034,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         }
 
     def _clear_notification(self, room_id: str, settings: dict[str, Any]) -> None:
+        state = self._runtime.get(room_id)
+        if isinstance(state, dict) and isinstance(state.get("notified"), dict):
+            state["notified"].pop("showing", None)
         if not settings["notify"]["enabled"]:
             return
         for service in mobile_notify_services(self.hass):
@@ -1214,9 +1255,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> list[str]:
         """Keep the advice of rooms quiet for a while; zero hours ends that.
 
-        With ``pressed``, the pause of that room's request: another room of it
-        that was already paused on its own for longer keeps that pause, and
-        stays out of the group, so the request's Resume does not end it.
+        With ``pressed``, the pause of that room's request: a room of it that
+        was already paused on its own for longer keeps that pause, also the
+        pressed room itself, and stays out of the group, so the request's
+        Resume does not end it. A room whose pause is set leaves the group it
+        was paused with before, so a Resume there no longer ends its pause.
         """
         now = dt_util.utcnow()
         until = (now + timedelta(hours=hours)).isoformat() if hours > 0 else None
@@ -1229,9 +1272,17 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 own = dt_util.parse_datetime(
                     str((self._runtime.get(room_id) or {}).get("snoozed_until") or "")
                 )
-                if room_id != pressed and own is not None and own > end:
+                if own is not None and own > end:
                     longer.add(room_id)
         group = [room_id for room_id in done if room_id not in longer]
+        for room_id in group:
+            before = (self._runtime.get(room_id) or {}).get("paused_with") or []
+            for partner in before:
+                partner_state = self._runtime.get(partner)
+                if partner not in group and isinstance(partner_state, dict):
+                    partner_state["paused_with"] = [
+                        other for other in partner_state.get("paused_with") or [] if other != room_id
+                    ]
         for room_id in done:
             state = normalise_room_state(self._runtime.get(room_id))
             if room_id not in longer:
@@ -1335,7 +1386,9 @@ def _paused_together(
 ) -> list[str] | None:
     """The rooms paused together with a paused room that are still paused.
 
-    None while the room itself is not paused.
+    Only rooms that still count this room as paused with them: a room that
+    was paused again on its own, or aired, left the group. None while the
+    room itself is not paused.
     """
     state = runtime.get(room_id) or {}
     paused = dt_util.parse_datetime(str(state.get("snoozed_until") or ""))
@@ -1343,7 +1396,10 @@ def _paused_together(
         return None
     together = []
     for other in state.get("paused_with") or []:
-        until = dt_util.parse_datetime(str((runtime.get(other) or {}).get("snoozed_until") or ""))
+        other_state = runtime.get(other) or {}
+        if room_id not in (other_state.get("paused_with") or []):
+            continue
+        until = dt_util.parse_datetime(str(other_state.get("snoozed_until") or ""))
         if until and until > now:
             together.append(str(other))
     return together
