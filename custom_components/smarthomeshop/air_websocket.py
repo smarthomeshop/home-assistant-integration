@@ -323,10 +323,26 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
+def _card_rooms(coordinator: AirAdviceCoordinator, msg: dict[str, Any]) -> list[str]:
+    """The rooms a button on a card acts for: the request now, as far as the card named it.
+
+    A room that joined the request after the card was drawn (or was paused
+    with it on another screen) is left alone: the card did not say so. A room
+    that left it since is not acted for either.
+    """
+    rooms = coordinator.asked_with(msg["room_id"])
+    if "room_ids" not in msg:
+        return rooms
+    named = {msg["room_id"], *msg["room_ids"]}
+    return [room_id for room_id in rooms if room_id in named]
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "smarthomeshop/air/mark_aired",
         vol.Required("room_id"): str,
+        # The other rooms the card said its buttons count for.
+        vol.Optional("room_ids"): [str],
     }
 )
 @websocket_api.async_response
@@ -343,7 +359,7 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     try:
         # For every room the request asked to air with it.
-        done = await coordinator.async_mark_aired(coordinator.asked_with(msg["room_id"]))
+        done = await coordinator.async_mark_aired(_card_rooms(coordinator, msg))
     except WindowStillOpen:
         # The window is still open: that airing counts by itself once it closes.
         connection.send_error(msg["id"], "window_open", "The window is still open")
@@ -391,6 +407,8 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         # For this room alone, not for the request it is in: the own
         # reminders of a room whose window a request needs.
         vol.Optional("alone", default=False): bool,
+        # The other rooms the card said its buttons count for.
+        vol.Optional("room_ids"): [str],
     }
 )
 @websocket_api.async_response
@@ -405,7 +423,7 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     # A pause is for every room the request asked to air with it.
     room_ids = (
-        ([msg["room_id"]] if msg.get("alone") else coordinator.asked_with(msg["room_id"]))
+        ([msg["room_id"]] if msg.get("alone") else _card_rooms(coordinator, msg))
         if msg.get("room_id")
         else None
     )

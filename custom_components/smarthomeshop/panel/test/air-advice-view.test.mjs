@@ -932,11 +932,21 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("${contactMode === 'auto' && !noWay ? html`"));
   // Try again shows it is busy and keeps the focus.
   assert.ok(source.includes('@state() private _loading = false;'));
-  assert.ok(source.includes("data-air-retry aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load(true)}>${this._loading ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
+  assert.ok(source.includes("data-air-retry aria-disabled=${this._retrying ? 'true' : 'false'} @click=${() => !this._retrying && this._load(true)}>${this._retrying ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
+  // The refresh behind the note leaves the button as it is; a press while
+  // it is under way waits for that answer.
+  assert.ok(source.includes("if (retry && !this._overview) this._retrying = true;\n    if (this._loading) return;"));
+  assert.ok(source.includes("else if (this._retrying) {\n        // Read out again, in words of its own."));
+  assert.ok(source.includes("this._loading = false;\n      this._retrying = false;"));
   // A repeated failure is read out again, in its own words; after a retry
   // that works the keyboard goes to the settings button or the heading.
   assert.ok(source.includes('${keyed(this._failures, html`<span>${this._error}</span>`)}'));
-  assert.ok(source.includes("this._error = retried ? this._t('Still could not load the air advice.') : this._t('Could not load the air advice.');"));
+  assert.ok(source.includes("this._error = this._t('Still could not load the air advice.');\n        this._failures += 1;"));
+  // A refresh behind the note that keeps failing changes nothing on screen,
+  // and a load that works again, by Try again or not, moves the keyboard on.
+  assert.ok(source.includes("} else if (!this._error) {"));
+  assert.ok(source.includes("const recovering = !this._overview && Boolean(this._error);"));
+  assert.ok(source.includes("if (recovering) {"));
   assert.ok(source.includes("(this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();"));
   assert.ok(source.includes('<h2 class="section-title" tabindex="-1">'));
   // Turn on and the test message stay focusable while they work.
@@ -944,11 +954,14 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest()}>"));
   assert.ok(source.includes("aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest('all')}>"));
   assert.ok(!source.includes('?disabled=${this._testing}'));
-  assert.ok(source.includes("<div role=\"status\" aria-live=\"polite\">${this._testing ? html`<p class=\"status pending\"><span class=\"spinner\" aria-hidden=\"true\"></span><span>${this._t('Sending...')}</span></p>`"));
+  assert.ok(source.includes("<div role=\"status\" aria-live=\"polite\">${this._testing ? html`<p class=\"status sending\">${this._t('Sending...')}</p>`"))
+  // Card buttons act only for the rooms the card named.
+  assert.ok(source.includes("{ type: 'smarthomeshop/air/mark_aired', room_id: roomId, room_ids: asked }"));
+  assert.ok(source.includes("{ type: 'smarthomeshop/air/snooze', room_id: roomId, hours, room_ids: asked }"));;
   // An empty status region on a card adds no gap.
   assert.ok(source.includes('.room > div[role="status"]:empty { margin-top: -10px; }'));
   // A CO2 sensor that changed is no sensor that stopped.
-  assert.ok(source.includes("Boolean(airing?.sensors_changed?.includes('co2'))"));
+  assert.ok(source.includes("Boolean(airing?.sensors_changed?.length)"));
   // The reminder interval says when a reminder comes sooner.
   assert.ok(source.includes("${this._t('A reminder can come sooner when another room starts to need the same window.')}"));
   // Back to the settings button when the reload takes Check the phones away.

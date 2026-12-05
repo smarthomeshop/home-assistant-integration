@@ -394,6 +394,40 @@ def test_resume_on_a_card_ends_the_pause_of_the_rooms_paused_with_it(hass):
     assert coordinator.calls == [("snooze", ["bathroom", "bedroom"], 0.0)]
 
 
+def test_a_card_acts_only_for_the_rooms_it_named(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    asked = ["bedroom", "bathroom"]
+    # The bathroom joined the request after the bedroom's card was drawn.
+    coordinator.data = {
+        "bedroom": {"state": "air", "recommended": True, "shared": {"minutes": 9, "asked": asked}},
+        "bathroom": {"state": "air", "recommended": True, "shared": {"minutes": 9, "asked": asked}},
+    }
+    visitor = _Connection(admin=False)
+    assert _call(air_websocket.ws_mark_aired, hass, visitor, room_id="bedroom", room_ids=[]).result["changed"] == ["bedroom"]
+    assert _call(air_websocket.ws_snooze_air, hass, visitor, room_id="bedroom", hours=1.0, room_ids=[]).result
+    # A room the card named that is no longer in the request is left alone too.
+    assert _call(air_websocket.ws_mark_aired, hass, visitor, room_id="bathroom", room_ids=["bedroom", "attic"]).result
+    assert coordinator.calls == [
+        ("aired", ["bedroom"]),
+        ("snooze", ["bedroom"], 1.0),
+        ("aired", ["bathroom", "bedroom"]),
+    ]
+
+
+def test_resume_on_a_card_leaves_a_room_paused_with_it_on_another_screen(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    # The card showed the bathroom paused alone; on another screen the
+    # bedroom was paused with it since.
+    coordinator._runtime = {
+        "bedroom": {"snoozed_until": until, "paused_with": ["bathroom"]},
+        "bathroom": {"snoozed_until": until, "paused_with": ["bedroom"]},
+    }
+    connection = _call(air_websocket.ws_snooze_air, hass, _Connection(admin=False), room_id="bathroom", hours=0.0, room_ids=[])
+    assert connection.result["changed"] == ["bathroom"]
+    assert coordinator.calls == [("snooze", ["bathroom"], 0.0)]
+
+
 def test_forgetting_what_rooms_learned(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
     assert _call(air_websocket.ws_reset_air_learning, hass, _Connection(), room_id="bedroom").result

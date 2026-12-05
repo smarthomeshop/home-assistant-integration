@@ -229,6 +229,8 @@ export class AirAdviceSection extends LitElement {
   @state() private _loading = false;
   /** First loads that failed: a new failure is read out again. */
   @state() private _failures = 0;
+  // Try again was pressed and its answer is not in yet.
+  @state() private _retrying = false;
 
   static styles = css`
     :host { display: block; --shs-primary: #4361ee; }
@@ -446,11 +448,13 @@ export class AirAdviceSection extends LitElement {
       .progress > span { forced-color-adjust: none; background: Highlight; }
       /* Badges, chips and notices keep their outline; the mould chip looks like a button. */
       .badge, .chip, .status, .tag { border: 1px solid CanvasText; }
+      .test-row .status.sending { border: none; }
       .chip-toggle { border: 1px solid ButtonText; }
     }
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
     .test-row .status { flex: 1 1 220px; margin: 0; }
+    .test-row .status.sending { background: none; padding: 0; color: var(--secondary-text-color); }
     .status.failed-phones { margin-top: 16px; }
     .status.failed-phones:focus { outline: none; }
     .status.failed-phones:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; }
@@ -573,10 +577,15 @@ export class AirAdviceSection extends LitElement {
     });
 
   private async _load(retry = false): Promise<void> {
-    if (this._unsupported || this._loading || !this.hass) return;
+    if (this._unsupported || !this.hass) return;
+    // Try again while the refresh behind it is under way: that answer counts
+    // for the press, and only a press makes the button show it is busy.
+    if (retry && !this._overview) this._retrying = true;
+    if (this._loading) return;
     this._loading = true;
-    // Try again on the first load: its note goes once the advice is there.
-    const retried = retry && !this._overview;
+    // The first load failed before: once it works, from Try again or from
+    // the next refresh, that note and its button are gone.
+    const recovering = !this._overview && Boolean(this._error);
     try {
       const overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
       const spot = this._focusSpot();
@@ -585,7 +594,7 @@ export class AirAdviceSection extends LitElement {
       this._error = '';
       this._pruneNotices();
       this._keepFocus(spot);
-      if (retried) {
+      if (recovering) {
         // Try again is gone with its note: the keyboard goes to the settings
         // button, or to the heading for those who cannot open the settings.
         void this.updateComplete.then(() => {
@@ -595,12 +604,18 @@ export class AirAdviceSection extends LitElement {
     } catch (error: any) {
       if (error?.code === 'unknown_command') this._unsupported = true;
       else if (this._overview) this._error = this._t('Could not refresh the air advice.');
-      else {
-        this._error = retried ? this._t('Still could not load the air advice.') : this._t('Could not load the air advice.');
+      else if (this._retrying) {
+        // Read out again, in words of its own.
+        this._error = this._t('Still could not load the air advice.');
         this._failures += 1;
+      } else if (!this._error) {
+        // The refresh behind it that keeps failing changes nothing on
+        // screen, so a screen reader does not hear it every 20 seconds.
+        this._error = this._t('Could not load the air advice.');
       }
     } finally {
       this._loading = false;
+      this._retrying = false;
     }
   }
 
@@ -829,7 +844,9 @@ export class AirAdviceSection extends LitElement {
 
   private _markAired(roomId: string): void {
     const asked = this._actionRoomIds(roomId);
-    void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId }, overview => {
+    // The rooms the card named go along: a room that joined the request
+    // since is left alone, as the card did not say so.
+    void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId, room_ids: asked }, overview => {
       const room = overview.rooms.find(item => item.room_id === roomId);
       const asks = (item: AirRoom | undefined) => item?.advice?.state === 'air' || item?.advice?.state === 'air_briefly';
       // Only the rooms that were recorded: one with its window open is not.
@@ -880,7 +897,7 @@ export class AirAdviceSection extends LitElement {
   /** Pause, or with zero hours resume, the reminders of a room and the rooms paused or asked with it. */
   private _pause(roomId: string, hours: number): void {
     const asked = this._actionRoomIds(roomId);
-    void this._act(`snooze:${roomId}`, { type: 'smarthomeshop/air/snooze', room_id: roomId, hours }, overview => {
+    void this._act(`snooze:${roomId}`, { type: 'smarthomeshop/air/snooze', room_id: roomId, hours, room_ids: asked }, overview => {
       const rooms = this._roomsDone(overview, roomId, asked);
       if (hours > 0) {
         return rooms.length ? this._t('Reminders paused for {rooms}.', { rooms: this._list(rooms) }) : this._t('Reminders paused.');
@@ -1382,7 +1399,7 @@ export class AirAdviceSection extends LitElement {
           <div class="note stale" role="alert">
             <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
             ${keyed(this._failures, html`<span>${this._error}</span>`)}
-            <button class="btn" type="button" data-air-retry aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load(true)}>${this._loading ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Try again')}</button>
+            <button class="btn" type="button" data-air-retry aria-disabled=${this._retrying ? 'true' : 'false'} @click=${() => !this._retrying && this._load(true)}>${this._retrying ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Try again')}</button>
           </div>
         </section>
       ` : nothing;
@@ -1536,7 +1553,7 @@ export class AirAdviceSection extends LitElement {
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
     const through = !room.plan.has_window && room.plan.via_names.length ? this._list(room.plan.via_names) : '';
-    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null, Boolean(airing?.sensors_changed?.includes('co2'))));
+    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null, Boolean(airing?.sensors_changed?.length)));
     // No window in the floor plan and no way to one: the advice guesses one.
     const assumed = room.plan.route_source === 'assumed' && !airing;
     const said = this._notices[room.room_id];
@@ -2039,7 +2056,7 @@ export class AirAdviceSection extends LitElement {
                   <button class="btn test-send" type="button" aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest()}>
                     ${this._testing ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:cellphone-message"></ha-icon>`}${this._t('Send a test message')}
                   </button>
-                  <div role="status" aria-live="polite">${this._testing ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${this._t('Sending...')}</span></p>` : this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : this._testResult.info ? 'info' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : this._testResult.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
+                  <div role="status" aria-live="polite">${this._testing ? html`<p class="status sending">${this._t('Sending...')}</p>` : this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : this._testResult.info ? 'info' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : this._testResult.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
                   ${this._testResult?.everyPhone ? html`
                     <button class="btn" type="button" aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest('all')}>
                       <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._t('Send to every phone instead')}

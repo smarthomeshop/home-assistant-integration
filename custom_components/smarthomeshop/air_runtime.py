@@ -58,6 +58,9 @@ ACTION_SNOOZE = "SHS_AIR_SNOOZE_"
 # Between the room and the request in the action of a button: the buttons of
 # a message act for the rooms that message asked for.
 ACTION_REQUEST = "~"
+# At the end of the action of a button: when its message was sent, in seconds
+# since 1970, so each message tells itself apart from a later one.
+ACTION_SENT = "~t"
 # The requests of a room whose buttons still act: a phone that missed a newer
 # message may show an older one for a while.
 REQUESTS_KEPT = 8
@@ -1094,8 +1097,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         grew = bool(set(room.get("asked_ids") or []) - set(notified.get("also_for") or []))
         if last is not None and now - last < cooldown and not grew:
             if self._missed(state, "recommend", since):
-                # Sent, but not every phone took it: try those again.
-                await self._notify_each("recommend", room, state, settings, now, since)
+                # Sent, but not every phone took it: try those again, with
+                # the buttons of the same message.
+                await self._notify_each("recommend", room, state, settings, now, since, sent_at=last)
             return False
         if last is not None and self._missed(state, "recommend", since):
             # A reminder after the cooldown goes to every phone again.
@@ -1143,6 +1147,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         settings: dict[str, Any],
         now: datetime,
         message_of: str,
+        sent_at: datetime | None = None,
     ) -> bool:
         """Send a message to the phones; True once it is sent.
 
@@ -1152,11 +1157,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         that got it do not get it twice. When no phone takes it at all, it
         counts as sent after the last try, so a phone that keeps failing does
         not get a message every minute. `message_of` tells this message apart
-        from an earlier one of its kind.
+        from an earlier one of its kind; `sent_at` is when it was first sent,
+        for a phone it is tried again on.
         """
         missed = self._missed(state, kind, message_of)
         got: list[str] = list(missed.get("to") or []) if missed else []
-        outcome = await self._deliver(kind, room, settings, now, skip=set(got))
+        outcome = await self._deliver(kind, room, settings, now, skip=set(got), sent_at=sent_at)
         if outcome is None:
             return False
         if kind == "recommend":
@@ -1229,6 +1235,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         settings: dict[str, Any],
         now: datetime,
         skip: set[str] | None = None,
+        sent_at: datetime | None = None,
     ) -> tuple[list[str], list[str]] | None:
         """Send one notification to the phones not in `skip`.
 
@@ -1259,7 +1266,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             done, snooze = action_titles(language)
             # The buttons name the request of this message: a copy a phone
             # still shows acts for the rooms it named, not for a later request.
-            request = f"{ACTION_REQUEST}{_request_key(room.get('asked_ids') or [])}"
+            # They also carry when the message was sent: Aired on a copy
+            # counts once, also after a newer message of the same rooms.
+            request = (
+                f"{ACTION_REQUEST}{_request_key(room.get('asked_ids') or [])}"
+                f"{ACTION_SENT}{int((sent_at or now).timestamp())}"
+            )
             details["actions"] = [
                 {"action": f"{ACTION_DONE}{room['room_id']}{request}", "title": done},
                 {"action": f"{ACTION_SNOOZE}{room['room_id']}{request}", "title": snooze},
@@ -1347,13 +1359,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     def _notification_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
         if action.startswith(ACTION_DONE):
-            room_id, request = _split_action(action[len(ACTION_DONE):])
+            rest, sent = _split_sent(action[len(ACTION_DONE):])
+            room_id, request = _split_action(rest)
             # An old message of a room whose advice was turned off since acts
             # for no room, as its card would not.
             if self.has_advice(room_id):
-                self.hass.async_create_task(self._mark_from_phone(room_id, request))
+                self.hass.async_create_task(self._mark_from_phone(room_id, request, sent))
         elif action.startswith(ACTION_SNOOZE):
-            room_id, request = _split_action(action[len(ACTION_SNOOZE):])
+            room_id, request = _split_action(_split_sent(action[len(ACTION_SNOOZE):])[0])
             # The pause is for everything the message asked, like Aired.
             if self.has_advice(room_id):
                 self.hass.async_create_task(
@@ -1379,14 +1392,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 others = []
         return [room_id, *(str(other) for other in others if other != room_id)]
 
-    def _aired_since_message(self, room_id: str, message_of: str) -> bool:
-        """Whether a room was aired since the last message of `message_of` was sent."""
-        sent = ((self._runtime.get(message_of) or {}).get("notified") or {}).get("recommend")
+    def _aired_since(self, room_id: str, sent: datetime | None) -> bool:
+        """Whether a room was aired since a message was sent."""
         aired = (self._runtime.get(room_id) or {}).get("last_aired")
         try:
-            return datetime.fromisoformat(str(aired)) >= datetime.fromisoformat(str(sent))
+            return sent is not None and datetime.fromisoformat(str(aired)) >= sent
         except (TypeError, ValueError):
             return False
+
+    def _last_message(self, room_id: str) -> datetime | None:
+        """When the last message of a room to air it was sent."""
+        sent = ((self._runtime.get(room_id) or {}).get("notified") or {}).get("recommend")
+        try:
+            return datetime.fromisoformat(str(sent))
+        except (TypeError, ValueError):
+            return None
 
     def has_advice(self, room_id: str) -> bool:
         """Whether the room has air advice: switched on, at home and for the room."""
@@ -1401,17 +1421,22 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """
         return _action_rooms(self.data or {}, self._runtime, room_id, dt_util.utcnow())
 
-    async def _mark_from_phone(self, room_id: str, request: str | None = None) -> None:
+    async def _mark_from_phone(
+        self, room_id: str, request: str | None = None, sent: datetime | None = None
+    ) -> None:
         # The message also asked to keep the doors to these rooms open: they
         # were aired with it. A room aired since the message was sent (from
-        # another phone, on its card, or an airing that ended by itself) is
-        # not counted again: every copy of a message counts once, also after
-        # a restart. This runs before anything is awaited, so a second phone
-        # pressing at the same moment finds the first one done.
+        # another phone, on its card, by an airing that ended by itself, or
+        # before a newer message came) is not counted again: every copy of a
+        # message counts once, also after a restart, as the button carries
+        # when its message was sent. A button from before that goes by the
+        # last message of the room. This runs before anything is awaited, so
+        # a second phone pressing at the same moment finds the first one done.
+        since = sent or self._last_message(room_id)
         rooms = [
             other
             for other in self._spoken_for(room_id, request)
-            if not self._aired_since_message(other, room_id)
+            if not self._aired_since(other, since)
         ]
         if not rooms:
             return
@@ -1786,6 +1811,14 @@ def _action_rooms(
 def _request_key(room_ids: Iterable[str]) -> str:
     """A short name for the rooms of a request: the same rooms, the same name."""
     return f"{zlib.crc32(','.join(sorted({str(room_id) for room_id in room_ids})).encode()):08x}"
+
+
+def _split_sent(rest: str) -> tuple[str, datetime | None]:
+    """The action of a button without the time its message was sent, and that time."""
+    head, found, stamp = rest.rpartition(ACTION_SENT)
+    if not found or not stamp.isdigit():
+        return rest, None
+    return head, dt_util.utc_from_timestamp(int(stamp))
 
 
 def _split_action(rest: str) -> tuple[str, str | None]:

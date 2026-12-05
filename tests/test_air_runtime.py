@@ -825,11 +825,13 @@ def test_a_recommendation_is_sent_once_per_cooldown(monkeypatch):
     assert payload["title"] == "Bedroom: time to air"
     assert payload["message"].startswith("CO2 is at 1500 ppm. Open a window for")
     assert payload["data"]["tag"] == "shs-air-bedroom"
-    # The buttons name the room and the request of this message.
+    # The buttons name the room, the request of this message and when it
+    # was sent.
     request = air_runtime._request_key([])
+    sent = int(datetime.fromisoformat(coordinator._runtime["bedroom"]["notified"]["recommend"]).timestamp())
     assert payload["data"]["actions"] == [
-        {"action": f"{ACTION_DONE}bedroom~{request}", "title": "Aired"},
-        {"action": f"{ACTION_SNOOZE}bedroom~{request}", "title": "Pause 1 hour"},
+        {"action": f"{ACTION_DONE}bedroom~{request}~t{sent}", "title": "Aired"},
+        {"action": f"{ACTION_SNOOZE}bedroom~{request}~t{sent}", "title": "Pause 1 hour"},
     ]
     assert coordinator.store.saved[-1][1] is True
 
@@ -1805,8 +1807,9 @@ def test_aired_on_every_copy_of_a_message_counts_once(monkeypatch):
     _update(coordinator)
     actions = [call[2]["data"]["actions"][0]["action"] for call in coordinator.hass.calls]
     assert len(actions) == 2 and actions[0] == actions[1]
-    room_id, request = air_runtime._split_action(actions[0][len(ACTION_DONE):])
-    assert room_id == "bedroom" and request
+    rest, sent = air_runtime._split_sent(actions[0][len(ACTION_DONE):])
+    room_id, request = air_runtime._split_action(rest)
+    assert room_id == "bedroom" and request and sent == clock[0]
     clock[0] += timedelta(minutes=20)
     # Both phones press Aired on their copy at the same moment.
     pressed: list = []
@@ -1830,14 +1833,14 @@ def test_aired_on_every_copy_of_a_message_counts_once(monkeypatch):
     assert len(finished(coordinator)) == 1
     # A copy still showing, pressed later: nothing more.
     clock[0] += timedelta(minutes=5)
-    asyncio.run(coordinator._mark_from_phone(room_id, request))
+    asyncio.run(coordinator._mark_from_phone(room_id, request, sent))
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
     assert len(finished(coordinator)) == 1
     # Nor after a restart, from what was kept.
     restarted = coordinator_()
     restarted._runtime = json.loads(json.dumps(coordinator._runtime))
     _update(restarted)
-    asyncio.run(restarted._mark_from_phone(room_id, request))
+    asyncio.run(restarted._mark_from_phone(room_id, request, sent))
     assert restarted._runtime["bedroom"]["airings_today"] == 1
     assert finished(restarted) == []
 
@@ -1857,7 +1860,8 @@ def test_aired_after_the_airing_counted_by_itself_adds_nothing(monkeypatch):
     )
     _update(coordinator)
     action = coordinator.hass.calls[0][2]["data"]["actions"][0]["action"]
-    room_id, request = air_runtime._split_action(action[len(ACTION_DONE):])
+    rest, sent = air_runtime._split_sent(action[len(ACTION_DONE):])
+    room_id, request = air_runtime._split_action(rest)
     assert room_id == "bedroom"
     clock[0] += timedelta(minutes=1)
     coordinator.hass.states.set(State("binary_sensor.window", "on"))
@@ -1872,9 +1876,106 @@ def test_aired_after_the_airing_counted_by_itself_adds_nothing(monkeypatch):
     events = len(coordinator.hass.events)
     # The copy still on the phone, pressed after that.
     clock[0] += timedelta(minutes=2)
-    asyncio.run(coordinator._mark_from_phone(room_id, request))
+    asyncio.run(coordinator._mark_from_phone(room_id, request, sent))
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
     assert len(coordinator.hass.events) == events
+
+
+def test_an_older_message_pressed_after_a_newer_one_adds_nothing(monkeypatch):
+    """A counted, B sent for the same rooms, A pressed on a phone that missed B."""
+    clock = [datetime(2026, 1, 10, 9, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def coordinator_():
+        return _coordinator(
+            monkeypatch,
+            [_room("bedroom", windows=[_WINDOW])],
+            settings={"notify": _NOTIFY},
+            snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+            services=["mobile_app_phone"],
+        )
+
+    def aired_action(target):
+        return target.hass.calls[-1][2]["data"]["actions"][0]["action"]
+
+    coordinator = coordinator_()
+    _update(coordinator)
+    first = aired_action(coordinator)
+    clock[0] += timedelta(minutes=10)
+    asyncio.run(coordinator.async_mark_aired(["bedroom"]))
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    # The room asks again after the cooldown: message B, the same rooms.
+    clock[0] += timedelta(hours=3)
+    _update(coordinator)
+    second = aired_action(coordinator)
+    assert second != first
+    assert air_runtime._split_action(air_runtime._split_sent(second[len(ACTION_DONE):])[0]) == (
+        air_runtime._split_action(air_runtime._split_sent(first[len(ACTION_DONE):])[0])
+    )
+
+    def press(target, action):
+        tasks: list = []
+        target.hass.async_create_task = tasks.append
+        target._notification_action(SimpleNamespace(data={"action": action}))
+        for task in tasks:
+            asyncio.run(task)
+
+    clock[0] += timedelta(minutes=5)
+    # A, pressed now, was answered before B came: nothing more.
+    press(coordinator, first)
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    # B was not answered yet: it counts, once.
+    press(coordinator, second)
+    assert coordinator._runtime["bedroom"]["airings_today"] == 2
+    press(coordinator, second)
+    press(coordinator, first)
+    assert coordinator._runtime["bedroom"]["airings_today"] == 2
+    # Nor after a restart: the buttons carry when their message was sent.
+    restarted = coordinator_()
+    restarted._runtime = json.loads(json.dumps(coordinator._runtime))
+    press(restarted, first)
+    press(restarted, second)
+    assert restarted._runtime["bedroom"]["airings_today"] == 2
+
+
+def test_an_older_message_counts_only_the_rooms_not_aired_since_it(monkeypatch):
+    """Its rooms differ from the newer message: each goes by when the old one was sent."""
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW]), _room("bathroom", 9000)],
+        snapshots={"bedroom": _snapshot(), "bathroom": _snapshot()},
+    )
+    sent = datetime(2026, 1, 10, 9, 0, tzinfo=UTC)
+    older = air_runtime._request_key(["bedroom", "bathroom"])
+    newer = air_runtime._request_key(["bedroom", "bathroom", "hall"])
+    coordinator._runtime = {
+        "bedroom": {
+            "last_aired": (sent + timedelta(minutes=10)).isoformat(),
+            "notified": {
+                "recommend": (sent + timedelta(hours=3)).isoformat(),
+                "requests": {older: ["bathroom"], newer: ["bathroom", "hall"]},
+            },
+        },
+        "bathroom": {"last_aired": (sent - timedelta(hours=1)).isoformat()},
+        "hall": {"last_aired": None},
+    }
+    marked: list = []
+
+    async def mark(rooms):
+        marked.append(rooms)
+        return rooms
+
+    coordinator.async_mark_aired = mark
+    # The bedroom was aired since the older message, the bathroom was not,
+    # and the hall was never named by it.
+    asyncio.run(coordinator._mark_from_phone("bedroom", older, sent))
+    assert marked == [["bathroom"]]
+    # A button from before buttons carried their time goes by the last message.
+    asyncio.run(coordinator._mark_from_phone("bedroom", older))
+    assert marked == [["bathroom"], ["bedroom", "bathroom"]]
+    assert air_runtime._split_sent("bedroom~1a2b3c4d~t1768035600") == ("bedroom~1a2b3c4d", sent)
+    assert air_runtime._split_sent("bedroom~1a2b3c4d") == ("bedroom~1a2b3c4d", None)
 
 
 def test_phones_are_named_as_in_the_app():

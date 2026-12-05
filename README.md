@@ -495,7 +495,9 @@ Who gets them, and when:
   requests of a room are kept; on a message older than that, the buttons act
   for the room in its title alone. **Aired** counts once per message: pressed
   on a second phone, again later, or after the room was marked as aired on its
-  card or its airing ended by itself, it adds nothing.
+  card or its airing ended by itself, it adds nothing. Pressed on an older
+  message after a newer one, it counts only for the rooms not aired since the
+  older message was sent.
 - **Taken off the phones.** When the advice of a room is turned off, its
   message is taken off the phones, and the buttons of a copy that is left do
   nothing. When you switch **Send notifications** off, the messages still on
@@ -542,20 +544,21 @@ join the same request too:
   In Live Home it says to open the window for those rooms.
 - **For all of them.** **Aired** and **Pause 1 hour** on any message of the
   request, **Mark as aired** and **Pause reminders** on the card of any room
-  in it (including the room whose window the request needs), and the **Mark
-  as aired** button entity of such a room, count for every room in it: the
-  rooms that ask and the room whose window they need. The card says which
-  rooms, and a message names the rooms its buttons count for that it does not
-  name already, also the room whose window it needs. While one of them is
-  busy, the card you pressed says what is being done, for example "Recording
-  the airing for Bijkeuken, Gastentoilet, and Gastenkamer...", and the other
-  cards of the request wait and say which card they wait for. After a tap the
-  card says which rooms were recorded or paused, and which of them still need
-  fresh air when their sensors still ask, or that they are still too warm
-  when they only ask to cool down. When the advice of the room was turned off
-  in the meantime, it says so, for example "Air advice was turned off for
-  Bedroom." Rooms paused together resume together, and the room whose window
-  they need shows **Paused** with them.
+  in it (including the room whose window the request needs), and the **Mark as
+  aired** button entity of such a room, count for every room in it: the rooms
+  that ask and the room whose window they need. The card says which rooms, and
+  its buttons act only for those: a room that joined the request since the
+  card was shown is left alone. A message names the rooms its buttons count
+  for that it does not name already, also the room whose window it needs.
+  While one of them is busy, the card you pressed says what is being done, for
+  example "Recording the airing for Bijkeuken, Gastentoilet, and
+  Gastenkamer...", and the other cards of the request wait and say which card
+  they wait for. After a tap the card says which rooms were recorded or
+  paused, and which of them still need fresh air when their sensors still ask,
+  or that they are still too warm when they only ask to cool down. When the
+  advice of the room was turned off in the meantime, it says so, for example
+  "Air advice was turned off for Bedroom." Rooms paused together resume
+  together, and the room whose window they need shows **Paused** with them.
 - **A window room paused on its own.** A room with a window that was paused
   on its own still shows **Window needed** when a room behind it asks, also
   when it asks for air itself, as that room's request is not paused, and says
