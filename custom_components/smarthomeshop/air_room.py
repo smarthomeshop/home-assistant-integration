@@ -60,8 +60,19 @@ DETECT_PAUSE_MINUTES = 20.0
 WARM_UP_MINUTES = 20.0
 # Warm again: back within this many degrees of where the airing started.
 WARM_UP_MARGIN = 0.5
+# Closed to keep the warmth in, the window stays closed at least this long,
+# also when the room did not cool: it is not asked to open right after it was
+# asked to close.
+WARM_UP_SHORTEST_MINUTES = 10.0
 # How long a room's cooling still counts against the next airing.
 WARM_UP_MEMORY_MINUTES = 180.0
+# What a room can measure. A reading outside this (a sensor starting up or
+# failing) is a fault, not the air of the room.
+PLAUSIBLE: dict[str, tuple[float, float]] = {
+    "temperature": (-30.0, 60.0),
+    "humidity": (1.0, 100.0),
+    "co2": (250.0, 40000.0),
+}
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
 # Readings further apart than this count as a gap: the time in between is not
@@ -282,6 +293,11 @@ def step_room(
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
     _roll_day(state, local_date)
+    # A reading no room can have counts as missed: it does not end an airing
+    # and is not learned from, and the last real reading stands in for it.
+    temperature = plausible("temperature", temperature)
+    humidity = plausible("humidity", humidity)
+    co2 = plausible("co2", co2)
     # Noticing an airing looks at what was measured, gaps included: a held
     # reading would look like a room that stopped cooling.
     measured_temperature, measured_humidity = temperature, humidity
@@ -922,6 +938,7 @@ def _finish(
                 baseline = max(baseline, previous["temperature"])
         state["warm_up"] = {
             "until": (now + timedelta(minutes=WARM_UP_MINUTES)).isoformat(),
+            "after": (now + timedelta(minutes=WARM_UP_SHORTEST_MINUTES)).isoformat(),
             "forget": (now + timedelta(minutes=WARM_UP_MEMORY_MINUTES)).isoformat(),
             "temperature": baseline,
         }
@@ -966,6 +983,12 @@ def _warm_up(
     )
     # Without a temperature at the start it waits until `until` is over.
     warm = _is_number(start) and temperature is not None and cooled <= WARM_UP_MARGIN
+    shortest = _parse(record.get("after"))
+    if warm and shortest is not None and shortest > now and (forget is None or forget > now):
+        # Warm already, but closed for a little while first; a room aired
+        # through it waits as long.
+        record["until"] = shortest.isoformat()
+        return shortest, cooled
     if warm or forget is None or forget <= now:
         state["warm_up"] = None
         return None, 0.0
@@ -1023,6 +1046,14 @@ def _day_humidity(
         observed = min(DAY_HUMIDITY_MINUTES, observed + step)
     state["day_humidity"] = {"value": value, "at": now.isoformat(), "observed": round(observed, 2)}
     return value, observed / 60
+
+
+def plausible(metric: str, value: float | None) -> float | None:
+    """Return the reading, or None when no room can measure it."""
+    if value is None:
+        return None
+    low, high = PLAUSIBLE[metric]
+    return value if low <= value <= high else None
 
 
 def _hold_reading(

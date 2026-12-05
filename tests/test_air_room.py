@@ -637,8 +637,11 @@ def test_after_a_cut_short_airing_the_room_warms_up_first():
     assert room.result["recommended"] is False
     assert 1 <= room.result["warm_up_minutes"] <= 20
     assert room.result["next_airing"] is not None
-    # Warm again within half a degree: ask again right away.
+    # Warm again within half a degree, but the window stays closed for at
+    # least 10 minutes; then it asks again.
     room.step(5, temperature=19.6)
+    assert room.result["state"] == "warming_up"
+    room.step(5)
     assert room.result["state"] == "air"
     assert room.result["recommended"] is True
     assert room.state["warm_up"] is None
@@ -684,8 +687,12 @@ def test_an_airing_closed_after_a_long_time_waits_to_warm_up():
     room.step(window_open=False)
     assert room.result["state"] == "warming_up"
     assert room.result["recommended"] is False
-    # Warm again: it asks for the air that is still stuffy.
+    # Warm again, but the window stays closed for at least 10 minutes.
     room.step(5, temperature=19.8)
+    assert room.result["state"] == "warming_up"
+    assert room.result["warm_up_minutes"] == 5
+    # Then it asks for the air that is still stuffy.
+    room.step(5)
     assert room.result["state"] == "air"
     # Without a temperature it waits the usual 20 minutes.
     room = Room(co2=2000.0, occupied=True, heating=True, outdoor=MILD, temperature=None)
@@ -696,6 +703,21 @@ def test_an_airing_closed_after_a_long_time_waits_to_warm_up():
     room.step(10)
     assert room.result["state"] == "warming_up"
     room.step(11)
+    assert room.result["state"] == "air"
+
+
+def test_a_room_closed_to_keep_the_warmth_in_is_not_asked_to_open_at_once():
+    # The heating keeps up, so the room did not cool, but the window was
+    # open long: it stays closed a little while before it asks again.
+    room = Room(co2=2000.0, occupied=True, heating=True, outdoor=MILD)
+    room.step()
+    assert _air_until_closed(room, co2=1900.0) == "long"
+    room.step(window_open=False)
+    assert room.result["state"] == "warming_up"
+    assert room.result["warm_up_minutes"] == 10
+    room.step(9)
+    assert room.result["state"] == "warming_up"
+    room.step(1)
     assert room.result["state"] == "air"
 
 
@@ -845,6 +867,25 @@ def test_a_co2_sensor_that_misses_readings_does_not_make_the_room_fresh():
     assert room.result["co2"] > 1300
     assert room.result["recommended"] is True
     assert room.kinds().count("airing_recommended") == 1
+
+
+def test_a_reading_no_room_can_have_counts_as_missed():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    assert room.step(window_open=True) == ["airing_started"]
+    room.step(co2=1300.0)
+    # A sensor that says 0 ppm for a moment does not end the airing: the
+    # last real reading stands in, as for a missed one.
+    assert room.step(co2=0.0) == []
+    assert room.result["state"] == "airing"
+    assert room.result["co2"] == 1300
+    assert room.result["co2_held"] is True
+    # The same for a humidity of 0% and a temperature no room has.
+    room.step(co2=1280.0, humidity=0.0, temperature=-80.0)
+    assert room.result["state"] == "airing"
+    assert room.result["humidity"] == 50.0
+    assert room.result["temperature"] == 20.0
+    assert all(sample.get("co2") != 0.0 for sample in room.samples)
 
 
 def test_the_day_humidity_is_a_plain_mean_until_a_day_is_known():

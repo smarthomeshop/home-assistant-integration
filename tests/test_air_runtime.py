@@ -20,6 +20,7 @@ from custom_components.smarthomeshop.air_runtime import (
     HOME_KEY,
     AirAdviceCoordinator,
     area_window_entities,
+    contact_names,
     find_weather_entity,
     is_heating,
     missing_contacts,
@@ -259,6 +260,47 @@ def test_contacts_home_assistant_no_longer_has_are_named(monkeypatch):
     # While Home Assistant starts, a contact may not have its state yet.
     hass.state = CoreState.starting
     assert missing_contacts(hass, contacts) == []
+
+
+def test_a_disabled_contact_is_named_as_home_assistant_names_it(monkeypatch):
+    hass = _hass()
+    registry = {
+        "binary_sensor.renamed": SimpleNamespace(name="Old window", original_name="Window", has_entity_name=True, device_id="d1"),
+        "binary_sensor.device": SimpleNamespace(name=None, original_name="Window", has_entity_name=True, device_id="d1"),
+        "binary_sensor.plain": SimpleNamespace(name=None, original_name="Hall window", has_entity_name=False, device_id=None),
+    }
+    devices = {"d1": SimpleNamespace(name="Bedroom sensor", name_by_user=None)}
+    monkeypatch.setattr(air_runtime.er, "async_get", lambda _hass: SimpleNamespace(async_get=registry.get))
+    monkeypatch.setattr(air_runtime.dr, "async_get", lambda _hass: SimpleNamespace(async_get=devices.get))
+    # A removed one has no name left: the card shows its ID.
+    contacts = ["binary_sensor.renamed", "binary_sensor.device", "binary_sensor.plain", "binary_sensor.removed"]
+    assert contact_names(hass, contacts) == {
+        "binary_sensor.renamed": "Old window",
+        "binary_sensor.device": "Bedroom sensor Window",
+        "binary_sensor.plain": "Hall window",
+    }
+
+
+def test_the_phones_a_message_could_not_be_sent_to_are_named_until_one_is(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone", "mobile_app_tablet"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "aired_enough",
+        "airing": {"started": "2026-01-10T11:50:00+00:00"},
+    }
+    coordinator.hass.failing = {"mobile_app_tablet"}
+    day = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    asyncio.run(coordinator._notify_airing(room, {}, settings, day))
+    phones = ["mobile_app_phone", "mobile_app_tablet"]
+    assert coordinator.failed_phones(phones) == ["mobile_app_tablet"]
+    # Kept with the home, so over a restart; a phone that is gone is not named.
+    assert coordinator._runtime["_home"]["failed_phones"] == {"mobile_app_tablet": day.isoformat()}
+    assert coordinator.failed_phones(["mobile_app_phone"]) == []
+    # Once a message reaches it, a test message too, it is no longer named.
+    coordinator.hass.failing = set()
+    asyncio.run(coordinator.async_test_notification({"targets": "all"}))
+    assert coordinator.failed_phones(phones) == []
 
 
 def test_a_chosen_weather_entity_that_is_gone_falls_back(monkeypatch):

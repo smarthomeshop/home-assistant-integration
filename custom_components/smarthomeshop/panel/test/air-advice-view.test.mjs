@@ -841,6 +841,16 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes('details.open = true;'));
   assert.ok(source.includes("this._confirmDiscard = false;\n    this._dialogError = '';"));
   assert.ok(source.includes("this._t('Room gone')"));
+  // Tagged only where the rooms can be unticked; with no room to choose, it says why.
+  assert.ok(source.includes('settings.enabled && windowless && goneVia.some('));
+  assert.ok(source.includes('data-via-empty'));
+  // Not judged is not shown with the tick of a room that is fine.
+  assert.ok(source.includes("advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON["));
+  // A gone weather source says what is used, the phones a message missed are
+  // named, and a disabled contact by the name it still has.
+  assert.ok(source.includes('weatherHelp,'));
+  assert.ok(source.includes('overview.failed_phones ?? []'));
+  assert.ok(source.includes('advice?.missing_contact_names?.[entity]'));
   // The warning colour and "untick one" only when a box cannot be ticked.
   assert.ok(source.includes('const blocked = capped && full;'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
@@ -851,6 +861,12 @@ test('what keeps a window from counting as closed, or a room from being aired, i
       'Window contacts of this room are no longer available in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.',
       'The CO2 in this room itself is fine.',
       'Room gone',
+      'This room itself has too few measurements to judge its air.',
+      'This weather source is no longer available. Until you choose another, {name} is used.',
+      'This weather source is no longer available. Choose another so the advice knows the outdoor air.',
+      'Set both to the same time to get messages at any hour.',
+      'The last message could not be sent to {phones}. Send a test message to check.',
+      'No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set a room next to it to have a window that opens.',
       'Open the room settings',
       'An administrator can untick it in the settings.',
       'An administrator can untick them in the settings.',
@@ -921,6 +937,8 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.deepEqual(airWindowOwn(fresh, window), ['The air in this room itself is fine.']);
   // Without a temperature only its CO2 is judged.
   assert.deepEqual(airWindowOwn({ ...fresh, temperature: null }, window), ['The CO2 in this room itself is fine.']);
+  // Too little measured to judge its air: said so, not called fine.
+  assert.deepEqual(airWindowOwn({ ...fresh, available: false, co2: null, humidity: null, temperature: 21 }, window), ['This room itself has too few measurements to judge its air.']);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: 1 }) }), window), ['Open the window here for about 1 minute to air {rooms}.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: null, cooling: true, rooms_cool: true }) }), window), ['Open the window here to cool {rooms}, for as long as it stays cooler outside.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(fresh, { ...window, route_windows: 2 }), ['Open the windows here for about {minutes} minutes to air {rooms}.', { rooms: ['Bijkeuken', 'Gastentoilet'], minutes: 9 }]);

@@ -89,6 +89,8 @@ export interface AirAdvice {
   window_open?: boolean | null;
   /** Contacts of the room that Home Assistant no longer has. */
   missing_contacts?: string[];
+  /** The names Home Assistant still knows for them (a disabled one keeps it). */
+  missing_contact_names?: Record<string, string>;
   airing: AirAiring | null;
   close_reason: 'cooled' | 'long' | 'heat' | 'limit' | 'brief' | 'humid' | null;
   /** A shared window closes for the sake of this other room. */
@@ -709,6 +711,8 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
   const many = (route?.route_windows ?? 1) > 1;
   switch (advice.state) {
     case 'ok':
+      // Too little measured to judge its air: said so, not called fine.
+      if (!advice.available) return ['This room itself has too few measurements to judge its air.'];
       return advice.co2 != null && advice.humidity != null && advice.temperature == null
         ? ['The CO2 in this room itself is fine.']
         : ['The air in this room itself is fine.'];
@@ -739,7 +743,9 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
         ? 'Afterwards, close the windows again: the outdoor air would not dry this room now.'
         : 'Afterwards, close the window again: the outdoor air would not dry this room now.'];
     default:
-      return ['This room itself has no readings right now.'];
+      return [airTooFewReadings(advice)
+        ? 'This room itself has too few measurements to judge its air.'
+        : 'This room itself has no readings right now.'];
   }
 };
 

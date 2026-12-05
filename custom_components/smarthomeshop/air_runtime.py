@@ -297,6 +297,31 @@ def missing_contacts(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
     return [entity_id for entity_id in entity_ids if entity_gone(hass, entity_id)]
 
 
+def contact_names(hass: HomeAssistant, entity_ids: list[str]) -> dict[str, str]:
+    """Return the names Home Assistant still knows for contacts without a state.
+
+    A disabled contact keeps its registry entry and so its name, as Home
+    Assistant would show it; a removed one has none and is shown by its ID.
+    """
+    if not entity_ids:
+        return {}
+    entities = er.async_get(hass)
+    names: dict[str, str] = {}
+    for entity_id in entity_ids:
+        entry = entities.async_get(entity_id)
+        if entry is None:
+            continue
+        name = entry.name or entry.original_name
+        if not entry.name and getattr(entry, "has_entity_name", False) and entry.device_id:
+            device = dr.async_get(hass).async_get(entry.device_id)
+            device_name = device and (device.name_by_user or device.name)
+            if device_name:
+                name = f"{device_name} {name}" if name else device_name
+        if name:
+            names[entity_id] = str(name)
+    return names
+
+
 def mobile_notify_services(hass: HomeAssistant) -> list[str]:
     """Return the notify services of every phone with the companion app."""
     services = hass.services.async_services().get("notify", {})
@@ -413,6 +438,33 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for room_id in [key for key, value in clearing.items() if not isinstance(value, dict)]:
             del clearing[room_id]
         return clearing
+
+    @property
+    def _failed_phones(self) -> dict[str, str]:
+        """Phones the last message could not be sent to, with when; kept over a restart."""
+        home = self._runtime.get(HOME_KEY)
+        if not isinstance(home, dict):
+            home = self._runtime[HOME_KEY] = {}
+        failed = home.get("failed_phones")
+        if not isinstance(failed, dict):
+            failed = home["failed_phones"] = {}
+        return failed
+
+    def _note_phones(self, sent: list[str], failed: list[str], now: datetime) -> None:
+        """Remember the phones a message could not be sent to, until one is."""
+        record = self._failed_phones
+        for service in sent:
+            record.pop(service, None)
+        for service in failed:
+            record[service] = now.isoformat()
+
+    def failed_phones(self, existing: Iterable[str]) -> list[str]:
+        """Return the phones, of those that still exist, that missed their last message.
+
+        The settings name them, so a phone that keeps failing is noticed.
+        """
+        present = set(existing)
+        return sorted(service for service in self._failed_phones if service in present)
 
     async def async_setup(self) -> None:
         """Load what was remembered and start following the rooms."""
@@ -635,7 +687,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     "window_entities": contacts,
                     # Its own contacts that are gone; a room aired through
                     # it shows them on the card of that room.
-                    "missing_contacts": missing_contacts(self.hass, windows[room_id]),
+                    "missing_contacts": (gone := missing_contacts(self.hass, windows[room_id])),
+                    # The name a disabled contact still has.
+                    "missing_contact_names": contact_names(self.hass, gone),
                     "has_window": route.has_window,
                     "via": list(route.via),
                     "via_names": [
@@ -1162,10 +1216,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         sent = await asyncio.gather(
             *(self._send(service, payload) for service in targets)
         )
-        return (
-            [service for service, ok in zip(targets, sent) if ok],
-            [service for service, ok in zip(targets, sent) if not ok],
-        )
+        accepted = [service for service, ok in zip(targets, sent) if ok]
+        failed = [service for service, ok in zip(targets, sent) if not ok]
+        self._note_phones(accepted, failed, now)
+        return accepted, failed
 
     async def _send(self, service: str, payload: dict[str, Any]) -> bool:
         """Send to one phone; False when it failed or took too long."""
@@ -1201,11 +1255,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         results = await asyncio.gather(
             *(self._send(service, payload) for service in targets)
         )
-        return {
-            "sent": [service for service, ok in zip(targets, results) if ok],
-            "failed": [service for service, ok in zip(targets, results) if not ok],
-            "reason": None,
-        }
+        sent = [service for service, ok in zip(targets, results) if ok]
+        failed = [service for service, ok in zip(targets, results) if not ok]
+        self._note_phones(sent, failed, dt_util.utcnow())
+        return {"sent": sent, "failed": failed, "reason": None}
 
     def _clear_notification(self, room_id: str, settings: dict[str, Any]) -> None:
         """Take the message of a room off the phones.

@@ -131,6 +131,10 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
         "rooms": rooms,
         "outdoor": dict(coordinator.outdoor) if coordinator else {},
         "available": bool(coordinator and coordinator.last_update_success),
+        # Phones the last message could not be sent to, for the settings.
+        "failed_phones": coordinator.failed_phones(mobile_notify_services(hass))
+        if coordinator and admin
+        else [],
         "options": {
             "weather_entities": [
                 {"entity_id": state.entity_id, "name": _name(hass, state.entity_id)}

@@ -222,13 +222,14 @@ The details:
 
 - **Does airing help?** The advice compares how much water the air holds
   inside and outside, taking the outdoor air at the room's temperature, as it
-  is once it comes in. Cold winter air is dry even when it rains, so airing
-  dries the room. On a muggy summer day the air outside holds more water than
-  the air inside, and the advice tells you that opening a window does not help.
-  Hot outdoor air shrinks as it cools down inside, so a cubic metre of it
-  then holds more water than it did outside. Air that holds a little less
-  water than the room while it is outside can hold as much once it is in,
-  and then does not count as drying.
+  is once it comes in. Cold winter air can dry a humid room even when it
+  rains, as it holds little water once it is warmed up inside. On a muggy
+  summer day the air outside holds more water than the air inside, and the
+  advice tells you that opening a window does not help. Hot outdoor air
+  shrinks as it cools down inside, so a cubic metre of it then holds more
+  water than it did outside. Air that holds a little less water than the room
+  while it is outside can hold as much once it is in, and then does not count
+  as drying.
 - **Mould risk.** From the temperature inside and outside it estimates how
   damp the air gets against the coldest spot of an outer wall. Mould grows
   where that stays above about 80% for a long time, so the risk, and the
@@ -300,12 +301,13 @@ The details:
 - **Warming up.** When an airing in the heating season stopped to keep the
   warmth in (it was kept short, the room cooled down by the most you allow, or
   the window was open for long), the room warms up first: for about 20
-  minutes, or until it is within half a degree of where it started; a room
-  without a temperature waits the 20 minutes. Then it asks again, with a
-  shorter time as long as the room is still cooler than before. Another short
-  airing in between does not reset where it started. A room without a window
-  waits as well while a room it is aired through warms up, and says which room
-  it waits for.
+  minutes, or until it is within half a degree of where it started, but at
+  least 10 minutes, so it is not asked to open the window right after it was
+  asked to close it; a room without a temperature waits the 20 minutes. Then
+  it asks again, with a shorter time as long as the room is still cooler than
+  before. Another short airing in between does not reset where it started. A
+  room without a window waits as well while a room it is aired through warms
+  up, and says which room it waits for.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due,
@@ -327,40 +329,43 @@ The details:
   reporting offers **Window is closed**; while its contact reports the window
   open again, the airing goes on. A ticked contact that Home Assistant no
   longer has, or that is disabled there, keeps the window from counting as
-  closed, so the room's card names it and links to the settings to untick it.
-  When no update came for 15 minutes during an airing (Home Assistant was off,
-  or the advice was switched off), the airing ends where it was last seen and
-  the room does not learn from it; a window still open starts a new one.
+  closed, so the room's card names it (a disabled one by the name it still
+  has) and links to the settings to untick it. When no update came for 15
+  minutes during an airing (Home Assistant was off, or the advice was switched
+  off), the airing ends where it was last seen and the room does not learn
+  from it; a window still open starts a new one.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
   leave open. When no such room can be found, the advice asks you to choose
   one in the settings; the rooms a door leads to are listed first, and up to
-  six can be ticked. Where there is more to choose from than that, the
-  settings say how many can be ticked, and a save with more is refused instead
-  of cut short. A room, contact or phone you ticked that has since gone stays
-  listed, marked **No longer available**, until you untick it. A room to air
-  through needs a window that opens, drawn in the floor plan or set in its
-  settings. A ticked one without is marked **No window that opens**; a save
-  that ticks such a room waits until it is unticked or given a window that
-  opens. One ticked before (when a window was removed from the floor plan, for
-  example) stays marked but does not hold other changes. Rooms aired through
-  the same window agree on it: one room does not say close while the other
-  still needs fresh air, and a reason to close that is about the window itself
-  (the room got too cold or too warm, or the window has been open long enough
-  in the heating season) counts for both, naming the room it is about. A
-  hallway aired through two rooms closes both windows together.
+  six can be ticked. When no other room has a window that opens yet, the
+  settings say so and how to add one. Where there is more to choose from than
+  that, the settings say how many can be ticked, and a save with more is
+  refused instead of cut short. A room, contact or phone you ticked that has
+  since gone stays listed, marked **No longer available**, until you untick
+  it. A room to air through needs a window that opens, drawn in the floor plan
+  or set in its settings. A ticked one without is marked **No window that
+  opens**; a save that ticks such a room waits until it is unticked or given a
+  window that opens. One ticked before (when a window was removed from the
+  floor plan, for example) stays marked but does not hold other changes. Rooms
+  aired through the same window agree on it: one room does not say close while
+  the other still needs fresh air, and a reason to close that is about the
+  window itself (the room got too cold or too warm, or the window has been
+  open long enough in the heating season) counts for both, naming the room it
+  is about. A hallway aired through two rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. Without an outdoor
   temperature it shows **Air when cooler outside** as a hint: it is no request
   to air, so it sends no message.
-- **Presence counts.** A room in use fills up faster. For a room without a
-  CO2 sensor the advice estimates the stale air from how long somebody has
-  been in the room. When a sensor misses a few readings, its last CO2,
-  temperature or humidity value stands for ten minutes, so a stuffy room does
-  not look fresh for a moment and an airing still ends on the measurements.
-  After that the CO2 estimate carries on.
+- **Presence counts.** A room in use fills up faster. For a room without a CO2
+  sensor the advice estimates the stale air from how long somebody has been in
+  the room. When a sensor misses a few readings, its last CO2, temperature or
+  humidity value stands for ten minutes, so a stuffy room does not look fresh
+  for a moment and an airing still ends on the measurements. A reading no room
+  can have, such as 0 ppm CO2 or 0% humidity, counts as a missed one. After
+  that the CO2 estimate carries on.
 - **Steady advice.** Once a room asks for air it keeps asking for the same
   reason until that is clearly better, so a reading that hovers around the
   limit does not ask again and again: CO2 until it is a little below its
@@ -374,19 +379,19 @@ The details:
 The outdoor air comes from a weather entity, which is found automatically, or
 from your own outdoor temperature and humidity sensors. When a chosen weather
 entity is removed from Home Assistant, the one found automatically fills in
-until you choose another. The advice also keeps an average outdoor temperature
-over about a day, for the heating season and the mould risk. Until it has a
-day of readings, that is the plain average of the readings it has, so one cold
-night reading does not count for a whole day. Through a gap in the outdoor
-readings it keeps that average for up to 12 hours; after that it counts as
-unknown until the readings come back, and then it starts again from them. Open
-the settings with the cog next to **Air advice** on the Dashboard
-(administrators only). A save is only kept once Home Assistant has written it,
-and until then the advice keeps running on the settings it had; when the write
-fails, the settings dialog says so and those settings stay. A save only
-changes the settings you changed in the dialog, so a save from another dialog
-or browser in the meantime keeps its changes; when both change the same
-setting, the last save counts.
+until you choose another, and the settings say which one. The advice also
+keeps an average outdoor temperature over about a day, for the heating season
+and the mould risk. Until it has a day of readings, that is the plain average
+of the readings it has, so one cold night reading does not count for a whole
+day. Through a gap in the outdoor readings it keeps that average for up to 12
+hours; after that it counts as unknown until the readings come back, and then
+it starts again from them. Open the settings with the cog next to **Air
+advice** on the Dashboard (administrators only). A save is only kept once Home
+Assistant has written it, and until then the advice keeps running on the
+settings it had; when the write fails, the settings dialog says so and those
+settings stay. A save only changes the settings you changed in the dialog, so
+a save from another dialog or browser in the meantime keeps its changes; when
+both change the same setting, the last save counts.
 
 ### Notifications
 
@@ -417,31 +422,33 @@ phone gets the messages, and the settings say so. Under **Send a message
 for**, **Aired enough** also covers the **Cool enough**, **Airing time is
 over** and **Check the window** messages, and **Close the window** also covers
 **Time to close the window**; the settings say so too. Quiet hours keep the
-night silent: an **Aired enough**, **Time to close the window** or **Close the
-window** message that falls in them is sent when they end, if it still
-applies. It comes right away only when the window was opened less than an hour
-ago, so a window you just opened is not forgotten. A room does not ask again
-within the time you set, and a room without a way to air it gets no message to
-open a window. A message counts as sent to a phone once Home Assistant has
-handed it to that phone's notify service; whether the phone shows it is up to
-the phone and the app. A phone whose service did not take it is tried again on
-the next two updates, as long as the message still applies. After the third
-try the message counts as sent, so a phone that is switched off does not get a
-new try every minute, and the phones that got it are not sent it twice. The
-buttons of a message act for the rooms that message named: when a phone missed
-a newer message that names more rooms, **Aired** or **Pause** on the older one
-leaves those rooms alone. The rooms of the last eight requests of a room are
-kept; on a message older than that, the buttons act for the room in its title
-alone. When the advice of a room is turned off, its message is taken off the
-phones, and the buttons of a copy that is left do nothing. When you switch
-**Send notifications** off, the messages still on the phones are taken off as
-well, and no new ones are sent. A message is also taken off the phones once it
-is answered: when the airing starts or ends, when it is marked as aired or
-paused, and for a message to air once no room it asked for still asks, for
-example when the air got better without an airing being recognised; the time
-before the room asks again still counts from that message. A phone that did
-not take that is tried again on the next two updates, the same as for sending,
-unless a new message of the room came first.
+night silent (set both times the same to get messages at any hour): an **Aired
+enough**, **Time to close the window** or **Close the window** message that
+falls in them is sent when they end, if it still applies. It comes right away
+only when the window was opened less than an hour ago, so a window you just
+opened is not forgotten. A room does not ask again within the time you set,
+and a room without a way to air it gets no message to open a window. A message
+counts as sent to a phone once Home Assistant has handed it to that phone's
+notify service; whether the phone shows it is up to the phone and the app. A
+phone whose service did not take it is tried again on the next two updates, as
+long as the message still applies. After the third try the message counts as
+sent, so a phone that is switched off does not get a new try every minute, and
+the phones that got it are not sent it twice. The settings name a phone the
+last message could not be sent to, until a message, or a test message, reaches
+it. The buttons of a message act for the rooms that message named: when a
+phone missed a newer message that names more rooms, **Aired** or **Pause** on
+the older one leaves those rooms alone. The rooms of the last eight requests
+of a room are kept; on a message older than that, the buttons act for the room
+in its title alone. When the advice of a room is turned off, its message is
+taken off the phones, and the buttons of a copy that is left do nothing. When
+you switch **Send notifications** off, the messages still on the phones are
+taken off as well, and no new ones are sent. A message is also taken off the
+phones once it is answered: when the airing starts or ends, when it is marked
+as aired or paused, and for a message to air once no room it asked for still
+asks, for example when the air got better without an airing being recognised;
+the time before the room asks again still counts from that message. A phone
+that did not take that is tried again on the next two updates, the same as for
+sending, unless a new message of the room came first.
 
 <details>
 <summary><strong>Rooms that share a window</strong></summary>
@@ -516,45 +523,44 @@ without changing the setting.
 Each room gets these entities on its room device: **Air advice**, **Mould
 risk**, **Last aired**, **Next airing**, **Air exchange time**, the binary
 sensors **Airing recommended** and **Airing**, and a **Mark as aired** button.
-**Air exchange time** is the estimated number of minutes an open window
-needs to replace about two thirds (63%) of the air in the room; after twice
-that time about 86% is replaced. It follows from the window, the size of the
-room, the temperatures inside and out and the wind, corrected by what the
-room learned during earlier airings. It says how quickly the room airs right
-now, not how long to air it.
-**Air advice** shows **Airing time is over** instead of **Aired enough** when
-the clock ended an airing because its sensor stopped reporting, the outdoor
-humidity was unknown, or the room has no readings of its own and followed
-the time of its request, **Cool enough** after airing to cool down, **Check
-the window** (`check_window`) when the temperature of an airing to cool down
-stopped reporting, **Air when cooler outside** for the hint without an
-outdoor temperature, **Wait before airing** for a room without a window
-while a room it is aired through warms up (its `warm_up_rooms` attribute
-names them), and **Window needed** for a room that does not ask itself
-while a request needs its window for the rooms aired through it
-(**Airing recommended** stays off there, as the room
-itself does not ask; a room that asks but whose own reminders are paused
-shows it too). Like the card, it shows **Time to close** when the window
-closes as planned (the planned time or limit is reached, or the outdoor air no
-longer dries the room) and **Close the window** for the other reasons, and
-**Paused** while paused reminders hold back a request; its `close_reason` and
-`snoozed_until` attributes say why and until when. **Air advice** stays
-available as **Window needed** and during an airing, also in a room without
-readings of its own. When the room shares a
-window with other rooms, the `shared_minutes` attribute of **Air advice** and
-**Recommended airing time** holds the time of their one request; the state of
-**Recommended airing time** stays the room's own time. A room that would air
-briefly shows **Air now** when that one request airs it longer.
-These are off at first and you can turn them on in the entity settings:
-**Airing need**, **Recommended airing time**, **Estimated humidity at the
-wall**, **Absolute humidity**, **Dew point**, **Airing time today**,
-**Airings today** and **Outdoor absolute humidity**. **Outdoor absolute
-humidity** is the air as measured outside; the advice compares it with the
-room at the room's temperature.
-When you turn the advice off for the home or a room, these entities stay in
-Home Assistant as unavailable, with the names, entity IDs and sensors you
-turned on, and come back as they were when you turn it on again. They are
-removed when the room is deleted.
+**Air exchange time** is the estimated number of minutes an open window needs
+to replace about two thirds (63%) of the air in the room; after twice that
+time about 86% is replaced. It follows from the window, the size of the room,
+the temperatures inside and out and the wind, corrected by what the room
+learned during earlier airings. It says how quickly the room airs right now,
+not how long to air it. **Air advice** shows **CO2 is fine** (`co2_fine`)
+instead of **Air is fine** for a room with CO2 and a humidity but no
+temperature, **Airing time is over** instead of **Aired enough** when the
+clock ended an airing because its sensor stopped reporting, the outdoor
+humidity was unknown, or the room has no readings of its own and followed the
+time of its request, **Cool enough** after airing to cool down, **Check the
+window** (`check_window`) when the temperature of an airing to cool down
+stopped reporting, **Air when cooler outside** for the hint without an outdoor
+temperature, **Wait before airing** for a room without a window while a room
+it is aired through warms up (its `warm_up_rooms` attribute names them), and
+**Window needed** for a room that does not ask itself while a request needs
+its window for the rooms aired through it (**Airing recommended** stays off
+there, as the room itself does not ask; a room that asks but whose own
+reminders are paused shows it too). Like the card, it shows **Time to close**
+when the window closes as planned (the planned time or limit is reached, or
+the outdoor air no longer dries the room) and **Close the window** for the
+other reasons, and **Paused** while paused reminders hold back a request; its
+`close_reason` and `snoozed_until` attributes say why and until when. **Air
+advice** stays available as **Window needed** and during an airing, also in a
+room without readings of its own. When the room shares a window with other
+rooms, the `shared_minutes` attribute of **Air advice** and **Recommended
+airing time** holds the time of their one request; the state of **Recommended
+airing time** stays the room's own time. A room that would air briefly shows
+**Air now** when that one request airs it longer. These are off at first and
+you can turn them on in the entity settings: **Airing need**, **Recommended
+airing time**, **Estimated humidity at the wall**, **Absolute humidity**,
+**Dew point**, **Airing time today**, **Airings today** and **Outdoor absolute
+humidity**. **Outdoor absolute humidity** is the air as measured outside; the
+advice compares it with the room at the room's temperature. When you turn the
+advice off for the home or a room, these entities stay in Home Assistant as
+unavailable, with the names, entity IDs and sensors you turned on, and come
+back as they were when you turn it on again. They are removed when the room is
+deleted.
 
 Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
 aired (a room whose window contact reports the window open is left out, and

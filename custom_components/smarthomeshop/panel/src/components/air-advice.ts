@@ -105,6 +105,8 @@ interface AirOverview {
   outdoor: { temperature?: number | null; humidity?: number | null; weather_entity?: string | null };
   /** False when the last update of the advice failed: what is shown may be old. */
   available?: boolean;
+  /** Phones the last message could not be sent to (administrators only). */
+  failed_phones?: string[];
   options: {
     weather_entities: AirNamedEntity[];
     detected_weather_entity: string | null;
@@ -432,6 +434,7 @@ export class AirAdviceSection extends LitElement {
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
     .test-row .status { flex: 1 1 220px; margin: 0; }
+    .status.failed-phones { margin-top: 16px; }
     .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; font-size: 13px; }
     .switch-row small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--secondary-text-color); }
     .checks { display: grid; gap: 2px; margin-top: 10px; }
@@ -1246,11 +1249,6 @@ export class AirAdviceSection extends LitElement {
   }
 
   /**
-   * Whether a room has a window that opens, as its settings stand now. Saved
-   * as "from the floor plan", the plan says it; changed back to that without
-   * saving, the opening windows drawn in the plan do.
-   */
-  /**
    * Whether a window opens there, by the rule of the integration: set so in
    * the settings, or drawn in the floor plan when the room follows it. Only
    * such a room can air another one.
@@ -1473,7 +1471,7 @@ export class AirAdviceSection extends LitElement {
           : this._p(airHeadline(advice, room.plan, admin))}</p>
         ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
-        ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
+        ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
@@ -1498,7 +1496,7 @@ export class AirAdviceSection extends LitElement {
         ${mouldNote ? html`<p class="hint"><ha-icon icon="mdi:wall"></ha-icon><span>${mouldNote}</span></p>` : nothing}
         ${missing.length ? html`<p class="hint"><ha-icon icon="mdi:link-variant-off"></ha-icon><span>${this._t(missing.length === 1
           ? 'A window contact of this room is no longer available in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.'
-          : 'Window contacts of this room are no longer available in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.', { contacts: this._list(missing) })} ${admin
+          : 'Window contacts of this room are no longer available in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.', { contacts: this._list(missing.map(entity => advice?.missing_contact_names?.[entity] || entity)) })} ${admin
           ? html`<button class="link" type="button" data-contact-settings aria-describedby="air-room-${room.room_id}" @click=${() => this._openSettings(room.room_id)}>${this._t('Open the room settings')}</button>`
           : this._t(missing.length === 1 ? 'An administrator can untick it in the settings.' : 'An administrator can untick them in the settings.')}</span></p>` : nothing}
         ${advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`
@@ -1692,6 +1690,18 @@ export class AirAdviceSection extends LitElement {
     // No kind of message ticked: none would be sent at all.
     const noKind = !home.notify.recommend && !home.notify.enough && !home.notify.close;
     const detected = options.weather_entities.find(entity => entity.entity_id === options.detected_weather_entity);
+    // A chosen weather source that is gone: what is used until another is chosen.
+    const weatherGone = Boolean(home.outdoor.weather_entity)
+      && !options.weather_entities.some(entity => entity.entity_id === home.outdoor.weather_entity);
+    const usedWeather = overview.outdoor?.weather_entity;
+    const usedName = options.weather_entities.find(entity => entity.entity_id === usedWeather)?.name;
+    const weatherHelp = !weatherGone
+      ? ''
+      : usedName && usedWeather !== home.outdoor.weather_entity
+        ? this._t('This weather source is no longer available. Until you choose another, {name} is used.', { name: usedName })
+        : this._t('This weather source is no longer available. Choose another so the advice knows the outdoor air.');
+    // Phones the last message could not be sent to; a test says more.
+    const failedPhones = (overview.failed_phones ?? []).map(service => this._phone(service));
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
     // A blank or unreadable field keeps the value it had; a value out of
@@ -1781,6 +1791,7 @@ export class AirAdviceSection extends LitElement {
                 detected ? `${this._t('Automatic')} (${detected.name})` : this._t('Automatic'),
                 entityId => this._setHome({ outdoor: { ...home.outdoor, weather_entity: entityId } }),
                 'air-weather',
+                weatherHelp,
               )}
               ${entityPicker(
                 this._t('Outdoor temperature sensor'),
@@ -1902,13 +1913,16 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
                   <input id="air-quiet-end" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
-                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago.')}</small>
+                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago.')} ${this._t('Set both to the same time to get messages at any hour.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>
                   <input id="air-cooldown" type="number" min="15" max="720" step="15" aria-describedby="air-cooldown-help" .value=${String(home.notify.cooldown_minutes)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, cooldown_minutes: number(event, home.notify.cooldown_minutes) } })}>
                   <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })}</small>
                 </div>
+                ${failedPhones.length && !this._testResult ? html`
+                  <p class="status error failed-phones"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message could not be sent to {phones}. Send a test message to check.', { phones: this._list(failedPhones) })}</span></p>
+                ` : nothing}
                 <div class="test-row">
                   <button class="btn test-send" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
                     <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._testing ? this._t('Sending...') : this._t('Send a test message')}
@@ -2011,7 +2025,7 @@ export class AirAdviceSection extends LitElement {
     const viaWith = viaRooms.filter(other => counted(other).length);
     const viaNames = viaWith.flatMap(other => counted(other).map(entityId =>
       (other.advice?.missing_contacts ?? []).includes(entityId)
-        ? `${names.get(entityId) || entityId} (${this._t('no longer available')})`
+        ? `${names.get(entityId) || other.advice?.missing_contact_names?.[entityId] || entityId} (${this._t('no longer available')})`
         : names.get(entityId) || entityId));
     const facts = [
       room.plan.area_m2 != null ? `${this._number(room.plan.area_m2, Number.isInteger(room.plan.area_m2) ? 0 : 1)} m\u00b2` : '',
@@ -2027,7 +2041,7 @@ export class AirAdviceSection extends LitElement {
           ${settings.enabled && room.plan.route_missing ? html`<span class="tag warn">${this._t('No way to air it')}</span>` : nothing}
           ${settings.enabled && room.plan.route_source === 'assumed' ? html`<span class="tag info">${this._t('Window assumed')}</span>` : nothing}
           ${settings.enabled && contactMode === 'chosen' && goneContacts.some(entity => settings.window_entities.includes(entity)) ? html`<span class="tag warn">${this._t('Contact gone')}</span>` : nothing}
-          ${settings.enabled && goneVia.some(other => settings.via_room_ids.includes(other)) ? html`<span class="tag warn">${this._t('Room gone')}</span>` : nothing}
+          ${settings.enabled && windowless && goneVia.some(other => settings.via_room_ids.includes(other)) ? html`<span class="tag warn">${this._t('Room gone')}</span>` : nothing}
           <span class="muted">${settings.enabled ? facts : this._t('Advice off')}</span>
         </summary>
         <div class="room-body">
@@ -2073,6 +2087,12 @@ export class AirAdviceSection extends LitElement {
               ` : nothing}
             </div>
           ` : nothing}
+          ${windowless && !others.length && !goneVia.length ? html`
+            <div class="field choices" data-via-empty>
+              <span class="label">${this._t('Aired through')}</span>
+              <small class="phones-help">${this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set a room next to it to have a window that opens.')}</small>
+            </div>
+          ` : nothing}
           <div class="field">
             <label for="air-contacts-${id}">${this._t('Window contacts')}</label>
             <select id="air-contacts-${id}" aria-describedby="air-contacts-${id}-help" @change=${(event: Event) => this._setRoom(id, { contact_mode: value(event) as AirRoomSettings['contact_mode'] })}>
@@ -2103,7 +2123,7 @@ export class AirAdviceSection extends LitElement {
               ${goneContacts.map(entity => html`
                 <label class="check">
                   <input type="checkbox" .checked=${settings.window_entities.includes(entity)} ?disabled=${contactsFull && !settings.window_entities.includes(entity)} @change=${(event: Event) => this._setRoom(id, { window_entities: toggle(settings.window_entities, entity, checked(event)) })}>
-                  <span><span data-i18n-ignore>${entity}</span> <span class="gone">${this._t('No longer available')}</span></span>
+                  <span><span data-i18n-ignore>${room.advice?.missing_contact_names?.[entity] || entity}</span> <span class="gone">${this._t('No longer available')}</span></span>
                 </label>
               `)}
             </div>
