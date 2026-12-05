@@ -329,25 +329,26 @@ The details:
   reports the window open right now, nothing is recorded and that airing
   counts by itself once the window closes. The **Aired** button on a phone
   then answers with a short message that says so. When an airing was
-  recognised from the measurements, the room offers **Window is closed** and
-  **I did not air** to correct it. A room whose window contact stopped
-  reporting offers **Window is closed**; while its contact reports the window
-  open again, the airing goes on. Both buttons act only on the airing the
-  card shows: when that one ended and a new one began meanwhile, the new one
-  goes on and the card says so. A ticked contact that Home Assistant no
-  longer has, or that is disabled there, keeps the window from counting as
-  closed, so the room's card names it (a disabled one by the name it still
-  has) and links to the settings to untick it. When no update came for 15
-  minutes during an airing (Home Assistant was off, or the advice was switched
-  off), the airing ends where it was last seen and the room does not learn
-  from it; a window still open starts a new one. An airing in a room that
-  loses its way to air it (the room it is aired through is set to **No window
-  that opens**, for example) ends at that moment, also without learning from
-  it.
+  recognised from the measurements, its card says so, and the room offers
+  **Window is closed** and **I did not air** to correct it. A room whose
+  window contact stopped reporting offers **Window is closed**; while its
+  contact reports the window open again, the airing goes on. Both buttons act
+  only on the airing the card shows: when that one ended and a new one began
+  meanwhile, the new one goes on and the card says so. A ticked contact that
+  Home Assistant no longer has, or that is disabled there, keeps the window
+  from counting as closed, so the room's card names it (a disabled one by the
+  name it still has) and links to the settings to untick it. When no update
+  came for 15 minutes during an airing (Home Assistant was off, or the advice
+  was switched off), the airing ends where it was last seen and the room does
+  not learn from it; a window still open starts a new one. An airing in a room
+  that loses its way to air it (the room it is aired through is set to **No
+  window that opens**, for example) ends at that moment, also without learning
+  from it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
-  leave open.
+  leave open. A window drawn as fixed glazing does not open: a room with only
+  such windows is aired the same way.
   - **Choosing the room.** When no such room can be found, the advice asks you
     to choose one in the settings. The rooms a door leads to are listed first.
     Up to six can be ticked: where there are more rooms to choose from, the
@@ -449,7 +450,9 @@ phone through the Home Assistant app:
   airing to cool down. When a sensor stopped reporting, or the outdoor
   humidity is unknown, it says that the airing time is over instead. When
   the temperature of an airing to cool down stopped reporting, it asks you to
-  check the window and close it once the room feels cool enough.
+  check the window and close it once the room feels cool enough. When the
+  temperature comes back while the window is still open, that message is
+  taken off the phones, and **Cool enough** follows once the room is.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
@@ -553,7 +556,7 @@ join the same request too:
   card was shown is left alone. A message names the rooms its buttons count
   for that it does not name already, also the room whose window it needs.
   While one of them is busy, the card you pressed says what is being done, for
-  example "Recording the airing for Bijkeuken, Gastentoilet, and
+  example "Recording the airing for Bijkeuken, Gastentoilet and
   Gastenkamer...", and the other cards of the request wait and say which card
   they wait for. After a tap the card says which rooms were recorded or
   paused, and which of them still need fresh air when their sensors still ask,

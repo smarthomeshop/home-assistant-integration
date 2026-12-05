@@ -883,6 +883,47 @@ def test_airing_messages_wait_for_the_quiet_hours_and_come_once(monkeypatch):
     assert send(morning) is True
 
 
+def test_the_real_message_follows_check_the_window_once(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    started = "2026-01-10T11:30:00+00:00"
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "aired_enough", "temperature": None,
+        "airing": {"started": started, "cooling": True, "cool_unknown": True},
+    }
+    state: dict = {}
+    coordinator._runtime["bedroom"] = state
+    day = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+
+    def send():
+        return asyncio.run(coordinator._notify_airing(room, state, settings, day))
+
+    def titles():
+        return [call[2]["title"] for call in coordinator.hass.calls if call[2].get("title")]
+
+    # The temperature is gone and the air is fresh: "Check the window".
+    assert send() is True
+    assert titles() == ["Bedroom: check the window"]
+    assert send() is False
+    # The temperature is back and the room is not cool yet: the check no
+    # longer applies and is taken off the phones; the airing goes on.
+    room.update(state="airing", temperature=22.4, airing={"started": started, "cooling": True})
+    assert send() is False
+    assert "bedroom" in coordinator._clearing
+    assert "showing" not in state["notified"]
+    assert send() is False
+    # Now it is cool enough: the real message of the same airing follows.
+    room.update(state="aired_enough", temperature=20.1)
+    assert send() is True
+    assert titles()[-1] == "Bedroom: cool enough"
+    assert state["notified"]["enough"] == started
+    # The temperature goes again: no second check after the real message.
+    room.update(temperature=None, airing={"started": started, "cooling": True, "cool_unknown": True})
+    assert send() is False
+    assert len(titles()) == 2
+
+
 def test_a_window_opened_just_now_is_mentioned_in_the_quiet_hours(monkeypatch):
     coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
@@ -1126,6 +1167,29 @@ def test_an_older_card_leaves_a_newer_airing_alone(monkeypatch):
     assert coordinator._runtime["bedroom"]["airings_today"] == 0
     # With no airing left, an older card ends nothing either.
     assert asyncio.run(coordinator.async_end_airing("bedroom", True, newer["started"])) is False
+
+
+def test_i_did_not_air_is_only_for_an_airing_the_readings_noticed(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        snapshots={"bedroom": _snapshot(co2=900.0, occupied=True)},
+    )
+    _update(coordinator)
+    now = air_runtime.dt_util.utcnow()
+    reported = {"started": (now - timedelta(minutes=8)).isoformat(), "source": "window", "start": {"co2": 1400.0}, "time_constant": 4.0}
+    coordinator._runtime["bedroom"]["session"] = dict(reported)
+    # A window contact reported this airing and has gone quiet since: "I did
+    # not air" from a script or an older panel leaves it alone.
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, reported["started"])) is False
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False)) is False
+    assert coordinator._runtime["bedroom"]["session"] == reported
+    assert coordinator._runtime["bedroom"].get("detect_after") is None
+    assert not [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
+    # "Window is closed" still ends it, and it counts.
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, reported["started"])) is True
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
 
 
 def test_an_older_card_does_not_end_an_airing_a_contact_shows_open(monkeypatch):

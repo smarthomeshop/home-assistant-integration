@@ -136,6 +136,23 @@ def test_a_plan_without_any_window_says_nothing_about_windows():
     assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "assumed")
 
 
+def test_fixed_glazing_is_no_window_that_opens():
+    fixed = {**_WINDOW, "windowType": "fixed"}
+    # A plan whose only windows are fixed: the room with them has no way to
+    # air it, and is not given an assumed window.
+    rooms = [_room("studio", 0, 0, windows=[fixed])]
+    assert geometry.room_opening(rooms[0]).drawn == 1
+    assert geometry.airing_routes(rooms)["studio"] == geometry.AiringRoute(False, (), 0, "plan")
+    assert geometry.windows_open_by_plan(rooms) == {"studio": False}
+    # Next to a room with a window that opens, it is aired through that room.
+    rooms = [_room("studio", 0, 0, windows=[fixed], doors=[_DOOR_RIGHT]), _room("bedroom", 4100, 0, windows=[_WINDOW])]
+    assert geometry.airing_routes(rooms)["studio"] == geometry.AiringRoute(False, ("bedroom",), 1, "plan")
+    # A room with no window drawn at all in such a plan is still taken for
+    # an unfinished drawing.
+    rooms = [_room("studio", 0, 0, windows=[fixed]), _room("cellar", 9000, 0)]
+    assert geometry.airing_routes(rooms)["cellar"] == geometry.AiringRoute(True, (), 0, "assumed")
+
+
 def test_a_windowless_room_without_a_way_out_is_assumed_to_have_a_window():
     rooms = [_room("cellar", 0, 0), _room("living", 9000, 0, windows=[_WINDOW])]
     assert geometry.airing_routes(rooms)["cellar"].source == "assumed"

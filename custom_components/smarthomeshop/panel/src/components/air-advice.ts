@@ -227,6 +227,8 @@ export class AirAdviceSection extends LitElement {
   private _unsupported = false;
   /** Asking for the advice right now: Try again shows it is busy. */
   @state() private _loading = false;
+  /** That load: who asks meanwhile waits for its answer. */
+  private _loadRun: Promise<void> | null = null;
   /** First loads that failed: a new failure is read out again. */
   @state() private _failures = 0;
   // Try again was pressed and its answer is not in yet.
@@ -530,6 +532,7 @@ export class AirAdviceSection extends LitElement {
       this._now = Date.now();
       if (!document.hidden && !this._dialog) void this._load();
     }, REFRESH_MS);
+    document.addEventListener('visibilitychange', this._onVisible);
   }
 
   disconnectedCallback(): void {
@@ -537,9 +540,21 @@ export class AirAdviceSection extends LitElement {
     this.renderRoot?.removeEventListener('keydown', this._keyCapture, true);
     if (this._timer) window.clearInterval(this._timer);
     this._timer = undefined;
+    document.removeEventListener('visibilitychange', this._onVisible);
     for (const timer of this._noticeTimers.values()) window.clearTimeout(timer);
     this._noticeTimers.clear();
   }
+
+  /**
+   * Back on the page, from another app or a phone that was locked: the
+   * cards catch up at once instead of at the next refresh, so a card does
+   * not ask to air a room that was aired from a phone message meanwhile.
+   */
+  private _onVisible = (): void => {
+    if (document.hidden) return;
+    this._now = Date.now();
+    if (!this._dialog) void this._load();
+  };
 
   protected willUpdate(): void {
     this.toggleAttribute('dark', Boolean(this.hass?.themes?.darkMode));
@@ -578,12 +593,18 @@ export class AirAdviceSection extends LitElement {
       useGrouping: this.hass?.locale?.number_format !== 'none',
     });
 
-  private async _load(retry = false): Promise<void> {
-    if (this._unsupported || !this.hass) return;
+  private _load(retry = false): Promise<void> {
+    if (this._unsupported || !this.hass) return Promise.resolve();
     // Try again while the refresh behind it is under way: that answer counts
     // for the press, and only a press makes the button show it is busy.
     if (retry && !this._overview) this._retrying = true;
-    if (this._loading) return;
+    // Asked while a load is under way: the answer on its way counts, and
+    // the caller waits for it, so what it says next matches the cards.
+    if (!this._loadRun) this._loadRun = this._fetch().finally(() => { this._loadRun = null; });
+    return this._loadRun;
+  }
+
+  private async _fetch(): Promise<void> {
     this._loading = true;
     // The first load failed before: once it works, from Try again or from
     // the next refresh, that note and its button are gone.
@@ -671,7 +692,7 @@ export class AirAdviceSection extends LitElement {
         later = () => {
           const now = this._overview?.rooms.find(room => room.room_id === roomId)?.advice?.airing?.started;
           this._notice(roomId, now && shown && now !== shown
-            ? this._t('That airing had already ended. The card now shows the one that began since.')
+            ? this._t('That airing had already ended. The card now shows a newer airing.')
             : this._t('This airing has already ended.'), false, true);
         };
       } else if (roomId && error?.code === 'not_found'
@@ -1591,6 +1612,9 @@ export class AirAdviceSection extends LitElement {
     const actingText = WAITING_FOR[actingFor ? this._pending[actingFor]?.kind ?? '' : ''] ?? 'Waiting for the card of {room}...';
     // A window contact that stopped reporting cannot say the window closed.
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
+    // Recognised from the readings: said, so a room where nothing was opened
+    // knows which button corrects it.
+    const noticed = airing?.source === 'detected';
     // Contacts it follows that Home Assistant no longer has: until they are
     // unticked the window cannot count as closed.
     const missing = advice?.missing_contacts ?? [];
@@ -1617,6 +1641,7 @@ export class AirAdviceSection extends LitElement {
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
+        ${noticed ? html`<p class="hint" data-noticed><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._t('Airing noticed from the measurements, not from a window contact. No window open? Tap "I did not air".')}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${airing.sensors_changed?.includes('temperature')
           ? this._t('One of this room\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')

@@ -136,6 +136,31 @@ def test_a_full_airing_with_a_window_sensor():
     assert room.result["model"]["exchange_factor"] == pytest.approx(1.38, abs=0.03)
 
 
+def test_a_window_contact_counts_as_gone_half_a_day_after_it_went_quiet():
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    assert room.step(window_open=True) == ["airing_started"]
+    # Open for thirteen hours (an update every ten minutes), then the contact
+    # misses one report: the airing goes on, and when the contact reports
+    # open again it is the same one.
+    for _ in range(78):
+        room.step(minutes=10, window_open=True)
+    assert room.kinds().count("airing_finished") == 0
+    assert room.step(window_open=None) == []
+    assert room.result["airing"] is not None
+    assert room.step(window_open=True) == []
+    assert room.kinds().count("airing_started") == 1
+    # Quiet for half a day from here: then it counts as gone, and the
+    # airing ends.
+    assert room.step(window_open=None) == []
+    for _ in range(72):
+        assert room.step(minutes=10, window_open=None) == []
+    assert room.result["airing"] is not None
+    # The room still needs air afterwards, so it asks again.
+    assert room.step(minutes=10, window_open=None)[0] == "airing_finished"
+    assert room.kinds().count("airing_started") == 1
+
+
 def test_a_window_opened_for_a_moment_is_not_an_airing():
     room = Room()
     room.step()

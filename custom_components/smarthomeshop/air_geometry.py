@@ -40,6 +40,9 @@ class Opening:
     area_m2: float
     height_m: float
     count: int
+    # Every window drawn, also those that do not open: a plan with only fixed
+    # glazing still says where the windows are.
+    drawn: int = 0
 
 
 @dataclass(frozen=True)
@@ -120,19 +123,21 @@ def room_opening(room: dict[str, Any]) -> Opening:
     area = 0.0
     tallest = 0.0
     count = 0
+    drawn = 0
     for window in room.get("windows") or []:
         if not isinstance(window, dict):
             continue
         width, height = _number(window.get("width")), _number(window.get("height"))
         if width is None or height is None or width <= 0 or height <= 0:
             continue
+        drawn += 1
         share = _OPENING_SHARE.get(str(window.get("windowType") or "open"), 1.0)
         if share <= 0:
             continue
         area += width / 1000 * height / 1000 * share
         tallest = max(tallest, height / 1000)
         count += 1
-    return Opening(area_m2=area, height_m=tallest, count=count)
+    return Opening(area_m2=area, height_m=tallest, count=count, drawn=drawn)
 
 
 DEFAULT_OPENING = Opening(
@@ -247,7 +252,8 @@ def airing_routes(
     openings = {room_id: room_opening(room) for room_id, room in known.items()}
     neighbours = room_neighbours(rooms)
     # Without a single window on the plan, the plan says nothing about windows.
-    plan_shows_windows = any(opening.count for opening in openings.values())
+    # Fixed glazing counts as a window drawn: the plan says it does not open.
+    plan_shows_windows = any(opening.drawn for opening in openings.values())
     can_open = _can_open(openings, overrides, plan_shows_windows)
 
     def nearest_windows(room_id: str) -> tuple[tuple[str, ...], int]:
@@ -295,6 +301,10 @@ def airing_routes(
             via, doors_away = nearest_windows(room_id)
             if via:
                 routes[room_id] = AiringRoute(False, via, doors_away, "plan")
+            elif openings[room_id].drawn:
+                # Only windows that do not open, and no room to air it
+                # through: the plan says so, nothing is assumed.
+                routes[room_id] = AiringRoute(False, (), 0, "plan")
             else:
                 # No window drawn and no door to a room with one: more likely
                 # an unfinished plan than a room that cannot be aired.
@@ -330,7 +340,7 @@ def windows_open_by_plan(rooms: list[dict[str, Any]]) -> dict[str, bool]:
     """
     known = {str(room["id"]): room for room in rooms if room.get("id")}
     openings = {room_id: room_opening(room) for room_id, room in known.items()}
-    can_open = _can_open(openings, {}, any(opening.count for opening in openings.values()))
+    can_open = _can_open(openings, {}, any(opening.drawn for opening in openings.values()))
     return {room_id: can_open(room_id) for room_id in known}
 
 

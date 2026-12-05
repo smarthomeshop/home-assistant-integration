@@ -91,6 +91,10 @@ _HEATING_MODES = ("heat", "auto", "heat_cool")
 HEATING_HOLD_MINUTES = 120
 # The message that belongs to each state of an airing.
 _AIRING_KIND = {"aired_enough": "enough", "close_window": "close"}
+# After the start of an airing in `notified`: its message was "Check the
+# window" (the temperature of a room aired to cool down is unknown), which the
+# real "Cool enough" or "Aired enough" of the same airing may still follow.
+_CHECK = "~check"
 
 _INVALID = {"", "unknown", "unavailable", "none", "null", "nan"}
 _ROOM_PREFIX = "room:"
@@ -946,13 +950,15 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     return sent
             if not await self._notify_airing(room, state, settings, now):
                 return sent
-            # The rooms aired through this window heard it too.
+            # The rooms aired through this window heard it too, the same
+            # message ("Check the window" or the real one).
             kind = _AIRING_KIND.get(room["state"])
+            mark = _CHECK if (_airing_message(room) or "").endswith(_CHECK) else ""
             for other_id, voices in speakers.items():
                 other = data.get(other_id) or {}
                 started = (other.get("airing") or {}).get("started")
                 if room_id in voices and started and _AIRING_KIND.get(other.get("state")) == kind:
-                    self._remember(other_id, None, kind, started)
+                    self._remember(other_id, None, kind, f"{started}{mark}")
             return True
 
         results = await asyncio.gather(*(one(room_id, room) for room_id, room in data.items()))
@@ -1124,20 +1130,40 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         back by quiet hours or an empty house still arrives once it can.
         """
         kind = _AIRING_KIND.get(room["state"])
-        started = (room.get("airing") or {}).get("started")
-        if kind is None or not started:
-            return False
+        message = _airing_message(room)
         notified = state.setdefault("notified", {})
-        if notified.get(kind) == started:
-            if self._missed(state, kind, str(started)):
+        if kind is None or message is None:
+            self._withdraw_check(room, notified, settings)
+            return False
+        sent = notified.get(kind)
+        # Sent already, or "Check the window" after the real message of this
+        # airing: nothing new for the phones.
+        if sent == message or f"{sent}{_CHECK}" == message:
+            if sent == message and self._missed(state, kind, message):
                 # Sent, but not every phone took it: try those again.
-                await self._notify_each(kind, room, state, settings, now, str(started))
+                await self._notify_each(kind, room, state, settings, now, message)
             return False
-        if not await self._notify_each(kind, room, state, settings, now, str(started)):
+        if not await self._notify_each(kind, room, state, settings, now, message):
             return False
-        self._remember(room["room_id"], state, kind, started)
+        self._remember(room["room_id"], state, kind, message)
         self._remember(room["room_id"], state, "showing", kind)
         return True
+
+    def _withdraw_check(
+        self, room: dict[str, Any], notified: dict[str, Any], settings: dict[str, Any]
+    ) -> None:
+        """Take "Check the window" off the phones once it no longer applies.
+
+        The temperature is back and the room is not cool enough yet: the
+        airing goes on, and the real message follows once it is.
+        """
+        started = (room.get("airing") or {}).get("started")
+        if (
+            started
+            and notified.get("enough") == f"{started}{_CHECK}"
+            and notified.get("showing") == "enough"
+        ):
+            self._clear_notification(room["room_id"], settings)
 
     async def _notify_each(
         self,
@@ -1570,6 +1596,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         `started` is when the airing on the card that was pressed began. When
         that airing ended and another one is going on by now, the button of
         the older card leaves the new one alone, as when no airing is left.
+        No airing (`aired` False) is only for an airing recognised from the
+        readings: one a window contact reported is left alone.
 
         Raises when a window contact of the room reports it open right now: a
         button pressed on an older card does not end an airing that a contact
@@ -1579,6 +1607,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         session = (self._runtime.get(room_id) or {}).get("session")
         if started is not None and (not isinstance(session, dict) or session.get("started") != started):
+            return False
+        if not aired and (not isinstance(session, dict) or session.get("source") != "detected"):
             return False
         shown = (self.data or {}).get(room_id) or {}
         if window_state(self.hass, shown.get("window_entities") or []) is True:
@@ -1706,6 +1736,22 @@ def _event_payload(event: dict[str, Any]) -> dict[str, Any]:
             "tracer" in seen or "thermal_time_constant" in seen
         )
     return payload
+
+
+def _airing_message(room: dict[str, Any]) -> str | None:
+    """Which message about the airing of a room applies: its start, marked for a check.
+
+    "Check the window" is sent when the temperature of a room aired to cool
+    down is unknown and its air is fresh; the real message of that airing may
+    follow it once, not the other way round.
+    """
+    airing = room.get("airing") or {}
+    started = airing.get("started")
+    if not started:
+        return None
+    if _AIRING_KIND.get(room.get("state")) == "enough" and airing.get("cool_unknown"):
+        return f"{started}{_CHECK}"
+    return str(started)
 
 
 def _just_opened(kind: str, room: dict[str, Any], now: datetime) -> bool:

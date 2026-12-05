@@ -935,7 +935,15 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("data-air-retry aria-disabled=${this._retrying ? 'true' : 'false'} @click=${() => !this._retrying && this._load(true)}>${this._retrying ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
   // The refresh behind the note leaves the button as it is; a press while
   // it is under way waits for that answer.
-  assert.ok(source.includes("if (retry && !this._overview) this._retrying = true;\n    if (this._loading) return;"));
+  assert.ok(source.includes("if (retry && !this._overview) this._retrying = true;\n    // Asked while a load is under way"));
+  // A load asked for while one is under way waits for that answer, so the
+  // note after a refused correction is chosen against the cards shown.
+  assert.ok(source.includes("if (!this._loadRun) this._loadRun = this._fetch().finally(() => { this._loadRun = null; });\n    return this._loadRun;"));
+  assert.ok(!source.includes('if (this._loading) return;'));
+  // Back on the page the cards catch up at once; the listener goes with the panel.
+  assert.ok(source.includes("document.addEventListener('visibilitychange', this._onVisible);"));
+  assert.ok(source.includes("document.removeEventListener('visibilitychange', this._onVisible);"));
+  assert.ok(source.includes("if (document.hidden) return;\n    this._now = Date.now();\n    if (!this._dialog) void this._load();"));
   assert.ok(source.includes("else if (this._retrying) {\n        // Read out again, in words of its own."));
   assert.ok(source.includes("this._loading = false;\n      this._retrying = false;"));
   // A repeated failure is read out again, in its own words; after a retry
@@ -955,7 +963,10 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes('this._endAiring(id, true, advice.airing?.started)'));
   assert.ok(source.includes('this._endAiring(id, false, advice.airing?.started)'));
   // When another airing began meanwhile, the card says so after the refresh.
-  assert.ok(source.includes("? this._t('That airing had already ended. The card now shows the one that began since.')"));
+  assert.ok(source.includes("? this._t('That airing had already ended. The card now shows a newer airing.')"));
+  // An airing recognised from the readings says so, and which button corrects it.
+  assert.ok(source.includes("const noticed = airing?.source === 'detected';"));
+  assert.ok(source.includes("${noticed ? html`<p class=\"hint\" data-noticed><ha-icon icon=\"mdi:chart-line\"></ha-icon><span>${this._t('Airing noticed from the measurements, not from a window contact. No window open? Tap \"I did not air\".')}</span></p>` : nothing}"));
   assert.ok(source.includes('later?.();'));
   assert.ok(source.includes("(this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();"));
   assert.ok(source.includes('<h2 class="section-title" tabindex="-1">'));

@@ -656,9 +656,18 @@ def step_room(
             # A sensor on the window turned up: it knows better from here on.
             session["source"] = "window"
         if session.get("source") == "window":
-            # A window sensor that went quiet for half a day says nothing any more.
+            # A window sensor that went quiet for half a day says nothing any
+            # more. The half day counts from when it went quiet, so a short
+            # gap after a long airing does not end it.
+            if window_open is None:
+                if not session.get("unknown_since"):
+                    session["unknown_since"] = now.isoformat()
+            else:
+                session.pop("unknown_since", None)
+            quiet = _parse(session.get("unknown_since")) or now
             ended = window_open is False or (
-                window_open is None and elapsed > MAX_UNKNOWN_MINUTES
+                window_open is None
+                and (now - quiet).total_seconds() / 60 > MAX_UNKNOWN_MINUTES
             )
         else:
             ended = window_open is False or airing_stopped(
