@@ -984,6 +984,39 @@ def test_an_airing_noticed_from_the_readings_ends_when_none_of_them_is_left(how)
     assert room.state["session"] is None
 
 
+def test_an_airing_noticed_before_a_restart_waits_for_the_readings():
+    # The history is kept in memory only: after a quick restart the airing
+    # goes on with none, and the sensors take a few minutes to report.
+    room = Room(co2=1300.0, occupied=True, window_open=None)
+    for _ in range(5):
+        room.step()
+    for co2 in (1250.0, 1150.0, 1050.0, 1000.0, 960.0):
+        room.step(co2=co2)
+    assert room.result["state"] == "airing"
+    room.samples.clear()
+    for _ in range(9):
+        assert room.step(co2=None, temperature=None, humidity=None) == []
+    assert room.result["state"] == "airing"
+    # Back: the airing goes on as before.
+    room.step(co2=900.0, temperature=20.0, humidity=50.0)
+    assert room.result["state"] == "airing"
+    assert room.kinds().count("airing_finished") == 0
+
+
+def test_an_airing_ends_when_the_room_loses_its_way_to_air_it():
+    room = Room(co2=1300.0, occupied=True, window_open=True)
+    for _ in range(6):
+        room.step()
+    assert room.result["state"] == "airing"
+    # Its window is set to none: no window left to close or to follow.
+    room.step(window_open=None, detect=False)
+    finished = [event for event in room.events if event["type"] == "airing_finished"]
+    assert len(finished) == 1
+    assert finished[0]["learned"] is False
+    assert room.state["session"] is None
+    assert room.result["airing"] is None
+
+
 def test_an_airing_noticed_from_the_readings_is_not_ended_by_a_change_of_sensors():
     # No window contact: the CO2 falling shows the airing. The temperature
     # stays level, as on a mild day.

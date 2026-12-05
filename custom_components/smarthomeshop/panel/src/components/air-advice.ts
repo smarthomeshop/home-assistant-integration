@@ -1,6 +1,7 @@
 import { LitElement, html, css, nothing, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
+import { keyed } from 'lit/directives/keyed.js';
 import type { HomeAssistant } from '../types';
 import { panelLanguage, panelText } from '../utils/panel-translations';
 import {
@@ -226,12 +227,16 @@ export class AirAdviceSection extends LitElement {
   private _unsupported = false;
   /** Asking for the advice right now: Try again shows it is busy. */
   @state() private _loading = false;
+  /** First loads that failed: a new failure is read out again. */
+  @state() private _failures = 0;
 
   static styles = css`
     :host { display: block; --shs-primary: #4361ee; }
     .section { margin-bottom: 32px; }
     .section-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
     .section-title { font-size: 16px; font-weight: 600; color: var(--primary-text-color); margin: 0; }
+    .section-title:focus { outline: none; }
+    .section-title:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
     .head-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .outdoor {
       display: inline-flex; align-items: center; gap: 6px; min-width: 0;
@@ -262,6 +267,8 @@ export class AirAdviceSection extends LitElement {
     .note span { flex: 1; min-width: 0; }
 
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+    /* An empty status region keeps its place but adds no gap. */
+    .room > div[role="status"]:empty { margin-top: -10px; }
     .room {
       display: flex; flex-direction: column; gap: 10px; padding: 16px;
       border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px);
@@ -565,9 +572,11 @@ export class AirAdviceSection extends LitElement {
       useGrouping: this.hass?.locale?.number_format !== 'none',
     });
 
-  private async _load(): Promise<void> {
+  private async _load(retry = false): Promise<void> {
     if (this._unsupported || this._loading || !this.hass) return;
     this._loading = true;
+    // Try again on the first load: its note goes once the advice is there.
+    const retried = retry && !this._overview;
     try {
       const overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
       const spot = this._focusSpot();
@@ -576,11 +585,20 @@ export class AirAdviceSection extends LitElement {
       this._error = '';
       this._pruneNotices();
       this._keepFocus(spot);
+      if (retried) {
+        // Try again is gone with its note: the keyboard goes to the settings
+        // button, or to the heading for those who cannot open the settings.
+        void this.updateComplete.then(() => {
+          if (this._focusLost()) (this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();
+        });
+      }
     } catch (error: any) {
       if (error?.code === 'unknown_command') this._unsupported = true;
-      else this._error = this._overview
-        ? this._t('Could not refresh the air advice.')
-        : this._t('Could not load the air advice.');
+      else if (this._overview) this._error = this._t('Could not refresh the air advice.');
+      else {
+        this._error = retried ? this._t('Still could not load the air advice.') : this._t('Could not load the air advice.');
+        this._failures += 1;
+      }
     } finally {
       this._loading = false;
     }
@@ -1204,6 +1222,11 @@ export class AirAdviceSection extends LitElement {
     if (!this._home || this._testing) return;
     this._testing = true;
     this._testResult = null;
+    // Send to every phone instead goes with the old result: the keyboard
+    // stays on Send a test message, which shows that it is busy.
+    void this.updateComplete.then(() => {
+      if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.test-send')?.focus();
+    });
     const phone = (service: string): string => this._phone(service);
     try {
       const notify = targets ? { ...this._home.notify, targets } : this._home.notify;
@@ -1225,7 +1248,7 @@ export class AirAdviceSection extends LitElement {
       this._testResult = { text: this._t('That did not work. Try again in a moment.'), error: true };
     } finally {
       this._testing = false;
-      // The pressed button was disabled or is gone: back to Send a test message.
+      // The pressed button is gone: back to Send a test message.
       void this.updateComplete.then(() => {
         if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.test-send')?.focus();
       });
@@ -1238,6 +1261,11 @@ export class AirAdviceSection extends LitElement {
       type: 'smarthomeshop/air/settings',
       settings: { ...this._overview.settings, enabled: true },
       base: { settings: this._overview.settings },
+    });
+    // Turned on, the note and its button are gone: the keyboard goes to the
+    // settings button.
+    void this.updateComplete.then(() => {
+      if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-settings]')?.focus();
     });
   }
 
@@ -1353,8 +1381,8 @@ export class AirAdviceSection extends LitElement {
           <div class="section-header"><h2 class="section-title">${this._t('Air advice')}</h2></div>
           <div class="note stale" role="alert">
             <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
-            <span>${this._error}</span>
-            <button class="btn" type="button" aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load()}>${this._loading ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Try again')}</button>
+            ${keyed(this._failures, html`<span>${this._error}</span>`)}
+            <button class="btn" type="button" data-air-retry aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load(true)}>${this._loading ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Try again')}</button>
           </div>
         </section>
       ` : nothing;
@@ -1373,7 +1401,7 @@ export class AirAdviceSection extends LitElement {
     return html`
       <section class="section" aria-label=${this._t('Air advice')}>
         <div class="section-header">
-          <h2 class="section-title">${this._t('Air advice')}</h2>
+          <h2 class="section-title" tabindex="-1">${this._t('Air advice')}</h2>
           <div class="head-side">
             ${overview.settings.enabled && overview.rooms.length ? this._renderOutdoor(overview, admin) : nothing}
             ${admin ? html`
@@ -1401,7 +1429,7 @@ export class AirAdviceSection extends LitElement {
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
             <span>${this._t('Air advice is turned off.')}${admin ? nothing : html` ${this._t('Ask an administrator to turn it on.')}`}</span>
             ${admin
-              ? html`<button class="btn" type="button" ?disabled=${Boolean(this._busy.enable)} @click=${() => this._turnOn()}>${this._t('Turn on')}</button>`
+              ? html`<button class="btn" type="button" aria-disabled=${this._busy.enable ? 'true' : 'false'} @click=${() => !this._busy.enable && this._turnOn()}>${this._busy.enable ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Turn on')}</button>`
               : nothing}
           </div>
         ` : !overview.rooms.length ? html`
@@ -1508,7 +1536,7 @@ export class AirAdviceSection extends LitElement {
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
     const through = !room.plan.has_window && room.plan.via_names.length ? this._list(room.plan.via_names) : '';
-    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null));
+    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null, Boolean(airing?.sensors_changed?.includes('co2'))));
     // No window in the floor plan and no way to one: the advice guesses one.
     const assumed = room.plan.route_source === 'assumed' && !airing;
     const said = this._notices[room.room_id];
@@ -2008,12 +2036,12 @@ export class AirAdviceSection extends LitElement {
                   <p class="status warn failed-phones" tabindex="-1"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })} ${this._t('Send a test message to check.')}${home.notify.targets === 'services' ? html` ${this._t('If a phone keeps failing, untick it under Chosen phones.')}` : nothing}</span></p>
                 ` : nothing}
                 <div class="test-row">
-                  <button class="btn test-send" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
-                    <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._testing ? this._t('Sending...') : this._t('Send a test message')}
+                  <button class="btn test-send" type="button" aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest()}>
+                    ${this._testing ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:cellphone-message"></ha-icon>`}${this._t('Send a test message')}
                   </button>
-                  <div role="status" aria-live="polite">${this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : this._testResult.info ? 'info' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : this._testResult.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
+                  <div role="status" aria-live="polite">${this._testing ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${this._t('Sending...')}</span></p>` : this._testResult ? html`<p class="status ${this._testResult.error ? 'error' : this._testResult.info ? 'info' : ''}"><ha-icon icon=${this._testResult.error ? 'mdi:alert-circle-outline' : this._testResult.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${this._testResult.text}</span></p>` : nothing}</div>
                   ${this._testResult?.everyPhone ? html`
-                    <button class="btn" type="button" ?disabled=${this._testing} @click=${() => this._sendTest('all')}>
+                    <button class="btn" type="button" aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest('all')}>
                       <ha-icon icon="mdi:cellphone-message"></ha-icon>${this._t('Send to every phone instead')}
                     </button>
                   ` : nothing}
@@ -2188,7 +2216,7 @@ export class AirAdviceSection extends LitElement {
               <option value="none" ?selected=${contactMode === 'none'}>${this._t(windowless ? 'No contacts of its own' : 'No contacts')}</option>
             </select>
             <small class="help" id="air-contacts-${id}-help">
-              ${contactMode === 'auto' && !(noWay && areaNames.length) ? html`<span class="line">${areaNames.length
+              ${contactMode === 'auto' && !noWay ? html`<span class="line">${areaNames.length
                 ? html`${this._t('Used now')}${this._colon()}<span data-i18n-ignore>${areaNames.join(', ')}</span>`
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
               ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}${this._colon()}<span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}

@@ -886,12 +886,14 @@ export const airPickerOpen = (path: readonly unknown[]): boolean => {
 };
 
 /** The line under the progress bar of an airing. */
-export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null): AirPhrase => {
+export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null, changed = false): AirPhrase => {
   // A sensor went quiet: the share is worked out from the time instead,
-  // unless the CO2 sensor still measures it.
-  if (unmeasured && from !== 'co2') return ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent }];
+  // unless the CO2 sensor still measures it. A CO2 sensor that stopped or
+  // came back during the airing (`changed`) is not compared with the start,
+  // but nothing stopped reporting: the time is simply the basis then.
+  if (unmeasured && from !== 'co2' && !changed) return ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent }];
   // Without a CO2 reading to show it, the share comes from the time.
-  if (from === 'time') {
+  if (from === 'time' || (unmeasured && from !== 'co2')) {
     return percent >= 95
       ? ['Nearly all of the air is replaced, estimated from how long the window has been open.']
       : ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent }];

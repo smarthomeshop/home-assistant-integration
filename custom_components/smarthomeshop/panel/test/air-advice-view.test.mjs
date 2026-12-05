@@ -286,6 +286,11 @@ test('the share of replaced air is a whole percentage', () => {
   assert.deepEqual(airReplacedLabel(41, false, 'time'), ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent: 41 }]);
   assert.deepEqual(airReplacedLabel(97, false, 'time'), ['Nearly all of the air is replaced, estimated from how long the window has been open.']);
   assert.deepEqual(airReplacedLabel(41, false, 'co2'), ['About {percent}% of the air is replaced.', { percent: 41 }]);
+  // A CO2 sensor that stopped or came back during the airing did not stop
+  // reporting: the time is the basis, said as such.
+  assert.deepEqual(airReplacedLabel(41, true, 'time', true), ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent: 41 }]);
+  assert.deepEqual(airReplacedLabel(41, true, null, true), ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent: 41 }]);
+  assert.deepEqual(airReplacedLabel(41, true, 'time')[0], 'About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.');
 });
 
 test('Escape closes the settings unless an entity picker has its list open', () => {
@@ -923,11 +928,27 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // A cooling airing whose temperature sensors changed says so to an administrator.
   assert.ok(source.includes("${airing.sensors_changed?.includes('temperature')"));
   assert.ok(source.includes(`this._t('One of this room\\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')`));
-  // Its contacts are not used there, so they are not listed as used.
-  assert.ok(source.includes("${contactMode === 'auto' && !(noWay && areaNames.length) ? html`"));
+  // Its contacts are not used there, so they are not listed or looked for.
+  assert.ok(source.includes("${contactMode === 'auto' && !noWay ? html`"));
   // Try again shows it is busy and keeps the focus.
   assert.ok(source.includes('@state() private _loading = false;'));
-  assert.ok(source.includes("aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load()}>${this._loading ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
+  assert.ok(source.includes("data-air-retry aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load(true)}>${this._loading ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
+  // A repeated failure is read out again, in its own words; after a retry
+  // that works the keyboard goes to the settings button or the heading.
+  assert.ok(source.includes('${keyed(this._failures, html`<span>${this._error}</span>`)}'));
+  assert.ok(source.includes("this._error = retried ? this._t('Still could not load the air advice.') : this._t('Could not load the air advice.');"));
+  assert.ok(source.includes("(this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();"));
+  assert.ok(source.includes('<h2 class="section-title" tabindex="-1">'));
+  // Turn on and the test message stay focusable while they work.
+  assert.ok(source.includes("aria-disabled=${this._busy.enable ? 'true' : 'false'} @click=${() => !this._busy.enable && this._turnOn()}>"));
+  assert.ok(source.includes("aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest()}>"));
+  assert.ok(source.includes("aria-disabled=${this._testing ? 'true' : 'false'} @click=${() => !this._testing && this._sendTest('all')}>"));
+  assert.ok(!source.includes('?disabled=${this._testing}'));
+  assert.ok(source.includes("<div role=\"status\" aria-live=\"polite\">${this._testing ? html`<p class=\"status pending\"><span class=\"spinner\" aria-hidden=\"true\"></span><span>${this._t('Sending...')}</span></p>`"));
+  // An empty status region on a card adds no gap.
+  assert.ok(source.includes('.room > div[role="status"]:empty { margin-top: -10px; }'));
+  // A CO2 sensor that changed is no sensor that stopped.
+  assert.ok(source.includes("Boolean(airing?.sensors_changed?.includes('co2'))"));
   // The reminder interval says when a reminder comes sooner.
   assert.ok(source.includes("${this._t('A reminder can come sooner when another room starts to need the same window.')}"));
   // Back to the settings button when the reload takes Check the phones away.

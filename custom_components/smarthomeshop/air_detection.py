@@ -163,12 +163,17 @@ def airing_stopped(
     # sensors stopped, or changed and are not compared with the start.
     # Nothing can show the window shut any more, so the airing ends, on the
     # readings from before (airing_end).
+    # An airing noticed by cooling and drying is not ended by the CO2.
+    keys = ("temperature",) if detected_by(start) == "climate" else ("co2", "temperature")
     seen = [
         sample["minute"]
         for sample in samples
-        if sample.get("co2") is not None or sample.get("temperature") is not None
+        if any(sample.get(key) is not None for key in keys)
     ]
-    return not seen or recent[-1]["minute"] - seen[-1] > CO2_GAP_MINUTES + 1e-6
+    # Nothing seen at all (the history starts empty after a restart): wait
+    # the same ten minutes from the first sample.
+    last = seen[-1] if seen else samples[0]["minute"]
+    return recent[-1]["minute"] - last > CO2_GAP_MINUTES + 1e-6
 
 
 def airing_end(

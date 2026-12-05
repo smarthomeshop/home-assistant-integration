@@ -338,7 +338,10 @@ The details:
   has) and links to the settings to untick it. When no update came for 15
   minutes during an airing (Home Assistant was off, or the advice was switched
   off), the airing ends where it was last seen and the room does not learn
-  from it; a window still open starts a new one.
+  from it; a window still open starts a new one. An airing in a room that
+  loses its way to air it (the room it is aired through is set to **No window
+  that opens**, for example) ends at that moment, also without learning from
+  it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -490,7 +493,9 @@ Who gets them, and when:
   phone missed a newer message that names more rooms, **Aired** or **Pause**
   on the older one leaves those rooms alone. The rooms of the last eight
   requests of a room are kept; on a message older than that, the buttons act
-  for the room in its title alone.
+  for the room in its title alone. **Aired** counts once per message: pressed
+  on a second phone, again later, or after the room was marked as aired on its
+  card or its airing ended by itself, it adds nothing.
 - **Taken off the phones.** When the advice of a room is turned off, its
   message is taken off the phones, and the buttons of a copy that is left do
   nothing. When you switch **Send notifications** off, the messages still on

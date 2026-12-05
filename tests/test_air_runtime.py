@@ -1039,13 +1039,15 @@ def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatc
     clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
     monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    # A second contact ticked for it is gone from Home Assistant.
+    monkeypatch.setattr(air_runtime.er, "async_get", lambda _hass: SimpleNamespace(async_get={}.get))
     snapshots = {"cellar": _snapshot(co2=1600.0, occupied=True), "living": _snapshot()}
     coordinator = _coordinator(
         monkeypatch,
         [_room("cellar"), _room("living", 9000, windows=[_WINDOW])],
         settings={
             "notify": _NOTIFY,
-            "rooms": {"cellar": {"window_mode": "none", "window_entities": ["binary_sensor.cellar_door"]}},
+            "rooms": {"cellar": {"window_mode": "none", "window_entities": ["binary_sensor.cellar_door", "binary_sensor.old_door"]}},
         },
         snapshots=snapshots,
         states=[State("binary_sensor.cellar_door", "on")],
@@ -1060,8 +1062,10 @@ def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatc
     assert coordinator._runtime["cellar"]["session"] is None
     assert coordinator.hass.calls == []
     # Its door contact is no window to wait for: Mark as aired counts, also
-    # with that door still open, as the card and its settings say.
+    # with that door still open, as the card and its settings say. Nor does
+    # its card name the gone one as holding anything up.
     assert data["cellar"]["window_entities"] == []
+    assert data["cellar"]["missing_contacts"] == []
     assert asyncio.run(coordinator.async_mark_aired(["cellar"])) == ["cellar"]
     assert coordinator._runtime["cellar"]["airings_today"] == 1
 
@@ -1780,6 +1784,97 @@ def test_aired_from_a_phone_with_the_window_open_says_why_nothing_changed(monkey
     assert payload["message"] == "This airing counts by itself once the window is closed."
     # It replaces the message the button was on.
     assert payload["data"]["tag"] == "shs-air-bedroom"
+
+
+def test_aired_on_every_copy_of_a_message_counts_once(monkeypatch):
+    """Two phones, a copy pressed again later, and a restart: one airing."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def coordinator_():
+        return _coordinator(
+            monkeypatch,
+            [_room("bedroom", windows=[_WINDOW])],
+            settings={"notify": _NOTIFY},
+            snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+            services=["mobile_app_phone", "mobile_app_tablet"],
+        )
+
+    coordinator = coordinator_()
+    _update(coordinator)
+    actions = [call[2]["data"]["actions"][0]["action"] for call in coordinator.hass.calls]
+    assert len(actions) == 2 and actions[0] == actions[1]
+    room_id, request = air_runtime._split_action(actions[0][len(ACTION_DONE):])
+    assert room_id == "bedroom" and request
+    clock[0] += timedelta(minutes=20)
+    # Both phones press Aired on their copy at the same moment.
+    pressed: list = []
+    coordinator.hass.async_create_task = pressed.append
+    for action in actions:
+        coordinator._notification_action(SimpleNamespace(data={"action": action}))
+    both, pressed[:] = list(pressed), []
+
+    async def run():
+        await asyncio.gather(*both)
+
+    asyncio.run(run())
+    for task in pressed:
+        if inspect.iscoroutine(task):
+            task.close()
+
+    def finished(target):
+        return [data for _kind, data in target.hass.events if data["type"] == "airing_finished"]
+
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    assert len(finished(coordinator)) == 1
+    # A copy still showing, pressed later: nothing more.
+    clock[0] += timedelta(minutes=5)
+    asyncio.run(coordinator._mark_from_phone(room_id, request))
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    assert len(finished(coordinator)) == 1
+    # Nor after a restart, from what was kept.
+    restarted = coordinator_()
+    restarted._runtime = json.loads(json.dumps(coordinator._runtime))
+    _update(restarted)
+    asyncio.run(restarted._mark_from_phone(room_id, request))
+    assert restarted._runtime["bedroom"]["airings_today"] == 1
+    assert finished(restarted) == []
+
+
+def test_aired_after_the_airing_counted_by_itself_adds_nothing(monkeypatch):
+    """The window closed and the airing counted; Aired on the message after that does not add one."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+        states=[State("binary_sensor.window", "off")],
+        services=["mobile_app_phone"],
+    )
+    _update(coordinator)
+    action = coordinator.hass.calls[0][2]["data"]["actions"][0]["action"]
+    room_id, request = air_runtime._split_action(action[len(ACTION_DONE):])
+    assert room_id == "bedroom"
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    _update(coordinator)
+    for _ in range(12):
+        clock[0] += timedelta(minutes=1)
+        _update(coordinator)
+    coordinator.hass.states.set(State("binary_sensor.window", "off"))
+    _update(coordinator)
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    events = len(coordinator.hass.events)
+    # The copy still on the phone, pressed after that.
+    clock[0] += timedelta(minutes=2)
+    asyncio.run(coordinator._mark_from_phone(room_id, request))
+    assert coordinator._runtime["bedroom"]["airings_today"] == 1
+    assert len(coordinator.hass.events) == events
 
 
 def test_phones_are_named_as_in_the_app():

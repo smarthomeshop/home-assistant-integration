@@ -137,6 +137,22 @@ def test_the_airing_ends_when_the_room_warms_up_again():
     assert airing_stopped(warming, start, 9) is True
 
 
+def test_an_airing_noticed_by_cooling_ends_when_its_temperature_is_gone():
+    # Noticed by cooling and drying; its temperature stops, the flat CO2 keeps
+    # coming in but cannot show the window shut. Ten minutes on, it ends.
+    start = {"co2": 520.0, "temperature": 21.0, "signal": "climate"}
+    samples = _climate([20.0, 19.7, 19.4], [8.0] * 3) + [
+        {"minute": minute, "co2": 520.0, "temperature": None, "absolute_humidity": None}
+        for minute in range(3, 16)
+    ]
+    assert airing_stopped(samples[:12], start, 14) is False
+    assert airing_stopped(samples, start, 18) is True
+    # Noticed by its CO2, a CO2 that still comes in keeps it going.
+    by_co2 = {**start, "signal": "co2", "co2": 1300.0}
+    flat = [{**sample, "co2": 1000.0 - sample["minute"] * 20} for sample in samples]
+    assert airing_stopped(flat, by_co2, 18) is False
+
+
 def test_a_detected_airing_never_lasts_for_hours():
     assert airing_stopped(_series(_airing(1200, 6)), {"co2": 1200}, 61) is True
 

@@ -411,6 +411,14 @@ def step_room(
             previous,
             learn=False,
         )
+    running = state["session"]
+    if isinstance(running, dict) and not detect:
+        # The room lost its way to air it during this airing (its window was
+        # set to none, say): there is no window left to close or to follow.
+        # The airing ends now, counts when it was long enough and is not
+        # learned from.
+        started = _parse(running.get("started")) or now
+        _finish(state, events, max(0.0, (now - started).total_seconds() / 60), {}, now, learn=False)
 
     day_absolute, day_hours = _day_humidity(state, now, indoor_absolute)
     warm_up, still_cooled = _warm_up(state, now, temperature)

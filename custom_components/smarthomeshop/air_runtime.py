@@ -735,7 +735,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     "window_entities": contacts,
                     # Its own contacts that are gone; a room aired through
                     # it shows them on the card of that room.
-                    "missing_contacts": (gone := missing_contacts(self.hass, windows[room_id])),
+                    # None for a room without a way to air it: its contacts
+                    # are not used, so a gone one holds nothing up.
+                    "missing_contacts": (
+                        gone := missing_contacts(self.hass, [] if route.missing else windows[room_id])
+                    ),
                     # The name a disabled contact still has.
                     "missing_contact_names": contact_names(self.hass, gone),
                     "has_window": route.has_window,
@@ -1375,6 +1379,15 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 others = []
         return [room_id, *(str(other) for other in others if other != room_id)]
 
+    def _aired_since_message(self, room_id: str, message_of: str) -> bool:
+        """Whether a room was aired since the last message of `message_of` was sent."""
+        sent = ((self._runtime.get(message_of) or {}).get("notified") or {}).get("recommend")
+        aired = (self._runtime.get(room_id) or {}).get("last_aired")
+        try:
+            return datetime.fromisoformat(str(aired)) >= datetime.fromisoformat(str(sent))
+        except (TypeError, ValueError):
+            return False
+
     def has_advice(self, room_id: str) -> bool:
         """Whether the room has air advice: switched on, at home and for the room."""
         return bool(self._known_rooms([room_id]))
@@ -1390,9 +1403,20 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
     async def _mark_from_phone(self, room_id: str, request: str | None = None) -> None:
         # The message also asked to keep the doors to these rooms open: they
-        # were aired with it.
+        # were aired with it. A room aired since the message was sent (from
+        # another phone, on its card, or an airing that ended by itself) is
+        # not counted again: every copy of a message counts once, also after
+        # a restart. This runs before anything is awaited, so a second phone
+        # pressing at the same moment finds the first one done.
+        rooms = [
+            other
+            for other in self._spoken_for(room_id, request)
+            if not self._aired_since_message(other, room_id)
+        ]
+        if not rooms:
+            return
         try:
-            await self.async_mark_aired(self._spoken_for(room_id, request))
+            await self.async_mark_aired(rooms)
         except WindowStillOpen:
             # The window is still open: say so on the phones, the airing
             # counts by itself once it closes.
