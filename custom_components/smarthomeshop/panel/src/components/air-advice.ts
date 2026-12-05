@@ -316,6 +316,9 @@ export class AirAdviceSection extends LitElement {
     .status[data-air-gone]:focus-visible { border-radius: 9px; }
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
+    .note.failed-note { flex-wrap: wrap; }
+    .note.failed-note span { flex: 1 1 200px; }
+    .note.failed-note .btn { margin-left: auto; }
     .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
@@ -435,6 +438,8 @@ export class AirAdviceSection extends LitElement {
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
     .test-row .status { flex: 1 1 220px; margin: 0; }
     .status.failed-phones { margin-top: 16px; }
+    .status.failed-phones:focus { outline: none; }
+    .status.failed-phones:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; }
     .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; font-size: 13px; }
     .switch-row small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--secondary-text-color); }
     .checks { display: grid; gap: 2px; margin-top: 10px; }
@@ -871,8 +876,11 @@ export class AirAdviceSection extends LitElement {
       () => this._t(aired ? 'Airing ended.' : 'Noted: this was not an airing.'));
   }
 
-  /** Open the settings; with a room, scrolled to that room and opened. */
-  private _openSettings(roomId = ''): void {
+  /**
+   * Open the settings; with a room, scrolled to that room and opened; with
+   * `phones`, at the line naming the phones a message could not be sent to.
+   */
+  private _openSettings(roomId = '', at: '' | 'phones' = ''): void {
     if (!this._overview) return;
     const active = this.shadowRoot?.activeElement;
     this._opener = active instanceof HTMLElement ? active : null;
@@ -898,11 +906,18 @@ export class AirAdviceSection extends LitElement {
       const room = roomId
         ? this.renderRoot.querySelector<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] summary`)
         : null;
+      const phones = at === 'phones' ? this.renderRoot.querySelector<HTMLElement>('.failed-phones') : null;
       if (room) {
         room.scrollIntoView({ block: 'start' });
         room.focus({ preventScroll: true });
         // Again once the dialog has laid itself out, so its top is not cut off.
         requestAnimationFrame(() => room.scrollIntoView({ block: 'start' }));
+      } else if (phones) {
+        // The line and the test button under it, in view; a screen reader
+        // reads the line.
+        phones.scrollIntoView({ block: 'center' });
+        phones.focus({ preventScroll: true });
+        requestAnimationFrame(() => phones.scrollIntoView({ block: 'center' }));
       } else {
         this.renderRoot.querySelector<HTMLElement>('.dialog')?.focus();
       }
@@ -1258,6 +1273,16 @@ export class AirAdviceSection extends LitElement {
     return room.plan.auto_opens ?? (room.settings.window_mode === 'auto' ? room.plan.has_window : room.plan.windows > 0);
   }
 
+  /**
+   * A room without a way to air it, when no other room has a window that
+   * opens and none is ticked: there is no room to choose, the floor plan is
+   * where to go. As saved, so the dashboard does not follow the dialog.
+   */
+  private _nothingToChoose(room: AirRoom, overview: AirOverview): boolean {
+    return Boolean(room.plan.route_missing) && !room.settings.via_room_ids.length
+      && !overview.rooms.some(other => other.room_id !== room.room_id && this._opens(other, other.settings.window_mode));
+  }
+
   /** Whether the room is aired through a window of its own, as the settings stand now. */
   private _ownWindow(room: AirRoom): boolean {
     const saved = room.settings.window_mode;
@@ -1322,6 +1347,13 @@ export class AirAdviceSection extends LitElement {
           <div class="note stale" role="status">
             <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
             <span>${this._t('The air advice could not be updated just now. What you see may be out of date.')}</span>
+          </div>
+        ` : nothing}
+        ${admin && overview.settings.enabled && rooms.length && overview.failed_phones?.length ? html`
+          <div class="note stale failed-note" data-failed-note>
+            <ha-icon icon="mdi:cellphone-off"></ha-icon>
+            <span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(overview.failed_phones.map(service => this._phone(service))) })}</span>
+            <button class="btn" type="button" @click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>
           </div>
         ` : nothing}
         ${!overview.settings.enabled ? html`
@@ -1460,6 +1492,7 @@ export class AirAdviceSection extends LitElement {
     const unmeasured = !advice || !advice.available && !advice.airing;
     // CO2 alone gives advice, but the humidity is not judged without a temperature.
     const noWarmth = Boolean(!unmeasured && advice?.humidity != null && advice.temperature == null);
+    const nothingToChoose = this._nothingToChoose(room, overview);
     return html`
       <article class="room" aria-labelledby="air-room-${room.room_id}" data-room-card=${room.room_id}>
         <div class="room-head">
@@ -1468,7 +1501,7 @@ export class AirAdviceSection extends LitElement {
         </div>
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
-          : this._p(airHeadline(advice, room.plan, admin))}</p>
+          : this._p(airHeadline(advice, room.plan, admin, !nothingToChoose))}</p>
         ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
@@ -1530,7 +1563,7 @@ export class AirAdviceSection extends LitElement {
         <div role="status" aria-live="polite">${pending
           ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${pending.text}</span></p>`
           : notice ? html`<p class="status ${notice.error ? 'error' : notice.info ? 'info' : ''}"><ha-icon icon=${notice.error ? 'mdi:alert-circle-outline' : notice.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${notice.text}</span></p>` : nothing}</div>
-        ${advice ? this._renderActions(room, advice, paused, admin, contactSilent) : nothing}
+        ${advice ? this._renderActions(room, advice, paused, admin, contactSilent, nothingToChoose) : nothing}
       </article>
     `;
   }
@@ -1541,6 +1574,7 @@ export class AirAdviceSection extends LitElement {
     paused: boolean,
     admin: boolean,
     contactSilent: boolean,
+    nothingToChoose = false,
   ): TemplateResult | typeof nothing {
     const id = room.room_id;
     const heading = `air-room-${id}`;
@@ -1594,10 +1628,12 @@ export class AirAdviceSection extends LitElement {
     // other rooms of it.
     const mark = !ending && !advice.airing && (needed || Boolean(advice.paused_request && paused)
       || advice.available && !['wait', 'keep_closed', 'warming_up'].includes(advice.state));
-    const choose = Boolean(admin && room.plan.route_missing && !advice.airing);
+    // With no room to choose, a window is drawn in the floor plan instead.
+    const choose = Boolean(admin && room.plan.route_missing && !advice.airing && !nothingToChoose);
     // No advice: the sensors of a room are linked in the floor plan. A
     // humidity without its temperature is a sensor to check, not to link.
-    const plan = admin && !advice.available && !advice.airing && !needed && advice.humidity == null;
+    const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose
+      || !advice.available && !needed && advice.humidity == null);
     const pause = !paused && (advice.recommended || needed) && !room.plan.route_missing;
     const scoped = [mark ? 'Mark as aired' : '', paused ? 'Resume' : '', pause ? 'Pause reminders' : ''].filter(Boolean);
     const count = (ending ? (detected ? 2 : 1) : 0) + (choose ? 1 : 0) + (plan ? 1 : 0) + scoped.length;
@@ -1700,8 +1736,11 @@ export class AirAdviceSection extends LitElement {
       : usedName && usedWeather !== home.outdoor.weather_entity
         ? this._t('This weather source is no longer available. Until you choose another, {name} is used.', { name: usedName })
         : this._t('This weather source is no longer available. Choose another so the advice knows the outdoor air.');
-    // Phones the last message could not be sent to; a test says more.
-    const failedPhones = (overview.failed_phones ?? []).map(service => this._phone(service));
+    // Phones the last message could not be sent to; a test says more. A
+    // phone unticked here gets no message, a test neither: not named.
+    const failedPhones = (overview.failed_phones ?? [])
+      .filter(service => home.notify.targets !== 'services' || home.notify.services.includes(service))
+      .map(service => this._phone(service));
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
     // A blank or unreadable field keeps the value it had; a value out of
@@ -1921,7 +1960,7 @@ export class AirAdviceSection extends LitElement {
                   <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })}</small>
                 </div>
                 ${failedPhones.length && !this._testResult ? html`
-                  <p class="status error failed-phones"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message could not be sent to {phones}. Send a test message to check.', { phones: this._list(failedPhones) })}</span></p>
+                  <p class="status error failed-phones" tabindex="-1"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })} ${this._t('Send a test message to check.')}${home.notify.targets === 'services' ? html` ${this._t('If a phone keeps failing, untick it under Chosen phones.')}` : nothing}</span></p>
                 ` : nothing}
                 <div class="test-row">
                   <button class="btn test-send" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
@@ -2090,7 +2129,7 @@ export class AirAdviceSection extends LitElement {
           ${windowless && !others.length && !goneVia.length ? html`
             <div class="field choices" data-via-empty>
               <span class="label">${this._t('Aired through')}</span>
-              <small class="phones-help">${this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set a room next to it to have a window that opens.')}</small>
+              <small class="phones-help">${this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.')}</small>
             </div>
           ` : nothing}
           <div class="field">

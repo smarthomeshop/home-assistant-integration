@@ -16,6 +16,32 @@ DEFAULT_TRACK_HANDOFF_HOLD_MS = 1800
 DEFAULT_TRACK_Z_TOLERANCE_MM = 700
 CLIMATE_METRICS = ("temperature", "humidity", "co2")
 CLIMATE_STRATEGIES = {"average", "primary", "separate"}
+# What a sensor in a room can report. A reading outside this (a sensor starting
+# up or failing) is a fault, not the air of the room, and is left out before
+# the room's sensors are averaged.
+CLIMATE_RANGES: dict[str, tuple[float, float]] = {
+    "temperature": (-40.0, 80.0),
+    "humidity": (1.0, 100.0),
+    "co2": (250.0, 40000.0),
+}
+# A humidity sensor can round a saturated room to a little over 100%.
+HUMIDITY_ROUNDING = 5.0
+
+
+def plausible_climate(metric: str, value: float | None) -> float | None:
+    """Return the reading, or None when no room can have it.
+
+    A humidity just over 100% counts as 100%.
+    """
+    if value is None:
+        return None
+    bounds = CLIMATE_RANGES.get(metric)
+    if bounds is None:
+        return value
+    low, high = bounds
+    if metric == "humidity" and high < value <= high + HUMIDITY_ROUNDING:
+        return high
+    return value if low <= value <= high else None
 
 
 def _source_id(room_id: str, source: dict[str, Any], index: int) -> str:

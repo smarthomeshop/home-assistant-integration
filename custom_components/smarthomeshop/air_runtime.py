@@ -121,6 +121,27 @@ def _celsius(value: float | None, unit: Any) -> float | None:
     return value
 
 
+# What the outdoor air can be. A reading outside this (a sensor starting up or
+# failing, a weather service with a fault) is no reading: the weather entity
+# fills in for an own sensor, and otherwise the value is unknown. A humidity
+# just over 100% counts as 100%.
+OUTDOOR_RANGES: dict[str, tuple[float, float]] = {
+    "temperature": (-60.0, 60.0),
+    "humidity": (1.0, 100.0),
+    "wind_speed": (0.0, 75.0),
+}
+
+
+def plausible_outdoor(metric: str, value: float | None) -> float | None:
+    """Return the outdoor reading, or None when the outdoor air cannot have it."""
+    if value is None:
+        return None
+    low, high = OUTDOOR_RANGES[metric]
+    if metric == "humidity" and high < value <= high + 5.0:
+        return high
+    return value if low <= value <= high else None
+
+
 def _metres_per_second(value: float | None, unit: Any) -> float | None:
     if value is None:
         return None
@@ -151,7 +172,7 @@ def read_outdoor(hass: HomeAssistant, outdoor: dict[str, Any]) -> dict[str, Any]
     """Return the outdoor temperature, humidity and wind that are known.
 
     Own outdoor sensors win over the weather entity, which fills in whatever
-    they do not measure.
+    they do not measure, or measure as something the outdoor air cannot be.
     """
     result: dict[str, Any] = {
         "temperature": None,
@@ -167,24 +188,25 @@ def read_outdoor(hass: HomeAssistant, outdoor: dict[str, Any]) -> dict[str, Any]
     if weather is not None and str(weather.state).lower() not in _INVALID:
         attributes = weather.attributes
         result["weather_entity"] = weather_id
-        result["temperature"] = _celsius(
+        result["temperature"] = plausible_outdoor("temperature", _celsius(
             _number(attributes.get("temperature")), attributes.get("temperature_unit")
-        )
-        result["humidity"] = _number(attributes.get("humidity"))
-        result["wind_speed"] = _metres_per_second(
+        ))
+        result["humidity"] = plausible_outdoor("humidity", _number(attributes.get("humidity")))
+        result["wind_speed"] = plausible_outdoor("wind_speed", _metres_per_second(
             _number(attributes.get("wind_speed")), attributes.get("wind_speed_unit")
-        )
+        ))
 
     temperature, state = _state_number(hass, outdoor.get("temperature_entity"))
     if temperature is not None:
-        result["temperature"] = _celsius(
+        temperature = plausible_outdoor("temperature", _celsius(
             temperature, state.attributes.get("unit_of_measurement")
-        )
+        ))
+    if temperature is not None:
+        result["temperature"] = temperature
     humidity, _state = _state_number(hass, outdoor.get("humidity_entity"))
+    humidity = plausible_outdoor("humidity", humidity)
     if humidity is not None:
         result["humidity"] = humidity
-    if result["humidity"] is not None:
-        result["humidity"] = min(100.0, max(0.0, result["humidity"]))
     return result
 
 
@@ -458,12 +480,19 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for service in failed:
             record[service] = now.isoformat()
 
-    def failed_phones(self, existing: Iterable[str]) -> list[str]:
-        """Return the phones, of those that still exist, that missed their last message.
+    def failed_phones(self, existing: Iterable[str], notify: dict[str, Any]) -> list[str]:
+        """Return the phones that missed their last message and still get them.
 
-        The settings name them, so a phone that keeps failing is noticed.
+        The dashboard and the settings name them, so a phone that keeps
+        failing is noticed. A phone that is gone or no longer chosen, or any
+        phone while the messages are off, is not named: no message, a test
+        message neither, would go to it to show it works again.
         """
+        if not notify.get("enabled"):
+            return []
         present = set(existing)
+        if notify.get("targets") == "services":
+            present &= set(notify.get("services") or [])
         return sorted(service for service in self._failed_phones if service in present)
 
     async def async_setup(self) -> None:

@@ -852,8 +852,12 @@ def _run_radar_room(
     states: dict[str, State] | None = None,
     aggregation: dict[str, object] | None = None,
     reported_mode: str | None = None,
+    second_device: bool = False,
 ) -> dict[str, object]:
-    """Run one room snapshot with registry aliases and target evidence."""
+    """Run one room snapshot with registry aliases and target evidence.
+
+    With `second_device`, a second product ("registry-radar-b") can be linked.
+    """
     from custom_components.smarthomeshop import room_runtime
 
     profile_contract = SimpleNamespace(
@@ -881,8 +885,20 @@ def _run_radar_room(
             ),
         ),
     )
+    profiles = [profile]
+    if second_device:
+        profiles.append(
+            SimpleNamespace(
+                device_id="registry-radar-b",
+                entity_prefix="second-prefix",
+                aliases=(),
+                name="Radar B",
+                profile=profile_contract,
+                targets=profile.targets,
+            )
+        )
     monkeypatch.setattr(
-        room_runtime, "discover_radar_device_profiles", lambda _hass: [profile]
+        room_runtime, "discover_radar_device_profiles", lambda _hass: profiles
     )
     monkeypatch.setattr(room_runtime.er, "async_get", lambda _hass: object())
     monkeypatch.setattr(
@@ -1042,6 +1058,110 @@ def test_climate_primary_alias_maps_to_retained_physical_source(monkeypatch) -> 
     assert room["climate"]["temperature"]["value"] == 21.5
     assert room["climate"]["temperature"]["primary_source_id"] == "retained"
     assert room["climate"]["temperature"]["source_ids"] == ["retained"]
+
+
+def _two_products_in_one_room(monkeypatch, readings: dict[str, dict[str, str]]):
+    """Run a room measured by two products, with their readings per metric."""
+    from custom_components.smarthomeshop import room_runtime
+
+    names = {"registry-radar": "a", "registry-radar-b": "b"}
+    monkeypatch.setattr(
+        room_runtime,
+        "_resolve_climate_entities",
+        lambda _hass, device_id: {
+            metric: f"sensor.{names[device_id]}_{metric}"
+            for metric in ("temperature", "humidity", "co2")
+        },
+    )
+    units = {"temperature": "°C", "humidity": "%", "co2": "ppm"}
+    states = {
+        f"sensor.{name}_{metric}": State(
+            f"sensor.{name}_{metric}", value, {"unit_of_measurement": units[metric]}
+        )
+        for name, metrics in readings.items()
+        for metric, value in metrics.items()
+    }
+    states.update({
+        "binary_sensor.radar_presence": State("binary_sensor.radar_presence", "on"),
+        "sensor.radar_target_count": State("sensor.radar_target_count", "1"),
+        "binary_sensor.radar_target_1_presence": State(
+            "binary_sensor.radar_target_1_presence", "on"
+        ),
+    })
+    return _run_radar_room(
+        monkeypatch,
+        sensors=[
+            {"id": "a", "deviceId": "legacy-alias-a"},
+            {"id": "b", "deviceId": "registry-radar-b"},
+        ],
+        second_device=True,
+        states=states,
+    )
+
+
+def test_a_reading_no_room_can_have_is_left_out_before_the_average(monkeypatch) -> None:
+    """One product saying 0 ppm does not halve the room's CO2."""
+    room = _two_products_in_one_room(
+        monkeypatch,
+        {
+            "a": {"temperature": "21.0", "humidity": "100.4", "co2": "0"},
+            "b": {"temperature": "19.0", "humidity": "60", "co2": "1200"},
+        },
+    )
+    co2 = room["climate"]["co2"]
+    assert co2["value"] == 1200
+    assert co2["source_ids"] == ["b"]
+    assert co2["capable_sources"] == 2
+    assert co2["fresh_sources"] == 1
+    assert co2["degraded"] is True
+    # A humidity rounded to just over 100% counts as 100%.
+    assert room["climate"]["humidity"]["value"] == 80.0
+    assert room["climate"]["temperature"]["value"] == 20.0
+
+
+def test_a_product_saying_0_ppm_during_an_airing_does_not_end_it(monkeypatch) -> None:
+    """From two products' readings to the advice: no Aired enough on a fault."""
+    from custom_components.smarthomeshop.air_advice import AirSettings
+    from custom_components.smarthomeshop.air_geometry import Opening
+    from custom_components.smarthomeshop.air_room import default_room_state, step_room
+
+    state = default_room_state()
+    samples: list[dict[str, object]] = []
+    now = datetime(2026, 1, 15, 8, 0, tzinfo=UTC)
+    events: list[str] = []
+    result: dict[str, object] = {}
+    for minute, (co2_a, co2_b, window_open) in enumerate(
+        [("1200", "1200", False), ("1200", "1200", True), ("0", "1200", True), ("0", "1180", True)]
+    ):
+        room = _two_products_in_one_room(
+            monkeypatch,
+            {
+                "a": {"temperature": "20.0", "humidity": "50", "co2": co2_a},
+                "b": {"temperature": "20.0", "humidity": "50", "co2": co2_b},
+            },
+        )
+        climate = room["climate"]
+        state, result, happened = step_room(
+            state,
+            now=now + timedelta(minutes=minute + 1),
+            local_date=now.date().isoformat(),
+            temperature=climate["temperature"]["value"],
+            humidity=climate["humidity"]["value"],
+            co2=climate["co2"]["value"],
+            occupied=True,
+            window_open=window_open,
+            outdoor={"temperature": 5.0, "mean_temperature": 5.0, "humidity": 85.0, "wind_speed": 1.0},
+            heating=False,
+            limits=AirSettings(),
+            samples=samples,
+            volume=41.6,
+            opening=Opening(area_m2=1.2, height_m=1.2, count=1),
+        )
+        events.extend(event["type"] for event in happened)
+    # Averaged with the 0 ppm, the room would read 600 and be aired enough.
+    assert events == ["airing_recommended", "airing_started"]
+    assert result["state"] == "airing"
+    assert result["co2"] == 1180
 
 
 def test_invalid_aggregation_settings_are_normalized_safely() -> None:
@@ -1272,6 +1392,21 @@ def test_temperature_values_are_normalized_before_room_average() -> None:
     assert _normalise_climate_value("temperature", fahrenheit) == 20
     assert round(_normalise_climate_value("temperature", kelvin) or -1, 5) == 20
     assert _normalise_climate_value("temperature", unsupported) is None
+
+    def reading(value: str, unit: str) -> State:
+        return State(
+            "sensor.reference", value, {"unit_of_measurement": unit},
+            last_changed=now, last_reported=now, last_updated=now,
+        )
+
+    # A reading no room can have is no reading, also after converting it.
+    assert _normalise_climate_value("co2", reading("0", "ppm")) is None
+    assert _normalise_climate_value("co2", reading("850", "ppm")) == 850
+    assert _normalise_climate_value("humidity", reading("-1", "%")) is None
+    assert _normalise_climate_value("humidity", reading("100.4", "%")) == 100.0
+    assert _normalise_climate_value("humidity", reading("120", "%")) is None
+    assert _normalise_climate_value("temperature", reading("0", "K")) is None
+    assert _normalise_climate_value("temperature", reading("-459.67", "°F")) is None
 
 
 def test_steady_presence_trusts_home_assistant_availability() -> None:

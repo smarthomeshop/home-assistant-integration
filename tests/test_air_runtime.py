@@ -146,7 +146,7 @@ def test_own_outdoor_sensors_win_over_the_weather():
         [
             _weather(),
             State("sensor.garden_temperature", "41", {"unit_of_measurement": "°F"}),
-            State("sensor.garden_humidity", "140"),
+            State("sensor.garden_humidity", "100.4"),
         ]
     )
     outdoor = read_outdoor(
@@ -157,7 +157,45 @@ def test_own_outdoor_sensors_win_over_the_weather():
         },
     )
     assert outdoor["temperature"] == pytest.approx(5.0)
+    # Rounded to just over 100%: saturated air.
     assert outdoor["humidity"] == 100.0
+
+
+def test_an_outdoor_reading_the_air_cannot_have_is_no_reading():
+    # Own sensors that fail: the weather fills in.
+    hass = _hass(
+        [
+            _weather(),
+            State("sensor.garden_temperature", "-273.15", {"unit_of_measurement": "°C"}),
+            State("sensor.garden_humidity", "-1"),
+        ]
+    )
+    sensors = {
+        "temperature_entity": "sensor.garden_temperature",
+        "humidity_entity": "sensor.garden_humidity",
+    }
+    outdoor = read_outdoor(hass, sensors)
+    assert outdoor["temperature"] == 6.0
+    assert outdoor["humidity"] == 82
+    # A weather service with a fault: no value, not one made to fit.
+    hass = _hass([_weather(temperature=-300, humidity=150, wind_speed=900, wind_speed_unit="m/s")])
+    assert read_outdoor(hass, {}) == {
+        "temperature": None,
+        "humidity": None,
+        "wind_speed": None,
+        "weather_entity": "weather.home",
+    }
+    # Both wrong: unknown, as without any source.
+    hass = _hass(
+        [
+            _weather(temperature=-300, humidity=150),
+            State("sensor.garden_temperature", "0", {"unit_of_measurement": "K"}),
+            State("sensor.garden_humidity", "0"),
+        ]
+    )
+    outdoor = read_outdoor(hass, sensors)
+    assert outdoor["temperature"] is None
+    assert outdoor["humidity"] is None
 
 
 def test_a_sensor_without_a_value_leaves_the_weather_in_place():
@@ -293,14 +331,22 @@ def test_the_phones_a_message_could_not_be_sent_to_are_named_until_one_is(monkey
     day = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
     asyncio.run(coordinator._notify_airing(room, {}, settings, day))
     phones = ["mobile_app_phone", "mobile_app_tablet"]
-    assert coordinator.failed_phones(phones) == ["mobile_app_tablet"]
+    notify = settings["notify"]
+    assert coordinator.failed_phones(phones, notify) == ["mobile_app_tablet"]
     # Kept with the home, so over a restart; a phone that is gone is not named.
     assert coordinator._runtime["_home"]["failed_phones"] == {"mobile_app_tablet": day.isoformat()}
-    assert coordinator.failed_phones(["mobile_app_phone"]) == []
+    assert coordinator.failed_phones(["mobile_app_phone"], notify) == []
+    # Unticked under Chosen phones, or with the messages off, no message goes
+    # to it, so it is not named; ticked again, it is.
+    chosen = {**notify, "targets": "services", "services": ["mobile_app_phone"]}
+    assert coordinator.failed_phones(phones, chosen) == []
+    chosen["services"] = phones
+    assert coordinator.failed_phones(phones, chosen) == ["mobile_app_tablet"]
+    assert coordinator.failed_phones(phones, {**notify, "enabled": False}) == []
     # Once a message reaches it, a test message too, it is no longer named.
     coordinator.hass.failing = set()
     asyncio.run(coordinator.async_test_notification({"targets": "all"}))
-    assert coordinator.failed_phones(phones) == []
+    assert coordinator.failed_phones(phones, notify) == []
 
 
 def test_a_chosen_weather_entity_that_is_gone_falls_back(monkeypatch):
@@ -534,6 +580,31 @@ def _update(coordinator):
 
     coordinator.data = asyncio.run(run())
     return coordinator.data
+
+
+def test_a_failing_outdoor_sensor_does_not_reach_the_advice(monkeypatch):
+    """From the outdoor sensors to the advice: the weather fills in."""
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={
+            "outdoor": {
+                "temperature_entity": "sensor.garden_temperature",
+                "humidity_entity": "sensor.garden_humidity",
+            }
+        },
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+        states=[
+            State("sensor.garden_temperature", "-273.15", {"unit_of_measurement": "°C"}),
+            State("sensor.garden_humidity", "-1"),
+        ],
+    )
+    room = _update(coordinator)["bedroom"]
+    assert room["state"] == "air"
+    assert room["minutes"] >= 3
+    assert coordinator.outdoor["temperature"] == 6.0
+    assert coordinator.outdoor["humidity"] == 82
+    assert coordinator._runtime[HOME_KEY]["outdoor_mean"] == 6.0
 
 
 def test_a_stuffy_room_gets_the_advice_to_air(monkeypatch):

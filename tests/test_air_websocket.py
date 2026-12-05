@@ -216,6 +216,9 @@ def test_the_overview_names_the_phones_a_message_could_not_be_sent_to(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
     at = "2026-01-10T12:00:00+00:00"
     coordinator._runtime = {"_home": {"failed_phones": {"mobile_app_phone": at, "mobile_app_gone": at}}}
+    # Not while the messages are off.
+    assert _call(air_websocket.ws_get_air, hass, _Connection()).result["failed_phones"] == []
+    hass.data[DOMAIN]["store"].settings = {"notify": {"enabled": True, "targets": "all"}}
     # Only phones that still exist, and only for an administrator.
     assert _call(air_websocket.ws_get_air, hass, _Connection()).result["failed_phones"] == ["mobile_app_phone"]
     assert _call(air_websocket.ws_get_air, hass, _Connection(admin=False)).result["failed_phones"] == []

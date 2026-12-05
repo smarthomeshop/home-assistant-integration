@@ -475,7 +475,7 @@ export const airDiagnosis = (
  * The one sentence that says what to do. `admin` is false for somebody who
  * cannot open the settings, who is then pointed to somebody who can.
  */
-export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true): AirPhrase => {
+export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase => {
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
@@ -495,6 +495,10 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'air':
     case 'air_briefly':
       if (route?.route_missing) {
+        // No other room has a window that opens: nothing to choose yet.
+        if (admin && !choosable) {
+          return ['This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.'];
+        }
         return admin
           ? ['This room needs fresh air but has no window. Leave its door open, or choose in the settings which room it is aired through.']
           : ['This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.'];
@@ -706,13 +710,24 @@ export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null
 };
 
 /** What that room says about itself, under the headline. */
+/** What a room whose window is needed lacks to judge its own air, as its own headline says it. */
+const airOwnTooFew = (advice: AirAdvice): AirPhrase => {
+  if (advice.humidity != null && advice.temperature == null) {
+    return ['This room itself reports its humidity but not its temperature, so its air is not judged.'];
+  }
+  if (advice.temperature != null && advice.humidity == null && advice.co2 == null) {
+    return ['This room itself reports only its temperature, so its air is not judged.'];
+  }
+  return ['This room itself has too few measurements to judge its air.'];
+};
+
 export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
   if (!advice || !airWindowIsNeeded(advice, route)) return null;
   const many = (route?.route_windows ?? 1) > 1;
   switch (advice.state) {
     case 'ok':
       // Too little measured to judge its air: said so, not called fine.
-      if (!advice.available) return ['This room itself has too few measurements to judge its air.'];
+      if (!advice.available) return airOwnTooFew(advice);
       return advice.co2 != null && advice.humidity != null && advice.temperature == null
         ? ['The CO2 in this room itself is fine.']
         : ['The air in this room itself is fine.'];
@@ -743,9 +758,7 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
         ? 'Afterwards, close the windows again: the outdoor air would not dry this room now.'
         : 'Afterwards, close the window again: the outdoor air would not dry this room now.'];
     default:
-      return [airTooFewReadings(advice)
-        ? 'This room itself has too few measurements to judge its air.'
-        : 'This room itself has no readings right now.'];
+      return airTooFewReadings(advice) ? airOwnTooFew(advice) : ['This room itself has no readings right now.'];
   }
 };
 

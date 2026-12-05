@@ -35,6 +35,7 @@ from .air_physics import (
     co2_after_presence,
     fraction_replaced,
 )
+from .room_config import plausible_climate
 
 # Air a closed room exchanges through gaps and vents, in room volumes per hour.
 CLOSED_AIR_CHANGES_PER_HOUR = 0.5
@@ -66,13 +67,6 @@ WARM_UP_MARGIN = 0.5
 WARM_UP_SHORTEST_MINUTES = 10.0
 # How long a room's cooling still counts against the next airing.
 WARM_UP_MEMORY_MINUTES = 180.0
-# What a room can measure. A reading outside this (a sensor starting up or
-# failing) is a fault, not the air of the room.
-PLAUSIBLE: dict[str, tuple[float, float]] = {
-    "temperature": (-30.0, 60.0),
-    "humidity": (1.0, 100.0),
-    "co2": (250.0, 40000.0),
-}
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
 # Readings further apart than this count as a gap: the time in between is not
@@ -295,9 +289,11 @@ def step_room(
     _roll_day(state, local_date)
     # A reading no room can have counts as missed: it does not end an airing
     # and is not learned from, and the last real reading stands in for it.
-    temperature = plausible("temperature", temperature)
-    humidity = plausible("humidity", humidity)
-    co2 = plausible("co2", co2)
+    # Each sensor's readings are checked before the room averages them
+    # (room_runtime); this catches whatever reaches the room another way.
+    temperature = plausible_climate("temperature", temperature)
+    humidity = plausible_climate("humidity", humidity)
+    co2 = plausible_climate("co2", co2)
     # Noticing an airing looks at what was measured, gaps included: a held
     # reading would look like a room that stopped cooling.
     measured_temperature, measured_humidity = temperature, humidity
@@ -1046,14 +1042,6 @@ def _day_humidity(
         observed = min(DAY_HUMIDITY_MINUTES, observed + step)
     state["day_humidity"] = {"value": value, "at": now.isoformat(), "observed": round(observed, 2)}
     return value, observed / 60
-
-
-def plausible(metric: str, value: float | None) -> float | None:
-    """Return the reading, or None when no room can measure it."""
-    if value is None:
-        return None
-    low, high = PLAUSIBLE[metric]
-    return value if low <= value <= high else None
 
 
 def _hold_reading(

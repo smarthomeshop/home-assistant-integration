@@ -131,8 +131,11 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
         "rooms": rooms,
         "outdoor": dict(coordinator.outdoor) if coordinator else {},
         "available": bool(coordinator and coordinator.last_update_success),
-        # Phones the last message could not be sent to, for the settings.
-        "failed_phones": coordinator.failed_phones(mobile_notify_services(hass))
+        # Phones the last message could not be sent to, for the dashboard and
+        # the settings.
+        "failed_phones": coordinator.failed_phones(
+            mobile_notify_services(hass), settings["notify"]
+        )
         if coordinator and admin
         else [],
         "options": {

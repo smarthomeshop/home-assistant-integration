@@ -131,6 +131,11 @@ test('the headline asks for every window the time counts on and names the doors'
   // A room without a window and without a room to air through asks for a way instead.
   assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true })[0],
     'This room needs fresh air but has no window. Leave its door open, or choose in the settings which room it is aired through.');
+  // No other room has a window that opens: nothing to choose, so the floor plan.
+  assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true }, true, false)[0],
+    'This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.');
+  assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true }, false, false)[0],
+    'This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.');
 });
 
 test('the headline follows an airing past its planned time and a planned stop', () => {
@@ -738,7 +743,10 @@ test('a room with too few readings says which one is missing', () => {
   assert.ok(source.includes("unmeasured ? nothing : html`<span>${this._t('Still learning this room')}</span>`"));
   // An administrator gets a way to where sensors are linked, unless only a
   // temperature is missing next to a humidity: that sensor is to check.
-  assert.ok(source.includes("const plan = admin && !advice.available && !advice.airing && !needed && advice.humidity == null;"));
+  assert.ok(source.includes("const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose\n      || !advice.available && !needed && advice.humidity == null);"));
+  // With no room to choose, Open floor plan takes the place of Choose a room.
+  assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && !nothingToChoose);"));
+  assert.ok(source.includes("&& !overview.rooms.some(other => other.room_id !== room.room_id && this._opens(other, other.settings.window_mode));"));
   assert.ok(source.includes("<ha-icon icon=\"mdi:floor-plan\"></ha-icon>${this._t('Open floor plan')}"));
   // CO2 with a humidity but no temperature: the humidity is not judged, said
   // to everyone.
@@ -850,6 +858,12 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // named, and a disabled contact by the name it still has.
   assert.ok(source.includes('weatherHelp,'));
   assert.ok(source.includes('overview.failed_phones ?? []'));
+  // Only the phones messages still go to, as the dialog stands, and on the
+  // dashboard for an administrator, with a way to that line.
+  assert.ok(source.includes(".filter(service => home.notify.targets !== 'services' || home.notify.services.includes(service))"));
+  assert.ok(source.includes("${admin && overview.settings.enabled && rooms.length && overview.failed_phones?.length ? html`"));
+  assert.ok(source.includes("@click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>"));
+  assert.ok(source.includes('<p class="status error failed-phones" tabindex="-1">'));
   assert.ok(source.includes('advice?.missing_contact_names?.[entity]'));
   // The warning colour and "untick one" only when a box cannot be ticked.
   assert.ok(source.includes('const blocked = capped && full;'));
@@ -865,8 +879,14 @@ test('what keeps a window from counting as closed, or a room from being aired, i
       'This weather source is no longer available. Until you choose another, {name} is used.',
       'This weather source is no longer available. Choose another so the advice knows the outdoor air.',
       'Set both to the same time to get messages at any hour.',
-      'The last message could not be sent to {phones}. Send a test message to check.',
-      'No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set a room next to it to have a window that opens.',
+      'The last message to {phones} could not be sent.',
+      'Send a test message to check.',
+      'If a phone keeps failing, untick it under Chosen phones.',
+      'Check the phones',
+      'No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.',
+      'This room itself reports only its temperature, so its air is not judged.',
+      'This room itself reports its humidity but not its temperature, so its air is not judged.',
+      'This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.',
       'Open the room settings',
       'An administrator can untick it in the settings.',
       'An administrator can untick them in the settings.',
@@ -938,7 +958,11 @@ test('the room whose window a request needs says so while it does not ask itself
   // Without a temperature only its CO2 is judged.
   assert.deepEqual(airWindowOwn({ ...fresh, temperature: null }, window), ['The CO2 in this room itself is fine.']);
   // Too little measured to judge its air: said so, not called fine.
-  assert.deepEqual(airWindowOwn({ ...fresh, available: false, co2: null, humidity: null, temperature: 21 }, window), ['This room itself has too few measurements to judge its air.']);
+  // Which one it lacks, as its own headline would say.
+  assert.deepEqual(airWindowOwn({ ...fresh, available: false, co2: null, humidity: null, temperature: 21 }, window), ['This room itself reports only its temperature, so its air is not judged.']);
+  assert.deepEqual(airWindowOwn({ ...fresh, available: false, co2: null, humidity: 60, temperature: null }, window), ['This room itself reports its humidity but not its temperature, so its air is not judged.']);
+  assert.deepEqual(airWindowOwn({ ...fresh, state: 'unknown', available: false, co2: null, humidity: 60, temperature: null }, window), ['This room itself reports its humidity but not its temperature, so its air is not judged.']);
+  assert.deepEqual(airWindowOwn({ ...fresh, available: false, co2: 900, humidity: null, temperature: 21 }, window), ['This room itself has too few measurements to judge its air.']);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: 1 }) }), window), ['Open the window here for about 1 minute to air {rooms}.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: null, cooling: true, rooms_cool: true }) }), window), ['Open the window here to cool {rooms}, for as long as it stays cooler outside.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(fresh, { ...window, route_windows: 2 }), ['Open the windows here for about {minutes} minutes to air {rooms}.', { rooms: ['Bijkeuken', 'Gastentoilet'], minutes: 9 }]);

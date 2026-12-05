@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, LOGGER
 from .device_linking import product_for_registry_device, resolve_source_device
 from .radar_profiles import RadarDeviceProfile, discover_radar_device_profiles
-from .room_config import CLIMATE_METRICS, normalize_room_config
+from .room_config import CLIMATE_METRICS, normalize_room_config, plausible_climate
 
 INVALID_STATES = {"", "unknown", "unavailable", "none", "null", "nan"}
 ROOM_RUNTIME_COORDINATOR = "room_runtime"
@@ -140,7 +140,11 @@ def _target_count_state_status(
 
 
 def _normalise_climate_value(metric: str, state: State | None) -> float | None:
-    """Normalize supported climate units to the room entity's native units."""
+    """Normalize supported climate units to the room entity's native units.
+
+    A reading no room can have (0 ppm, 0 K) is None, so it is left out of the
+    room's average like a missing one.
+    """
     if state is None or _state_value(state) is None:
         return None
     try:
@@ -150,14 +154,14 @@ def _normalise_climate_value(metric: str, state: State | None) -> float | None:
     if not math.isfinite(value):
         return None
     if metric != "temperature":
-        return value
+        return plausible_climate(metric, value)
     unit = str(state.attributes.get("unit_of_measurement") or "°C").strip().lower()
     if unit in {"°c", "c", "celsius"}:
-        return value
+        return plausible_climate(metric, value)
     if unit in {"°f", "f", "fahrenheit"}:
-        return (value - 32) * 5 / 9
+        return plausible_climate(metric, (value - 32) * 5 / 9)
     if unit in {"k", "kelvin"}:
-        return value - 273.15
+        return plausible_climate(metric, value - 273.15)
     return None
 
 
