@@ -23,6 +23,7 @@ from .air_advice import (
     airing_progress,
     evaluate,
     exchange_minutes,
+    fresh_co2_target,
     minutes_until_needed,
 )
 from .air_detection import airing_end, airing_started, airing_stopped
@@ -507,6 +508,8 @@ def step_room(
                 "co2": first.get("co2")
                 if first.get("co2") is not None or source != "window" or not co2_held
                 else effective_co2,
+                # That held reading may be minutes old: not one to learn from.
+                "co2_held": first.get("co2") is None and source == "window" and co2_held,
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
                 "absolute_humidity": first.get("absolute_humidity"),
                 "temperature": first.get("temperature"),
@@ -578,6 +581,17 @@ def step_room(
         started = _parse(session.get("started")) or now
         elapsed = max(0.0, (now - started).total_seconds() / 60)
         first = session.get("start") or {}
+        targets = session.get("targets") if isinstance(session.get("targets"), dict) else None
+        if (
+            co2 is not None
+            and not session.get("cooling")
+            and first.get("co2") is None
+            and (targets or {}).get("co2") is None
+        ):
+            # The CO2 sensor had nothing at the start and reports again: from
+            # now on its readings judge the airing, as they would have.
+            targets = {**(targets or {}), "co2": fresh_co2_target(limits)}
+            session["targets"] = targets
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -589,7 +603,7 @@ def step_room(
             conditions,
             limits,
             session.get("time_constant"),
-            targets=session.get("targets") if isinstance(session.get("targets"), dict) else None,
+            targets=targets,
             limited_by=session.get("limited_by"),
             outdoor_absolute=outdoor_absolute,
             cooling=bool(session.get("cooling")),
@@ -807,12 +821,16 @@ def _finish(
         learn_minutes = reached["minutes"]
         learn_end = {key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature")}
     seen = False
+    start = session.get("start") or {}
+    if start.get("co2_held"):
+        # The CO2 at the start was a held reading: learn from the rest.
+        start = {**start, "co2": None}
     if learn:
         state["model"], seen = learn_from_airing(
             state["model"],
             minutes=learn_minutes,
             modelled_time_constant=session.get("modelled_time_constant"),
-            start=session.get("start") or {},
+            start=start,
             end=learn_end,
             outdoor=session.get("outdoor") or {},
         )

@@ -352,7 +352,9 @@ test('every sentence is translated in every language', () => {
       for (const shared of [plan(), plan({ minutes: 1 }), plan({ minutes: null }), plan({ minutes: null, cooling: true, rooms_cool: true })]) {
         const needed = advice({ state, recommended: false, shared });
         collect(airWindowNeeded(needed, { ...window, route_windows }));
-        collect(airWindowOwn(needed, window));
+        collect(airWindowOwn(needed, { ...window, route_windows }));
+        collect(airWindowOwn(advice({ state, recommended: false, shared, outdoor_temperature: 20, temperature: 22, outdoor_humidity_assumed: true }), { ...window, route_windows }));
+        collect(airShared(needed, window));
         sources.add(airBadge(needed, NOW, window).label);
       }
     }
@@ -444,8 +446,10 @@ test('the card of a window room asks to keep the doors of the rooms behind it op
   const behind = { has_window: false, via_names: ['Bedroom'], route_windows: 1, route_doors: 1 };
   assert.equal(airShared(advice({ shared: plan({ rooms: [] }) }), behind), null);
   assert.deepEqual(airShared(advice({ shared: plan({ rooms: ['Toilet'] }) }), behind), ['Keep the door to {rooms} open too, so it is aired as well.', { rooms: ['Toilet'] }]);
+  // Fine itself while the rooms behind it ask: the same line, with its Window needed headline.
+  assert.deepEqual(airShared(advice({ state: 'ok', recommended: false, shared: plan() }), window), ['Keep the door to {rooms} open too, so it is aired as well.', { rooms: ['Bathroom'] }]);
   // Nothing asked for: no line.
-  assert.equal(airShared(advice({ state: 'ok', recommended: false, shared: plan() }), window), null);
+  assert.equal(airShared(advice({ state: 'ok', recommended: false, shared: plan({ asked: [] }) }), window), null);
   assert.equal(airShared(advice({ minutes: 5 }), window), null);
 });
 
@@ -690,10 +694,16 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: 1 }) }), window), ['Open the window here for about 1 minute to air {rooms}.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: null, cooling: true, rooms_cool: true }) }), window), ['Open the window here to cool {rooms}, for as long as it stays cooler outside.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(fresh, { ...window, route_windows: 2 }), ['Open the windows here for about {minutes} minutes to air {rooms}.', { rooms: ['Bijkeuken', 'Gastentoilet'], minutes: 9 }]);
-  // Better kept closed itself: still asked, and told to close it again.
-  const warm = advice({ ...fresh, state: 'keep_closed' });
+  // The doors to the rooms behind it, as the message says.
+  assert.deepEqual(airShared(fresh, window), ['Keep the doors to {rooms} open too, so they are aired as well.', { rooms: ['Bijkeuken', 'Gastentoilet'] }]);
+  // Better kept closed itself: still asked, and told to close it again, and why.
+  const warm = advice({ ...fresh, state: 'keep_closed', outdoor_temperature: 27, temperature: 25 });
   assert.deepEqual(airHeadline(warm, window, true)[0], 'Open the window here for about {minutes} minutes to air {rooms}.');
-  assert.deepEqual(airWindowOwn(warm, window), ['Afterwards, keep this room closed: it is warmer outside.']);
+  assert.deepEqual(airWindowOwn(warm, window), ['Afterwards, close the window again: it is warmer outside.']);
+  // Cooler outside, but not by enough to help: not "warmer outside".
+  const mild = advice({ ...warm, outdoor_temperature: 25, temperature: 26 });
+  assert.deepEqual(airWindowOwn(mild, { ...window, route_windows: 2 }), ['Afterwards, close the windows again: the outdoor air is not cool enough to help yet.']);
+  assert.deepEqual(airWindowOwn(advice({ ...fresh, state: 'wait' }), window), ['Afterwards, close the window again: the outdoor air would not dry this room now.']);
   // Without the route it is the room's own badge.
   assert.deepEqual(airBadge(fresh, NOW), { label: 'Air is fine', tone: 'good' });
   // Asking itself, airing, or without a window: the other lines say it.
@@ -701,15 +711,25 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.equal(airWindowNeeded(advice({ ...fresh, airing: { started: '2026-01-10T11:55:00Z' } }), window), null);
   assert.equal(airWindowNeeded(fresh, { has_window: false, via_names: ['Bedroom'] }), null);
   assert.equal(airWindowNeeded(advice({ ...fresh, shared: plan({ asked: [] }) }), window), null);
-  // Paused with the request: paused like the rooms behind it, and back once the pause ends.
-  const paused = advice({ ...fresh, snoozed_until: '2026-01-10T13:00:00Z' });
-  assert.equal(airWindowIsNeeded(paused, window, NOW), false);
-  assert.equal(airSnoozed(paused, NOW, window), true);
-  assert.deepEqual(airBadge(paused, NOW, window), { label: 'Paused', tone: 'muted' });
-  assert.equal(airWindowOwn(paused, window, NOW), null);
-  assert.equal(airHeadline(paused, window, true, NOW)[0], 'No need to air right now.');
-  assert.equal(airSnoozed(paused, NOW), false);
-  assert.deepEqual(airBadge(paused, Date.parse('2026-01-10T13:30:00Z'), window), { label: 'Window needed', tone: 'urgent' });
+  // Paused on its own while the rooms behind it ask (only rooms that are
+  // not paused ask): the request is on, so its window is still needed.
+  const pausedAlone = advice({ ...fresh, snoozed_until: '2026-01-10T13:00:00Z' });
+  assert.equal(airWindowIsNeeded(pausedAlone, window), true);
+  assert.equal(airSnoozed(pausedAlone, NOW, window), false);
+  assert.deepEqual(airBadge(pausedAlone, NOW, window), { label: 'Window needed', tone: 'urgent' });
+  // Paused together with that request: nobody asks, so nothing is shared;
+  // the pause holds the request back, so it is paused like the rooms behind it.
+  const pausedWith = advice({ state: 'ok', recommended: false, snoozed_until: '2026-01-10T13:00:00Z', paused_request: true, action_rooms: ['Bijkeuken', 'Gastentoilet'] });
+  assert.equal(airWindowIsNeeded(pausedWith, window), false);
+  assert.equal(airSnoozed(pausedWith, NOW, window), true);
+  assert.deepEqual(airBadge(pausedWith, NOW, window), { label: 'Paused', tone: 'muted' });
+  assert.equal(airUrgency(pausedWith, NOW, window), airUrgency(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW));
+  // Once the rooms behind it are fresh, the pause holds nothing back.
+  assert.equal(airSnoozed({ ...pausedWith, paused_request: false }, NOW, window), false);
+  // An airing paused with others is still an airing.
+  assert.equal(airSnoozed({ ...pausedWith, state: 'airing', airing: { started: '2026-01-10T11:55:00Z' } }, NOW, window), false);
+  // The pause over: its own state again.
+  assert.equal(airSnoozed(pausedWith, Date.parse('2026-01-10T13:30:00Z'), window), false);
 });
 
 test('a brief airing and the longest airing time close with their own words', () => {
@@ -721,8 +741,11 @@ test('a brief airing and the longest airing time close with their own words', ()
   // Closed for another room that is already dry.
   const fromOther = advice({ ...brief, airing, close_from: { room_name: 'Bathroom', cooled: null, brief: 'dry' } });
   assert.deepEqual(airLimit(fromOther, 2), ['Kept short because the air in {room} is already dry.', { room: 'Bathroom' }]);
-  const longest = advice({ state: 'close_window', recommended: false, close_reason: 'limit', airing: { ...airing, limited_by: 'maximum' } });
-  assert.deepEqual(airHeadline(longest, window, true), ['This airing has reached its longest time, {minutes} minutes. Close the window now to keep the warmth in.', { minutes: 30 }]);
+  // Ended by the maximum: it was planned at exactly that time.
+  const longest = advice({ state: 'close_window', recommended: false, close_reason: 'limit', airing: { ...airing, planned_minutes: 30, limited_by: 'maximum' } });
+  assert.deepEqual(airHeadline(longest, window, true), ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in.', { minutes: 30 }]);
+  const longer = advice({ ...longest, airing: { ...longest.airing, planned_minutes: 45 } });
+  assert.deepEqual(airHeadline(longer, window, true)[1], { minutes: 45 });
 });
 
 test('the line that says why an airing is kept short has an icon for its reason', () => {

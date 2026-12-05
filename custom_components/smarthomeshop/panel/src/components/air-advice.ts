@@ -152,6 +152,8 @@ export class AirAdviceSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @state() private _overview: AirOverview | null = null;
   @state() private _error = '';
+  /** Said above the cards when the card of a room went away with its advice. */
+  @state() private _gone = '';
   /** What is being sent right now, per room ('' for the whole section). */
   @state() private _busy: Record<string, boolean> = {};
   @state() private _snoozeRoom = '';
@@ -278,8 +280,13 @@ export class AirAdviceSection extends LitElement {
     .status.info ha-icon { color: #0284c7; }
     .room-name:focus { outline: none; }
     .room-name:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
-    /* Text that only takes the focus so a screen reader reads it: no ring. */
+    /* Text that takes the focus so a screen reader reads it: a ring only
+       for the keyboard, like the room names. */
     .forget-done:focus { outline: none; }
+    .forget-done:focus-visible,
+    [data-air-gone]:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
+    .status[data-air-gone] { margin-bottom: 12px; font-size: 13px; }
+    .status[data-air-gone]:focus-visible { border-radius: 9px; }
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
     .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
@@ -503,11 +510,16 @@ export class AirAdviceSection extends LitElement {
     others: string[] = [],
   ): Promise<void> {
     const roomId = typeof message.room_id === 'string' ? message.room_id : '';
-    // One request per room at a time; other rooms stay usable meanwhile.
+    // One request at a time for the room and every room it counts for, so a
+    // second card of the same request cannot record or pause it again;
+    // other rooms stay usable meanwhile.
     const scope = roomId || key;
-    if (this._busy[scope]) return;
+    const scopes = [scope, ...others.filter(other => other !== scope)];
+    if (scopes.some(item => this._busy[item])) return;
     const spot = this._focusSpot();
-    this._busy = { ...this._busy, [scope]: true };
+    this._busy = { ...this._busy, ...Object.fromEntries(scopes.map(item => [item, true])) };
+    this._gone = '';
+    let gone = '';
     try {
       const overview = await this.hass.callWS<AirOverview>(message);
       this._overview = overview;
@@ -528,14 +540,29 @@ export class AirAdviceSection extends LitElement {
         this._notice(roomId, this._t('The window is still open. This airing counts by itself once it is closed.'), false, true);
       } else if (roomId && error?.code === 'not_found' && message.type === 'smarthomeshop/air/end_airing') {
         this._notice(roomId, this._t('This airing has already ended.'), false, true);
-      } else if (roomId && error?.code === 'not_found' && message.type === 'smarthomeshop/air/snooze') {
-        this._notice(roomId, this._t('This room has no reminders to pause or resume right now.'), false, true);
+      } else if (roomId && error?.code === 'not_found'
+        && (message.type === 'smarthomeshop/air/snooze' || message.type === 'smarthomeshop/air/mark_aired')) {
+        // The advice of this room was switched off in the meantime.
+        this._notice(roomId, this._t('Air advice is no longer on for this room.'), false, true);
+        gone = this._overview?.rooms.find(room => room.room_id === roomId)?.room_name ?? '';
       } else if (roomId) this._notice(roomId, this._t('That did not work. Try again in a moment.'), true);
       else this._error = this._t('That did not work. Try again in a moment.');
       // The card may show an old state now: fetch what is true.
-      void this._load();
+      void this._load().then(() => {
+        // Its card went away with its advice: say so above the cards. With
+        // the advice of the home off, the section says that already.
+        const overview = this._overview;
+        if (gone && overview?.settings.enabled && !overview.rooms.some(room => room.room_id === roomId && room.settings.enabled)) {
+          this._gone = this._t('Air advice is no longer on for {room}.', { room: gone });
+          // The button the keyboard was on went away with the card.
+          void this.updateComplete.then(() => {
+            if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-gone]')?.focus();
+          });
+        }
+      });
     } finally {
-      const { [scope]: _done, ...rest } = this._busy;
+      const rest = { ...this._busy };
+      for (const item of scopes) delete rest[item];
       this._busy = rest;
       if (this._snoozeRoom === roomId) this._snoozeRoom = '';
       this._keepFocus(spot);
@@ -604,7 +631,7 @@ export class AirAdviceSection extends LitElement {
   private _notice(roomId: string, text: string, error = false, info = false, stay = false): void {
     window.clearTimeout(this._noticeTimers.get(roomId));
     this._noticeTimers.delete(roomId);
-    const state = stay ? this._overview?.rooms.find(room => room.room_id === roomId)?.advice?.state ?? '' : undefined;
+    const state = stay ? this._shown(this._overview?.rooms.find(room => room.room_id === roomId)) : undefined;
     this._notices = { ...this._notices, [roomId]: { text, error, info, state } };
     this._noticeTimers.set(roomId, window.setTimeout(() => {
       const { [roomId]: _gone, ...rest } = this._notices;
@@ -618,7 +645,7 @@ export class AirAdviceSection extends LitElement {
     const rooms = this._overview?.rooms ?? [];
     const stale = Object.entries(this._notices)
       .filter(([roomId, said]) => said.state !== undefined
-        && rooms.find(room => room.room_id === roomId)?.advice?.state !== said.state)
+        && this._shown(rooms.find(room => room.room_id === roomId)) !== said.state)
       .map(([roomId]) => roomId);
     if (!stale.length) return;
     const kept = { ...this._notices };
@@ -628,6 +655,13 @@ export class AirAdviceSection extends LitElement {
       this._noticeTimers.delete(roomId);
     }
     this._notices = kept;
+  }
+
+  /** What a room's card shows, for a notice that stays while it does. */
+  private _shown(room: AirRoom | undefined): string {
+    const advice = room?.advice;
+    if (!room || !advice) return '';
+    return airWindowIsNeeded(advice, room.plan) ? `${advice.state}:window` : advice.state;
   }
 
   /** This room and the other rooms its card actions count for, by name. */
@@ -661,8 +695,10 @@ export class AirAdviceSection extends LitElement {
   private _markAired(roomId: string): void {
     const asked = this._actionRoomIds(roomId);
     void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId }, overview => {
-      const state = overview.rooms.find(room => room.room_id === roomId)?.advice?.state;
-      const asking = state === 'air' || state === 'air_briefly';
+      const room = overview.rooms.find(item => item.room_id === roomId);
+      const state = room?.advice?.state;
+      // Still asked: by this room, or by the rooms behind its window.
+      const asking = state === 'air' || state === 'air_briefly' || Boolean(room?.advice && airWindowIsNeeded(room.advice, room.plan));
       // Only the rooms that were recorded: one with its window open is not.
       const rooms = this._roomsDone(overview, roomId, asked);
       const text = rooms.length
@@ -1030,6 +1066,7 @@ export class AirAdviceSection extends LitElement {
           </div>
         </div>
         ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+        <div role="status">${this._gone ? html`<p class="status info" tabindex="-1" data-air-gone><ha-icon icon="mdi:information-outline"></ha-icon><span>${this._gone}</span></p>` : nothing}</div>
         ${overview.settings.enabled && overview.available === false && rooms.length ? html`
           <div class="note stale" role="status">
             <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
@@ -1116,8 +1153,11 @@ export class AirAdviceSection extends LitElement {
     const advice = room.advice;
     const badge = airBadge(advice, this._now, room.plan);
     const snoozed = Boolean(advice && airSnoozed(advice, this._now, room.plan));
+    // A request needs its window now: the card is about that request, also
+    // when this room itself was paused on its own.
+    const needed = Boolean(advice && airWindowIsNeeded(advice, room.plan));
     // Paused while nothing is asked for: still said, and can be ended.
-    const paused = Boolean(advice && airPaused(advice, this._now));
+    const paused = Boolean(advice && airPaused(advice, this._now)) && !needed;
     const airing = advice?.airing || null;
     const percent = airReplacedPercent(advice);
     const reason = this._p(airReason(advice, this._number));
@@ -1131,7 +1171,7 @@ export class AirAdviceSection extends LitElement {
     const limit = this._p(limitPhrase);
     const shared = this._p(airShared(advice, room.plan));
     // Its window is needed for the rooms behind it: how this room is itself.
-    const own = snoozed ? '' : this._p(airWindowOwn(advice, room.plan, this._now));
+    const own = snoozed ? '' : this._p(airWindowOwn(advice, room.plan));
     const mould = advice?.mould_level === 'high' || advice?.mould_level === 'raised' ? advice.mould_level : '';
     const mouldOpen = Boolean(mould) && this._mouldOpen.includes(room.room_id);
     const lastAired = airMoment(advice?.last_aired, this._now);
@@ -1145,7 +1185,7 @@ export class AirAdviceSection extends LitElement {
     const assumed = room.plan.route_source === 'assumed' && !airing;
     const said = this._notices[room.room_id];
     // A notice that stays is gone once the room shows something else.
-    const notice = said && (said.state === undefined || said.state === advice?.state) ? said : undefined;
+    const notice = said && (said.state === undefined || said.state === this._shown(room)) ? said : undefined;
     // A window contact that stopped reporting cannot say the window closed.
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
     return html`
@@ -1156,7 +1196,7 @@ export class AirAdviceSection extends LitElement {
         </div>
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
-          : this._p(airHeadline(advice, room.plan, admin, this._now))}</p>
+          : this._p(airHeadline(advice, room.plan, admin))}</p>
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
@@ -1218,7 +1258,9 @@ export class AirAdviceSection extends LitElement {
   ): TemplateResult | typeof nothing {
     const id = room.room_id;
     const heading = `air-room-${id}`;
-    const busy = Boolean(this._busy[id]);
+    // Waits while an action runs for this room or for a room its buttons also
+    // count for, as that action may record or pause it already.
+    const busy = [id, ...(advice.action_room_ids ?? [])].some(item => this._busy[item]);
     // Mark as aired, Pause and Resume also count for the other rooms of the
     // request, or for the rooms paused with this one: said with the buttons.
     const others = advice.action_rooms ?? [];
@@ -1251,7 +1293,7 @@ export class AirAdviceSection extends LitElement {
     const detected = advice.airing?.source === 'detected';
     // Fine itself, but its window is needed for the rooms behind it: it can
     // record and pause that request too.
-    const needed = airWindowIsNeeded(advice, room.plan, this._now);
+    const needed = airWindowIsNeeded(advice, room.plan);
     // The buttons of the row. Window is closed, I did not air and Choose a
     // room are for this room alone; the others count for the rooms named.
     const ending = detected || contactSilent;

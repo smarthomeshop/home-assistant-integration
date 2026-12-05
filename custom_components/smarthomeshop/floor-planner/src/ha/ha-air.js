@@ -191,10 +191,12 @@ function roomNote(advice, plan, text, now, list) {
     };
     const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
     // Not asking itself, but a request needs its window for the rooms aired
-    // through it: open it there, for them, as its card says.
+    // through it: open it there, for them, as its card says. Only rooms that
+    // are not paused ask in a request, so it is on, whatever the pause of
+    // this room itself.
     const shared = advice.shared;
     if (plan?.has_window && !airing && ['ok', 'unknown', 'keep_closed', 'wait'].includes(advice.state)
-        && shared?.rooms?.length && shared.asked?.length && !(Date.parse(advice.snoozed_until ?? '') > now)) {
+        && shared?.rooms?.length && shared.asked?.length) {
         const names = list(shared.rooms);
         return shared.minutes == null
             ? note('openForOpen', 'urgent', { rooms: names })

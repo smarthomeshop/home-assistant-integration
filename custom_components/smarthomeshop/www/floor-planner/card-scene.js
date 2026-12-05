@@ -1828,6 +1828,8 @@ function paintMaquette(plan, project, depthOf, towardCamera2, selected, floorOve
 // src/js/floor-planner-space.mjs
 var coordinates = (x, y) => ({ x, y });
 var baseTilt = Math.asin(0.42 / 0.866);
+var LETTER = 0.5;
+var FIT_LETTER = LETTER * 1.12;
 var defaultSpaceCamera = { yaw: 0, tilt: baseTilt };
 function orbitSpaceCamera(camera, dx, dy) {
   return {
@@ -1933,12 +1935,12 @@ function paintSpace(plan, camera, selected, {
       const title = named || bare || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
       const first = (count) => named ? 1.6 : -((title ? 1 : 0) + count - 1) * 0.58 + (bare ? 0.35 : 0);
       const baselines = (count) => Array.from({ length: count }, (_, index) => y + (first(count) + (index + (title ? 1 : 0)) * 1.15) * noteSize);
-      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x, baseline - 0.7 * noteSize]), floorWidthAt(room, [x, baseline]));
+      const past = (line, baseline) => line.length * noteSize * FIT_LETTER - 0.9 * Math.min(floorWidthAt(room, [x, baseline - 0.7 * noteSize]), floorWidthAt(room, [x, baseline]));
       const spill = (lines2) => Math.max(...baselines(lines2.length).map((baseline, index) => past(lines2[index], baseline)), 0);
       const fit = (text2) => {
         let best = null;
         for (let chars = Math.max(8, String(text2).length); chars >= 8; chars--) {
-          const lines2 = noteLines(text2, (chars + 0.5) * noteSize * 0.56, noteSize);
+          const lines2 = noteLines(text2, (chars + 0.5) * noteSize * FIT_LETTER, noteSize);
           if (bare && lines2.length > 2) break;
           const over2 = spill(lines2);
           if (best && best.over <= 0) {
@@ -1973,10 +1975,10 @@ function paintSpace(plan, camera, selected, {
   });
   const nameSize = Math.max(noteSize, 0.27);
   const box = (x, rows, top2, bottom2, size) => {
-    const half = rows * size * 0.25 + 0.08 * size;
+    const half = rows * size * LETTER / 2 + 0.08 * size;
     return { left: x - half, right: x + half, top: top2 - 0.15 * size, bottom: bottom2 + 0.15 * size };
   };
-  const bounds = (entry) => {
+  const bounds = (entry, spaced = true) => {
     const name = Math.min(entry.room.name.length, 21);
     if (!entry.layout) {
       const [x2, y2] = entry.spot;
@@ -1987,13 +1989,17 @@ function paintSpace(plan, camera, selected, {
     const baselines = rows.map((_, index) => y + (first + index * 1.15) * noteSize);
     const widest = Math.max(...rows.map((line) => line.length));
     const note = box(x, widest, Math.min(...baselines) - 0.85 * noteSize, Math.max(...baselines) + 0.2 * noteSize, noteSize);
+    if (entry.layout.bare && spaced) {
+      const gap = 0.4 * noteSize;
+      return { left: note.left - gap, right: note.right + gap, top: note.top - gap, bottom: note.bottom + gap };
+    }
     if (!named) return note;
     const label = box(x, name, y - 0.85 * nameSize, y + 0.2 * nameSize, nameSize);
     return { left: Math.min(note.left, label.left), right: Math.max(note.right, label.right), top: label.top, bottom: note.bottom };
   };
   const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const shownLabels = entries2.filter(Boolean);
-  const clear = (entry) => shownLabels.every((other) => other === entry || !overlap(bounds(entry), bounds(other)));
+  const clear = (entry, spaced = true) => shownLabels.every((other) => other === entry || !overlap(bounds(entry, spaced), bounds(other, spaced)));
   const stepDown = (entry) => {
     if (!entry.layout || entry.form >= entry.forms - 1) return false;
     entry.form += 1;
@@ -2003,19 +2009,23 @@ function paintSpace(plan, camera, selected, {
   const bareDown = (entry) => {
     if (!entry.layout || !entry.small || entry.form >= entry.forms) return false;
     entry.form = entry.forms;
-    entry.layout = entry.choose(entry.form, entry.along);
+    entry.along = null;
+    entry.layout = entry.choose(entry.form);
     entry.moved = false;
     return true;
   };
-  const move = (entry) => {
+  const move = (entry, spacedOnly = false) => {
     if (!entry.layout || entry.moved) return false;
     entry.moved = true;
     const before = entry.layout;
-    for (const along of [0.35, 0.65, 0.22, 0.78]) {
-      entry.layout = entry.choose(entry.form, along);
-      if (entry.layout.over <= before.over + 1e-6 && entry.layout.nameOver <= before.nameOver + 1e-6 && clear(entry)) {
-        entry.along = along;
-        return true;
+    const slack = 0.02 * noteSize;
+    for (const spaced of spacedOnly ? [true] : [true, false]) {
+      for (const along of [0.35, 0.65, 0.22, 0.78]) {
+        entry.layout = entry.choose(entry.form, along);
+        if (entry.layout.over <= before.over + slack && entry.layout.nameOver <= before.nameOver + slack && clear(entry, spaced)) {
+          entry.along = along;
+          return true;
+        }
       }
     }
     entry.layout = before;
@@ -2026,7 +2036,12 @@ function paintSpace(plan, camera, selected, {
     shownLabels.forEach((one, index) => shownLabels.slice(index + 1).forEach((other) => {
       if (!overlap(bounds(one), bounds(other))) return;
       const [small, large] = [one, other].sort((a, b) => a.room.width * a.room.depth - b.room.width * b.room.depth);
-      if (stepDown(small) || move(small) || move(large) || bareDown(small) || move(small) || stepDown(large) || bareDown(large) || move(large)) changed = true;
+      if (!overlap(bounds(one, false), bounds(other, false))) {
+        if (move(small, true) || move(large, true)) changed = true;
+        return;
+      }
+      const bared = () => bareDown(small) && !(large.moved = false);
+      if (stepDown(small) || move(small) || move(large) || bared() || move(small) || stepDown(large) || bareDown(large) || move(large)) changed = true;
     }));
     if (!changed) break;
   }
@@ -3740,7 +3755,7 @@ function roomNote(advice, plan, text, now, list2) {
   };
   const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
   const shared = advice.shared;
-  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length && !(Date.parse(advice.snoozed_until ?? "") > now)) {
+  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length) {
     const names = list2(shared.rooms);
     return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
   }

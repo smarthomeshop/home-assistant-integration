@@ -211,7 +211,8 @@
           "close_window": "Close the window",
           "warming_up": "Warming up after airing",
           "cool_enough": "Cool enough",
-          "air_when_cooler": "Air when cooler outside"
+          "air_when_cooler": "Air when cooler outside",
+          "window_needed": "Window needed"
         }
       },
       "air_need": {

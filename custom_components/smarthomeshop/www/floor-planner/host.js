@@ -2588,7 +2588,7 @@ function roomNote(advice, plan, text, now, list2) {
   };
   const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
   const shared = advice.shared;
-  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length && !(Date.parse(advice.snoozed_until ?? "") > now)) {
+  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length) {
     const names = list2(shared.rooms);
     return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
   }

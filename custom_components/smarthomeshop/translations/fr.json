@@ -211,7 +211,8 @@
           "close_window": "Fermez la fenêtre",
           "warming_up": "Se réchauffe après l'aération",
           "cool_enough": "Assez frais",
-          "air_when_cooler": "Aérez quand il fera plus frais dehors"
+          "air_when_cooler": "Aérez quand il fera plus frais dehors",
+          "window_needed": "Fenêtre requise"
         }
       },
       "air_need": {

@@ -378,7 +378,7 @@ def test_a_brief_airing_and_the_longest_time_close_with_their_own_reason():
     )
     longest = {"room_name": "Bedroom", "close_reason": "limit", "airing": {"limited_by": "maximum"}}
     assert build_message("close", longest, "en")[1] == (
-        "This airing has reached its longest time, 30 minutes. Close the window now to keep the warmth in. Air again a little later."
+        "This airing has reached the maximum of 30 minutes. Close the window now to keep the warmth in. Air again a little later."
     )
 
 

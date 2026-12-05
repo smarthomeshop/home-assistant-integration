@@ -240,12 +240,15 @@ The details:
   humidity; the settings show the exact level. When the advice is to air only
   briefly (the air outside is more humid, or warmer on a hot day), the room
   asks you to close the window when those minutes are up and says why, even
-  when the CO2 is not down yet. An airing lasts 30 minutes at most; when that
-  ends an airing while you heat, the message says so, and to air again a
-  little later. A room without its own readings follows the time of the
-  request it is aired in, and says when that time is over. When the CO2
-  sensor missed the start of an airing, its next reading still decides when
-  the air is fresh.
+  when the CO2 is not down yet. The advice plans an airing of at most 30
+  minutes. When the air is not fresh yet once the planned time is up: while
+  you heat, an airing planned at those 30 minutes ends then, and the message
+  says so and asks to air again a little later; a shorter one may go on to
+  twice its planned time. Without heating, the room asks you to keep the
+  window open until the air is fresh. A room without its own readings
+  follows the time of the request it is aired in, and says when that time is
+  over. When the CO2 sensor missed the start of an airing, its next reading
+  still decides when the air is fresh.
 - **Warming up.** When an airing had to stop early so the room would not cool
   down too far, the room warms up first: for about 20 minutes, or until it is
   within half a degree of where it started. Then it asks again, with a shorter
@@ -361,17 +364,21 @@ join the same request too:
   to close names that room. A request kept open to cool a room is not cut
   short by the brief airing of another room at that window. A room whose
   window the request needs shows **Window needed** on its card, with the
-  rooms behind it and the minutes, and below that how its own air is, also
-  when it would keep its windows closed itself. In Live Home it says to open
-  the window for those rooms.
+  rooms behind it, the minutes and the doors to keep open, and below that how
+  its own air is, also when it would keep its windows closed itself and why.
+  In Live Home it says to open the window for those rooms.
 - **For all of them.** **Aired** and **Pause 1 hour** on any message of the
   request, **Mark as aired** and **Pause reminders** on the card of any room
-  in it (the room whose window it needs included), and the **Mark as aired**
-  button entity of such a room, count for every room that asks in it. The
-  card says which rooms, and a message names the rooms its buttons count for
-  that it does not name already. After a tap the card says which rooms were
-  recorded or paused; a pause that reaches no room says so. Rooms paused
-  together resume together.
+  in it (including the room whose window the request needs), and the **Mark
+  as aired** button entity of such a room, count for every room that asks in
+  it. The card says which rooms, and a message names the rooms its buttons
+  count for that it does not name already. While one of them is busy, the
+  cards of the other rooms in the request wait for it. After a tap the card
+  says which rooms were recorded or paused, and when the advice of the room
+  was turned off in the meantime, it says that. Rooms paused together resume
+  together, and the room whose window they need shows **Paused** with them.
+  A room with a window that was paused on its own still shows **Window
+  needed** when a room behind it asks, as that room's request is not paused.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -387,9 +394,12 @@ sensors **Airing recommended** and **Airing**, and a **Mark as aired** button.
 the clock ended an airing because its sensor stopped reporting, the outdoor
 humidity was unknown, or the room has no readings of its own and followed
 the time of its request, **Cool enough** after airing to cool down, **Air when
-cooler outside** for the hint without an outdoor temperature, and **Wait
+cooler outside** for the hint without an outdoor temperature, **Wait
 before airing** for a room without a window while a room it is aired through
-warms up (its `warm_up_rooms` attribute names them). When the room shares a
+warms up (its `warm_up_rooms` attribute names them), and **Window needed** for
+a room that does not ask itself while a request needs its window for the
+rooms aired through it (**Airing recommended** stays off there, as the room
+itself does not ask). When the room shares a
 window with other rooms, the `shared_minutes` attribute of **Air advice** and
 **Recommended airing time** holds the time of their one request; the state of
 **Recommended airing time** stays the room's own time. A room that would air
@@ -398,6 +408,10 @@ These are off at first and you can turn them on in the entity settings:
 **Airing need**, **Recommended airing time**, **Humidity at the wall**,
 **Absolute humidity**, **Dew point**, **Airing time today**, **Airings
 today** and **Outdoor absolute humidity**.
+When you turn the advice off for the home or a room, these entities stay in
+Home Assistant as unavailable, with the names, entity IDs and sensors you
+turned on, and come back as they were when you turn it on again. They are
+removed when the room is deleted.
 
 Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
 aired (a room whose window contact reports the window open is left out, and

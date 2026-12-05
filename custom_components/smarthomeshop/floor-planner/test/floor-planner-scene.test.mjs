@@ -188,6 +188,27 @@ test('a note with no shorter form moves along its room, clear of the label next 
     assert.ok(beside.y < alone.y - .2, `${beside.y} vs ${alone.y}`);
 });
 
+test('a note without its room name keeps room from the label next door', () => {
+    for (const [width, depth, size] of [[1.4, 2, .45], [1.2, 1.8, .45], [1.6, 2.2, .45], [1.4, 1.6, .5]]) {
+        const bathroom = { ...room, id: 'bath', name: 'Badkamer', x: 4.5, width, depth };
+        const study = { ...room, id: 'study', name: 'Werkkamer', x: 4.5 + width, width: 3.4, depth: 4 };
+        const notes = new Map([['bath', { text: 'Il est temps de fermer', tone: 'warn' }], ['study', { text: 'Fermez les fenêtres', tone: 'warn' }]]);
+        const markup = paintSpace(plan({ furniture: [], sensors: [], rooms: [bathroom, study] }), defaultSpaceCamera, null, { roomNotes: notes, noteSize: size }).markup;
+        // The first and last baseline of each label, in note sizes.
+        const [note, label] = [...markup.matchAll(/<text class="fp-space-room-label fp-space-room-note"[^>]*y="([^"]*)"[^>]*>(.*?)<\/text>/g)].map(([, y, inner]) => {
+            const rows = [...inner.matchAll(/<tspan[^>]*dy="([^"]*)em"[^>]*>([^<]*)<\/tspan>/g)];
+            const first = +y / size + Number(rows[0][1]);
+            return { first, last: first + (rows.length - 1) * 1.15, rows: rows.map(row => row[2]) };
+        });
+        // Too small for its name: the note alone, on its tinted floor.
+        assert.deepEqual(note.rows, ['Il est temps', 'de fermer']);
+        assert.match(markup, /class="fp-space-note-floor"/);
+        assert.equal(label.rows[0], 'Werkkamer');
+        // More than a line apart, so "de fermer" is not read with "Werkkamer".
+        assert.ok(label.first - note.last >= 1.4, `${width}x${depth}: ${(label.first - note.last).toFixed(2)}`);
+    }
+});
+
 test('a room note wraps on words and keeps a number with its unit', () => {
     assert.deepEqual(noteLines('Air now, 6 min', 4, .17), ['Air now, 6 min']);
     assert.deepEqual(noteLines('Airing, 4 of 9 min', 1.2, .17), ['Airing, 4 of', '9 min']);

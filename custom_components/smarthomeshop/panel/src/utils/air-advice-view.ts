@@ -105,6 +105,8 @@ export interface AirAdvice {
   action_rooms?: string[];
   /** The same rooms by id. */
   action_room_ids?: string[];
+  /** Paused, and the pause holds back a request: of this room or of a room paused with it. */
+  paused_request?: boolean;
   /** Minutes the room warms up after an airing that had to stop early. */
   warm_up_minutes?: number | null;
   /** The wait is for the rooms this room is aired through, named here. */
@@ -163,9 +165,13 @@ export const airPaused = (advice: AirAdvice, now: number): boolean => {
 /** Tell whether a pause is holding back a request to air right now. */
 export const airSnoozed = (advice: AirAdvice, now: number, route: AirRoute | null = null): boolean =>
   // A hint for once it is cooler outside sends no reminders, so a pause
-  // holds nothing back there. The room whose window a request needs is
-  // paused with that request.
-  (ADVISING.includes(advice.state) && !airWhenCooler(advice) || windowAsked(advice, route)) && airPaused(advice, now);
+  // holds nothing back there. A room that does not ask itself is paused
+  // with the request it was paused with, such as the room whose window that
+  // request needs. A request that needs this room's window now is on,
+  // whatever the pause of this room itself.
+  !windowAsked(advice, route) && airPaused(advice, now)
+  && (ADVISING.includes(advice.state) && !airWhenCooler(advice)
+    || Boolean(advice.paused_request) && NOT_ASKING.includes(advice.state));
 
 /** The order of the cards: what asks for something first. */
 const URGENCY = ['close_window', 'aired_enough', 'air', 'air_briefly', 'airing', 'warming_up', 'wait', 'keep_closed', 'ok'];
@@ -177,7 +183,7 @@ const URGENCY = ['close_window', 'aired_enough', 'air', 'air_briefly', 'airing',
  */
 export const airUrgency = (advice: AirAdvice | null, now: number, route: AirRoute | null = null): number => {
   // Its window is needed now: next to the rooms that ask for it.
-  if (advice && airWindowIsNeeded(advice, route, now)) return URGENCY.indexOf('air');
+  if (advice && airWindowIsNeeded(advice, route)) return URGENCY.indexOf('air');
   if (!advice || !advice.available && !advice.airing) return URGENCY.length;
   if (airWhenCooler(advice)) return URGENCY.indexOf('airing') + 0.25;
   if (airSnoozed(advice, now, route)) return URGENCY.indexOf('airing') + 0.5;
@@ -212,7 +218,7 @@ const raised = (advice: AirAdvice): boolean => {
  */
 export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute | null = null): { label: string; tone: AirTone } => {
   // Fine itself, but the request of the rooms behind it needs its window.
-  if (advice && airWindowIsNeeded(advice, route, now)) return { label: 'Window needed', tone: 'urgent' };
+  if (advice && airWindowIsNeeded(advice, route)) return { label: 'Window needed', tone: 'urgent' };
   if (!advice || !advice.available && !advice.airing) return { label: 'No measurements', tone: 'muted' };
   if (airSnoozed(advice, now, route)) return { label: 'Paused', tone: 'muted' };
   switch (advice.state) {
@@ -311,8 +317,8 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     many: ['Close the windows now so the room stays warm. Air again a little later.', 'Close the windows in {rooms} now so the room stays warm. Air again a little later.'],
   },
   maximum: {
-    one: ['This airing has reached its longest time, {minutes} minutes. Close the window now to keep the warmth in.', 'This airing has reached its longest time, {minutes} minutes. Close the window in {rooms} now to keep the warmth in.'],
-    many: ['This airing has reached its longest time, {minutes} minutes. Close the windows now to keep the warmth in.', 'This airing has reached its longest time, {minutes} minutes. Close the windows in {rooms} now to keep the warmth in.'],
+    one: ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in.', 'This airing has reached the maximum of {minutes} minutes. Close the window in {rooms} now to keep the warmth in.'],
+    many: ['This airing has reached the maximum of {minutes} minutes. Close the windows now to keep the warmth in.', 'This airing has reached the maximum of {minutes} minutes. Close the windows in {rooms} now to keep the warmth in.'],
   },
   brief: {
     one: ['The planned time is over. Close the window now.', 'The planned time is over. Close the window in {rooms} now.'],
@@ -335,12 +341,13 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
 /** The longest the advice airs a room, in minutes, as the integration has it. */
 export const AIR_MAX_MINUTES = 30;
 
-const closing = (key: string, windows: 'one' | 'many', via: string[], other = ''): AirPhrase => {
+const closing = (key: string, windows: 'one' | 'many', via: string[], other = '', planned: number | null = null): AirPhrase => {
   const [own, through] = CLOSE[key][windows];
   const variables: Record<string, string | string[] | number> = {};
   if (via.length) variables.rooms = via;
   if (other) variables.other = other;
-  if (key === 'maximum') variables.minutes = AIR_MAX_MINUTES;
+  // An airing ended by the maximum was planned at exactly that time.
+  if (key === 'maximum') variables.minutes = planned ?? AIR_MAX_MINUTES;
   return Object.keys(variables).length ? [via.length ? through : own, variables] : [own];
 };
 
@@ -389,9 +396,9 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
  * The one sentence that says what to do. `admin` is false for somebody who
  * cannot open the settings, who is then pointed to somebody who can.
  */
-export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true, now = Date.now()): AirPhrase => {
+export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true): AirPhrase => {
   // Its window is needed for the rooms aired through it: that is what to do.
-  const needed = airWindowNeeded(advice, route, now);
+  const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
   if (!advice || !advice.available && !advice.airing) {
     return admin
@@ -463,7 +470,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     }
     case 'close_window': {
       const { key, other } = closeKey(advice);
-      return closing(key, windows, via, other);
+      return closing(key, windows, via, other, advice.airing?.planned_minutes ?? null);
     }
     case 'ok':
       return ['No need to air right now.'];
@@ -555,14 +562,15 @@ export const airMouldNote = (advice: AirAdvice | null): AirPhrase | null =>
     : null;
 
 /**
- * On the card of a room with a window that other rooms are aired through:
- * keep their doors open too, as the one request on the phone says.
+ * On the card of a room with a window that other rooms are aired through,
+ * also when only they ask: keep their doors open too, as the one request on
+ * the phone says.
  */
 export const airShared = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
   const rooms = advice?.shared?.rooms;
   // The rooms whose door to keep open too: aired through this room's window,
   // or for a room without a window, aired through the same window.
-  if (!advice || !route || !ADVISING.includes(advice.state) || !rooms?.length) return null;
+  if (!advice || !route || !(ADVISING.includes(advice.state) || windowAsked(advice, route)) || !rooms?.length) return null;
   const many = rooms.length > 1;
   if (advice.shared?.rooms_cool) {
     return many
@@ -585,13 +593,17 @@ const windowAsked = (advice: AirAdvice | null, route: AirRoute | null): boolean 
   Boolean(advice && route?.has_window && !advice.airing && NOT_ASKING.includes(advice.state)
     && advice.shared?.rooms?.length && advice.shared.asked?.length);
 
-/** Its window is needed now, unless that request is paused. */
-export const airWindowIsNeeded = (advice: AirAdvice | null, route: AirRoute | null, now = Date.now()): boolean =>
-  Boolean(advice && windowAsked(advice, route) && !airPaused(advice, now));
+/**
+ * Its window is needed now. Only rooms that are not paused ask in a request,
+ * so the request is on, also when this room itself was paused on its own.
+ * A request paused as a whole asks nothing, and is not shared.
+ */
+export const airWindowIsNeeded = (advice: AirAdvice | null, route: AirRoute | null): boolean =>
+  windowAsked(advice, route);
 
 /** The headline of that room: open its window for the rooms behind it. */
-export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null, now = Date.now()): AirPhrase | null => {
-  if (!advice?.shared || !airWindowIsNeeded(advice, route, now)) return null;
+export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
+  if (!advice?.shared || !airWindowIsNeeded(advice, route)) return null;
   const { rooms, minutes } = advice.shared;
   const many = (route?.route_windows ?? 1) > 1;
   if (advice.shared.rooms_cool) {
@@ -603,15 +615,31 @@ export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null
 };
 
 /** What that room says about itself, under the headline. */
-export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null, now = Date.now()): AirPhrase | null => {
-  if (!advice || !airWindowIsNeeded(advice, route, now)) return null;
+export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
+  if (!advice || !airWindowIsNeeded(advice, route)) return null;
+  const many = (route?.route_windows ?? 1) > 1;
   switch (advice.state) {
     case 'ok':
       return ['The air in this room itself is fine.'];
     case 'keep_closed':
-      return ['Afterwards, keep this room closed: it is warmer outside.'];
+      // Why, as its own headline would say: warmer outside, or cooler but
+      // not by enough to help.
+      if (advice.outdoor_temperature != null && advice.temperature != null && advice.outdoor_temperature <= advice.temperature) {
+        return [many
+          ? 'Afterwards, close the windows again: the outdoor air is not cool enough to help yet.'
+          : 'Afterwards, close the window again: the outdoor air is not cool enough to help yet.'];
+      }
+      return [many ? 'Afterwards, close the windows again: it is warmer outside.' : 'Afterwards, close the window again: it is warmer outside.'];
     case 'wait':
-      return ['Afterwards, keep this room closed for now.'];
+      // Without the outdoor humidity it is a maybe, as in its own headline.
+      if (advice.outdoor_humidity_assumed) {
+        return [many
+          ? 'Afterwards, close the windows again: the outdoor air may not dry this room now.'
+          : 'Afterwards, close the window again: the outdoor air may not dry this room now.'];
+      }
+      return [many
+        ? 'Afterwards, close the windows again: the outdoor air would not dry this room now.'
+        : 'Afterwards, close the window again: the outdoor air would not dry this room now.'];
     default:
       return ['This room itself has no readings right now.'];
   }

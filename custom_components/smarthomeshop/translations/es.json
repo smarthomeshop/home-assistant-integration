@@ -211,7 +211,8 @@
           "close_window": "Cierra la ventana",
           "warming_up": "Calentándose tras ventilar",
           "cool_enough": "Ya está fresco",
-          "air_when_cooler": "Ventila cuando haga más fresco fuera"
+          "air_when_cooler": "Ventila cuando haga más fresco fuera",
+          "window_needed": "Ventana necesaria"
         }
       },
       "air_need": {

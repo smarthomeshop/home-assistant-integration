@@ -609,6 +609,13 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             room["action_rooms"] = [
                 str((data.get(other) or {}).get("room_name") or "Room") for other in others
             ]
+            # Paused, and the pause holds back a request: of this room, or of
+            # a room paused together with it (the room whose window it needs).
+            # `recommended_since` stays while a pause holds the request back.
+            together = _paused_together(self._runtime, room_id, now)
+            room["paused_request"] = together is not None and any(
+                (data.get(other) or {}).get("recommended_since") for other in [room_id, *together]
+            )
         for room_id, result, state, events in stepped:
             # Events tell what the room shows once the shared windows agree.
             for event in _shown_events(result, state, events):
@@ -1277,6 +1284,41 @@ def _shown_events(
     return kept
 
 
+def _paused_together(
+    runtime: dict[str, Any], room_id: str, now: datetime
+) -> list[str] | None:
+    """The rooms paused together with a paused room that are still paused.
+
+    None while the room itself is not paused.
+    """
+    state = runtime.get(room_id) or {}
+    paused = dt_util.parse_datetime(str(state.get("snoozed_until") or ""))
+    if not paused or paused <= now:
+        return None
+    together = []
+    for other in state.get("paused_with") or []:
+        until = dt_util.parse_datetime(str((runtime.get(other) or {}).get("snoozed_until") or ""))
+        if until and until > now:
+            together.append(str(other))
+    return together
+
+
+def window_needed(room: dict[str, Any]) -> bool:
+    """A room with a window that does not ask itself, while a request needs that window.
+
+    Only rooms that are not paused ask in a request, so the request is on,
+    whatever the pause of this room itself. The same test as on its card.
+    """
+    shared = room.get("shared") or {}
+    return bool(
+        room.get("has_window")
+        and not room.get("airing")
+        and room.get("state") in ("ok", "unknown", "keep_closed", "wait")
+        and shared.get("rooms")
+        and shared.get("asked")
+    )
+
+
 def _action_rooms(
     data: dict[str, dict[str, Any]],
     runtime: dict[str, Any],
@@ -1285,22 +1327,17 @@ def _action_rooms(
 ) -> list[str]:
     """The rooms Mark as aired and Pause or Resume on a room's card count for.
 
-    A paused room: the rooms paused together with it that are still paused.
     A room that asks for air, or whose window a request needs for the rooms
-    aired through it: every room that request asks to air. Otherwise the
-    room alone.
+    aired through it: every room that request asks to air, also when this
+    room was paused on its own. Else a paused room: the rooms paused together
+    with it that are still paused. Otherwise the room alone.
     """
-    state = runtime.get(room_id) or {}
-    paused = dt_util.parse_datetime(str(state.get("snoozed_until") or ""))
-    if paused and paused > now:
-        together = []
-        for other in state.get("paused_with") or []:
-            until = dt_util.parse_datetime(str((runtime.get(other) or {}).get("snoozed_until") or ""))
-            if until and until > now:
-                together.append(str(other))
-        return [room_id, *together]
     shown = data.get(room_id) or {}
     shared = shown.get("shared") or {}
+    needed = window_needed(shown)
+    together = _paused_together(runtime, room_id, now)
+    if together is not None and not needed:
+        return [room_id, *together]
     if not shown.get("recommended") and not (shown.get("has_window") and shared.get("rooms")):
         return [room_id]
     return [room_id, *(str(other) for other in shared.get("asked") or [] if other != room_id)]

@@ -3,12 +3,15 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+from custom_components.smarthomeshop import air_entities
 from custom_components.smarthomeshop.air_entities import (
     ADVICE_OPTIONS,
     AIR_SENSORS,
     SmartHomeShopMarkAiredButton,
 )
+from custom_components.smarthomeshop.const import DOMAIN
 
 COMPONENT = Path(__file__).parents[1] / "custom_components" / "smarthomeshop"
 
@@ -58,6 +61,18 @@ def test_cooling_says_cool_enough_and_a_hint_is_no_request():
     assert _advice_value({"state": "aired_enough", "airing": {"timed": True}}) == "airing_time_over"
 
 
+def test_a_window_room_that_a_request_needs_says_window_needed():
+    shared = {"rooms": ["Bathroom"], "asked": ["bathroom"], "minutes": 9}
+    for state in ("ok", "unknown", "keep_closed", "wait"):
+        needed = {"state": state, "has_window": True, "shared": shared, "airing": None}
+        assert _advice_value(needed) == "window_needed"
+    # Without a window, while airing, asking itself or with nobody asking: its own state.
+    assert _advice_value({"state": "ok", "has_window": False, "shared": shared}) == "ok"
+    assert _advice_value({"state": "airing", "has_window": True, "shared": shared, "airing": {}}) == "airing"
+    assert _advice_value({"state": "air", "has_window": True, "shared": shared}) == "air"
+    assert _advice_value({"state": "ok", "has_window": True, "shared": {**shared, "asked": []}}) == "ok"
+
+
 def test_a_room_that_waits_for_another_room_says_wait_and_which_room():
     waiting = {"state": "warming_up", "warm_up_via": True, "warm_up_rooms": ["Bedroom"], "warm_up_minutes": 11}
     assert _advice_value(waiting) == "wait"
@@ -84,3 +99,79 @@ def test_the_mark_as_aired_button_counts_for_the_whole_request():
     asyncio.run(button.async_press())
     # As Mark as aired on the card: for every room the request asks to air.
     assert calls == [["bedroom", "bathroom"]]
+
+
+def test_switching_the_advice_off_keeps_the_entities_in_the_registry(monkeypatch):
+    rooms = [{"id": "bedroom", "name": "Bedroom"}, {"id": "office", "name": "Office"}]
+    settings = {"enabled": True, "rooms": {}}
+    store = SimpleNamespace(get_rooms=lambda: list(rooms), get_air_settings=lambda: settings)
+
+    class Coordinator:
+        pass
+
+    removed: list[tuple[str, bool]] = []
+    cleared: list[str] = []
+    devices: list[str] = []
+
+    class Button:
+        def __init__(self, room):
+            self.unique_id = f"{DOMAIN}_room_{room['id']}_air_mark_aired"
+
+        def update_room(self, room):
+            pass
+
+        async def async_remove(self, *, force_remove=False):
+            removed.append((self.unique_id, force_remove))
+
+    hass = SimpleNamespace(
+        data={DOMAIN: {air_entities.AIR_ADVICE_COORDINATOR: Coordinator(), "store": store}},
+        async_create_task=asyncio.run,
+    )
+    syncs = []
+    monkeypatch.setattr(air_entities, "AirAdviceCoordinator", Coordinator)
+    monkeypatch.setitem(air_entities._BUILDERS, "button", lambda _c, room: {"air_mark_aired": Button(room)})
+    monkeypatch.setattr(air_entities, "async_dispatcher_connect", lambda _h, _s, sync: syncs.append(sync))
+    monkeypatch.setattr(air_entities, "_remove_entity_from_registry", lambda _h, _p, unique_id: cleared.append(unique_id))
+    monkeypatch.setattr(air_entities, "_remove_room_device_if_orphaned", lambda _h, room_id: devices.append(room_id))
+    entry = SimpleNamespace(async_on_unload=lambda _unsub: None)
+    added: list = []
+    initial: list = []
+    air_entities.setup_air_entities(hass, entry, added.extend, initial, "button")
+    assert len(initial) == 2
+
+    # Off for one room: its entity goes, the registry entry stays.
+    settings["rooms"] = {"office": {"enabled": False}}
+    syncs[0]()
+    assert removed == [(f"{DOMAIN}_room_office_air_mark_aired", False)]
+    assert cleared == [] and devices == []
+
+    # Off for the home: the same for every room.
+    settings["enabled"] = False
+    syncs[0]()
+    assert removed[-1] == (f"{DOMAIN}_room_bedroom_air_mark_aired", False)
+    assert cleared == []
+
+    # On again: the same unique IDs come back, so the registry entries
+    # (names, entity IDs, enabled sensors) are used again.
+    settings["enabled"] = True
+    settings["rooms"] = {}
+    syncs[0]()
+    assert sorted(entity.unique_id for entity in added) == [
+        f"{DOMAIN}_room_bedroom_air_mark_aired",
+        f"{DOMAIN}_room_office_air_mark_aired",
+    ]
+
+    # A room deleted while its advice is off: its entries go for good.
+    settings["rooms"] = {"office": {"enabled": False}}
+    syncs[0]()
+    rooms.pop()
+    syncs[0]()
+    assert cleared == [f"{DOMAIN}_room_office_air_mark_aired"]
+    assert devices == ["office"]
+
+    # A room deleted while its advice is on: removed and cleared.
+    rooms.pop()
+    syncs[0]()
+    assert removed[-1] == (f"{DOMAIN}_room_bedroom_air_mark_aired", True)
+    assert cleared[-1] == f"{DOMAIN}_room_bedroom_air_mark_aired"
+    assert devices[-1] == "bedroom"

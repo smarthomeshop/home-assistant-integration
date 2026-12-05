@@ -2,7 +2,8 @@
 
 They hang on the same room device as the combined occupancy and climate
 entities, and come and go with the rooms and with the air advice being
-switched on or off.
+switched on or off. Switched off, they stay in the entity registry, so a
+name, entity ID or sensor someone enabled is still there when it comes back.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .air_advice import STATES
-from .air_runtime import AIR_ADVICE_COORDINATOR, AirAdviceCoordinator
+from .air_runtime import AIR_ADVICE_COORDINATOR, AirAdviceCoordinator, window_needed
 from .const import DOMAIN, MANUFACTURER, SIGNAL_AIR_CHANGED, SIGNAL_ROOMS_CHANGED
 from .room_entities import _remove_entity_from_registry, _remove_room_device_if_orphaned
 
@@ -37,16 +38,22 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # "unknown" is how Home Assistant itself shows a sensor without a value.
 # "airing_time_over" is only shown here: the clock ended an airing whose
 # sensors went quiet, so nobody knows the air is fresh.
+# "window_needed": fine itself, but a request needs its window for the rooms
+# aired through it.
 # Shown as states of their own, so the entity says what the panel says.
 ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "airing_time_over",
     "cool_enough",
     "air_when_cooler",
+    "window_needed",
 ]
 MOULD_OPTIONS = ["low", "raised", "high"]
 
 
 def _advice_state(advice: dict[str, Any]) -> str | None:
+    if window_needed(advice):
+        # As on its card: open the window here for the rooms behind it.
+        return "window_needed"
     state = advice.get("state")
     if state == "unknown":
         return None
@@ -377,6 +384,17 @@ _BUILDERS: dict[str, Callable[[AirAdviceCoordinator, dict[str, Any]], dict[str, 
     "binary_sensor": _build_binary_sensors,
     "button": _build_buttons,
 }
+# The entities each platform gives a room, to clear a deleted room's entities
+# that were kept while its advice was off.
+_KEYS: dict[str, tuple[str, ...]] = {
+    "sensor": tuple(description.key for description in AIR_SENSORS),
+    "binary_sensor": ("air_recommended", "air_in_progress"),
+    "button": ("air_mark_aired",),
+}
+
+
+def _room_ids(store: Any) -> set[str]:
+    return {str(room["id"]) for room in store.get_rooms() if room.get("id")}
 
 
 def air_rooms(store: Any) -> dict[str, dict[str, Any]]:
@@ -407,10 +425,13 @@ def setup_air_entities(
         return
     build = _BUILDERS[platform]
     known: dict[tuple[str, str], Entity] = {}
+    present = _room_ids(store)
 
     @callback
     def _sync() -> None:
+        nonlocal present
         rooms = air_rooms(store)
+        existing = _room_ids(store)
         new: list[Entity] = []
         for room_id, room in rooms.items():
             if any(key[0] == room_id for key in known):
@@ -427,9 +448,19 @@ def setup_air_entities(
             if key[0] in rooms:
                 continue
             entity = known.pop(key)
+            if key[0] in existing:
+                # The advice is off for this room or the home: the entity goes,
+                # its registry entry stays (shown as unavailable).
+                hass.async_create_task(entity.async_remove())
+                continue
             hass.async_create_task(entity.async_remove(force_remove=True))
-            _remove_entity_from_registry(hass, platform, entity.unique_id)
-            _remove_room_device_if_orphaned(hass, key[0])
+        for room_id in present - existing:
+            # A deleted room: its entities go for good, also the ones kept
+            # while its advice was off.
+            for name in _KEYS[platform]:
+                _remove_entity_from_registry(hass, platform, f"{DOMAIN}_room_{room_id}_{name}")
+            _remove_room_device_if_orphaned(hass, room_id)
+        present = existing
 
     for room_id, room in air_rooms(store).items():
         for name, entity in build(coordinator, room).items():

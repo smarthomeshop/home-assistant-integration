@@ -456,6 +456,11 @@ test('the room whose window a request needs says to open it for the rooms behind
     const warm = overview({ guest: advice({ state: 'keep_closed', shared }) });
     for (const room of warm.rooms) room.plan = { has_window: true, via_names: [] };
     assert.equal(roomNotesWithShort(warm, 'en', NOW).guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
+    // Paused on its own while the rooms behind it ask (only rooms that are
+    // not paused ask): the request is on, so it still says so.
+    const alone = overview({ guest: advice({ shared, snoozed_until: '2026-01-10T13:00:00Z' }) });
+    for (const room of alone.rooms) room.plan = { has_window: true, via_names: [] };
+    assert.equal(roomNotesWithShort(alone, 'en', NOW).guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
     // Closing at the end of a brief airing is routine.
     const brief = airRoomNotes(overview({ a: advice({ state: 'close_window', close_reason: 'brief', airing: { elapsed_minutes: 7, planned_minutes: 6 } }) }), 'en', NOW);
     assert.deepEqual(brief, { a: { text: 'Time to close', tone: 'warn' } });

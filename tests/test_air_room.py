@@ -845,6 +845,41 @@ def test_a_co2_sensor_that_missed_the_start_still_judges_the_airing():
     assert room.result["state"] == "aired_enough"
     assert room.result["airing"]["timed"] is False
 
+    # Without a presence sensor nothing estimates the CO2 while it is gone:
+    # the airing starts on humidity alone, and the returning reading still
+    # sets the target it has to reach.
+    room = Room(co2=1500.0, humidity=75.0, occupied=None)
+    room.step()
+    room.step(11, co2=None)
+    room.step(window_open=True)
+    session = room.state["session"]
+    assert session["start"]["co2"] is None
+    assert session["targets"].get("co2") is None
+    planned = room.result["airing"]["planned_minutes"]
+    for _ in range(math.ceil(planned) + 2):
+        room.step(co2=1450.0, humidity=55.0)
+    assert room.state["session"]["targets"]["co2"] is not None
+    assert room.result["state"] == "airing"
+    room.step(co2=650.0, humidity=55.0)
+    assert room.result["state"] == "aired_enough"
+
+
+def test_a_held_co2_reading_at_the_start_is_not_learned_from():
+    def finished(held: bool) -> dict:
+        room = Room(co2=1500.0, occupied=True)
+        room.step()
+        room.step(window_open=True, co2=None if held else 1500.0)
+        assert room.state["session"]["start"]["co2_held"] is held
+        for minute in range(1, 9):
+            room.step(co2=420 + (1500 - 420) * math.exp(-minute / 5), temperature=20.0 - minute * 0.1)
+        assert room.step(window_open=False, co2=500.0) == ["airing_finished"]
+        return room.events[-1]["learned"]
+
+    # Measured at the start: learned from the CO2.
+    assert finished(False)["tracer"] == "co2"
+    # Held from a reading minutes before: not from the CO2.
+    assert finished(True).get("tracer") != "co2"
+
 
 def test_a_brief_airing_follows_a_request_kept_open_to_cool_a_room():
     humid = {"temperature": 24.0, "mean_temperature": 20.0, "humidity": 85.0, "wind_speed": 1.0}

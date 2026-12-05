@@ -1778,6 +1778,47 @@ def test_resume_on_either_room_ends_a_pause_made_for_both(monkeypatch):
         assert coordinator._runtime[other]["paused_with"] == []
 
 
+def test_a_pause_on_the_window_room_pauses_the_request_it_holds(monkeypatch):
+    # The bedroom is fine itself; the bathroom behind it asks.
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 600.0)
+    data = _update(coordinator)
+    assert data["bedroom"]["recommended"] is False
+    assert data["bedroom"]["shared"]["asked"] == ["bathroom"]
+    assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
+    asyncio.run(coordinator.async_snooze(coordinator.asked_with("bedroom"), 2.0))
+    data = _update(coordinator)
+    # Paused, nobody asks, so there is no request to share any more; the
+    # bedroom's card still knows its pause holds the bathroom's request.
+    assert not data["bedroom"].get("shared")
+    assert data["bedroom"]["paused_request"] is True
+    assert data["bathroom"]["paused_request"] is True
+    assert data["bedroom"]["action_rooms"] == ["Bathroom"]
+    # Once the bathroom is fresh, the pause holds nothing back.
+    coordinator = _behind_the_bedroom(monkeypatch, 600.0, 600.0)
+    _update(coordinator)
+    asyncio.run(coordinator.async_snooze(["bedroom", "bathroom"], 2.0))
+    data = _update(coordinator)
+    assert data["bedroom"]["paused_request"] is False
+    assert data["bathroom"]["paused_request"] is False
+
+
+def test_a_window_room_paused_on_its_own_is_still_needed_by_a_request(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 600.0, 600.0)
+    _update(coordinator)
+    asyncio.run(coordinator.async_snooze(["bedroom"], 2.0))
+    # The bathroom asks later, and is not paused: its message asks to open
+    # the bedroom window.
+    coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bathroom"] = _snapshot(co2=1500.0, occupied=True)
+    data = _update(coordinator)
+    assert [call[2]["title"] for call in coordinator.hass.calls if "title" in call[2]] == ["Bathroom: time to air"]
+    assert data["bedroom"]["shared"]["asked"] == ["bathroom"]
+    assert data["bedroom"]["paused_request"] is False
+    # So the bedroom's card and its Mark as aired button count for that
+    # request, not for the bedroom's own pause.
+    assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
+    assert data["bedroom"]["action_rooms"] == ["Bathroom"]
+
+
 def test_a_room_paused_on_its_own_resumes_on_its_own(monkeypatch):
     coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
     _update(coordinator)
