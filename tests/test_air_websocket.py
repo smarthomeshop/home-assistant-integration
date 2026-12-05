@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 import inspect
 from types import SimpleNamespace
 
@@ -103,6 +104,7 @@ class _Connection:
 def _coordinator(rooms=("bathroom", "bedroom")):
     coordinator = object.__new__(AirAdviceCoordinator)
     coordinator.data = {"bedroom": {"state": "air", "minutes": 6}}
+    coordinator._runtime = {}
     coordinator.outdoor = {"temperature": 6.0, "heating": True}
     coordinator.last_update_success = True
     coordinator.calls = []
@@ -326,6 +328,22 @@ def test_mark_aired_and_pause_on_a_card_count_for_the_whole_request(hass):
 def test_marking_an_unknown_room_is_an_error(hass):
     connection = _call(air_websocket.ws_mark_aired, hass, _Connection(), room_id="gone")
     assert connection.error == ("not_found", "Room not found")
+
+
+def test_forgetting_a_room_without_air_advice_says_so(hass):
+    connection = _call(air_websocket.ws_reset_air_learning, hass, _Connection(), room_id="attic")
+    assert connection.error == ("not_found", "Air advice is off for this room")
+
+
+def test_resume_on_a_card_ends_the_pause_of_the_rooms_paused_with_it(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    coordinator._runtime = {
+        "bedroom": {"snoozed_until": until, "paused_with": ["bathroom"]},
+        "bathroom": {"snoozed_until": until, "paused_with": ["bedroom"]},
+    }
+    assert _call(air_websocket.ws_snooze_air, hass, _Connection(admin=False), room_id="bathroom", hours=0.0).result
+    assert coordinator.calls == [("snooze", ["bathroom", "bedroom"], 0.0)]
 
 
 def test_forgetting_what_rooms_learned(hass):

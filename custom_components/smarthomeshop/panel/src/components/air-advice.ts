@@ -2,7 +2,7 @@ import { LitElement, html, css, nothing, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { HomeAssistant } from '../types';
-import { panelText } from '../utils/panel-translations';
+import { panelLanguage, panelText } from '../utils/panel-translations';
 import {
   airBadge,
   airEffect,
@@ -268,6 +268,10 @@ export class AirAdviceSection extends LitElement {
     .chip.raised ha-icon, .chip.high ha-icon { color: inherit; }
     .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 10px; border-top: 1px solid var(--divider-color); font-size: 12px; color: var(--secondary-text-color); }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
+    /* Which other rooms the buttons below count for: sits with them at the bottom. */
+    .scope { display: flex; align-items: flex-start; gap: 7px; margin: auto 0 0; font-size: 12.5px; line-height: 1.5; color: var(--secondary-text-color); }
+    .scope ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; margin-top: 2px; }
+    .scope + .actions { margin-top: 0; }
     .btn {
       display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px;
       border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color);
@@ -423,9 +427,9 @@ export class AirAdviceSection extends LitElement {
     return this._t(source, filled);
   }
 
-  /** Room names joined as the language does: "Kitchen and Hall". */
+  /** Room names joined as the language the panel is shown in does: "Kitchen and Hall". */
   private _list(names: string[]): string {
-    return airList(names, this.hass?.language || 'en');
+    return airList(names, panelLanguage(this.hass));
   }
 
   private _number = (value: number, digits: number): string =>
@@ -458,6 +462,7 @@ export class AirAdviceSection extends LitElement {
     key: string,
     message: Record<string, unknown>,
     notice?: (overview: AirOverview) => string,
+    others: string[] = [],
   ): Promise<void> {
     const roomId = typeof message.room_id === 'string' ? message.room_id : '';
     // One request per room at a time; other rooms stay usable meanwhile.
@@ -471,6 +476,9 @@ export class AirAdviceSection extends LitElement {
       this._now = Date.now();
       this._error = '';
       if (notice && roomId) this._notice(roomId, notice(overview));
+      // The other rooms it counted for: a notice of an earlier action there
+      // no longer holds, for example "paused" after Resume on this card.
+      for (const other of others) this._clearNotice(other);
     } catch (error: any) {
       // Said on the card itself, where the button was pressed.
       if (roomId && error?.code === 'window_open') {
@@ -536,6 +544,14 @@ export class AirAdviceSection extends LitElement {
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(`[data-pause="${CSS.escape(roomId)}"]`)?.focus());
   }
 
+  private _clearNotice(roomId: string): void {
+    if (!this._notices[roomId]) return;
+    window.clearTimeout(this._noticeTimers.get(roomId));
+    this._noticeTimers.delete(roomId);
+    const { [roomId]: _gone, ...rest } = this._notices;
+    this._notices = rest;
+  }
+
   /** Say on the card what an action did, for a few seconds. */
   private _notice(roomId: string, text: string, error = false, info = false): void {
     window.clearTimeout(this._noticeTimers.get(roomId));
@@ -547,13 +563,40 @@ export class AirAdviceSection extends LitElement {
     }, NOTICE_MS));
   }
 
+  /** This room and the other rooms its card actions count for, by name. */
+  private _actionRooms(roomId: string): string[] {
+    const room = this._overview?.rooms.find(item => item.room_id === roomId);
+    const others = room?.advice?.action_rooms ?? [];
+    return others.length && room ? [room.room_name, ...others] : [];
+  }
+
+  /** The other rooms its card actions count for, by id. */
+  private _actionRoomIds(roomId: string): string[] {
+    const names = new Set(this._actionRooms(roomId).slice(1));
+    return (this._overview?.rooms ?? []).filter(item => item.room_id !== roomId && names.has(item.room_name)).map(item => item.room_id);
+  }
+
   private _markAired(roomId: string): void {
+    const rooms = this._actionRooms(roomId);
     void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId }, overview => {
       const state = overview.rooms.find(room => room.room_id === roomId)?.advice?.state;
-      return state === 'air' || state === 'air_briefly'
-        ? this._t('Airing recorded, but the sensors still ask for fresh air.')
-        : this._t('Airing recorded.');
-    });
+      const asking = state === 'air' || state === 'air_briefly';
+      if (rooms.length) {
+        return this._t(asking ? 'Airing recorded for {rooms}, but the sensors still ask for fresh air.' : 'Airing recorded for {rooms}.', { rooms: this._list(rooms) });
+      }
+      return asking ? this._t('Airing recorded, but the sensors still ask for fresh air.') : this._t('Airing recorded.');
+    }, this._actionRoomIds(roomId));
+  }
+
+  /** Pause, or with zero hours resume, the reminders of a room and the rooms paused or asked with it. */
+  private _pause(roomId: string, hours: number): void {
+    const rooms = this._actionRooms(roomId);
+    void this._act(`snooze:${roomId}`, { type: 'smarthomeshop/air/snooze', room_id: roomId, hours }, () => {
+      if (hours > 0) {
+        return rooms.length ? this._t('Reminders paused for {rooms}.', { rooms: this._list(rooms) }) : this._t('Reminders paused.');
+      }
+      return rooms.length ? this._t('Reminders on again for {rooms}.', { rooms: this._list(rooms) }) : this._t('Reminders on again.');
+    }, this._actionRoomIds(roomId));
   }
 
   private _endAiring(roomId: string, aired: boolean): void {
@@ -1078,7 +1121,7 @@ export class AirAdviceSection extends LitElement {
           </div>
           <div class="snooze-choices">
             ${SNOOZE_HOURS.map(hours => html`
-              <button class="btn" type="button" ?disabled=${busy} @click=${() => this._act(`snooze:${id}`, { type: 'smarthomeshop/air/snooze', room_id: id, hours })}>${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
+              <button class="btn" type="button" ?disabled=${busy} @click=${() => this._pause(id, hours)}>${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
             `)}
           </div>
         </div>
@@ -1088,6 +1131,12 @@ export class AirAdviceSection extends LitElement {
     // knows best, unless it stopped reporting.
     const detected = advice.airing?.source === 'detected';
     const buttons: TemplateResult[] = [];
+    // Mark as aired, Pause and Resume also count for the other rooms of the
+    // request, or for the rooms paused with this one: said under the buttons.
+    const others = advice.action_rooms ?? [];
+    const scope = `air-scope-${id}`;
+    const described = others.length ? `${heading} ${scope}` : heading;
+    let scoped = false;
     if (detected || contactSilent) {
       buttons.push(html`
         <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._endAiring(id, true)}>
@@ -1104,8 +1153,9 @@ export class AirAdviceSection extends LitElement {
     } else if (!advice.airing && advice.available && !['wait', 'keep_closed', 'warming_up'].includes(advice.state)) {
       // A room without measurements has nothing to record an airing against,
       // and a room that should stay closed or warm up first is not asked to air.
+      scoped = true;
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._markAired(id)}>
+        <button class="btn" type="button" aria-describedby=${described} ?disabled=${busy} @click=${() => this._markAired(id)}>
           <ha-icon icon="mdi:check"></ha-icon>${this._t('Mark as aired')}
         </button>
       `);
@@ -1118,20 +1168,26 @@ export class AirAdviceSection extends LitElement {
       `);
     }
     if (paused) {
+      scoped = true;
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._act(`snooze:${id}`, { type: 'smarthomeshop/air/snooze', room_id: id, hours: 0 })}>
+        <button class="btn" type="button" aria-describedby=${described} ?disabled=${busy} @click=${() => this._pause(id, 0)}>
           <ha-icon icon="mdi:play"></ha-icon>${this._t('Resume')}
         </button>
       `);
     } else if (advice.recommended && !room.plan.route_missing) {
       // A room with no way to air it gets no reminders to pause.
+      scoped = true;
       buttons.push(html`
-        <button class="btn" type="button" data-pause=${id} aria-describedby=${heading} ?disabled=${busy} @click=${() => this._openSnooze(id)}>
+        <button class="btn" type="button" data-pause=${id} aria-describedby=${described} ?disabled=${busy} @click=${() => this._openSnooze(id)}>
           <ha-icon icon="mdi:bell-sleep-outline"></ha-icon>${this._t('Pause reminders')}
         </button>
       `);
     }
-    return buttons.length ? html`<div class="actions">${buttons}</div>` : nothing;
+    if (!buttons.length) return nothing;
+    return html`
+      ${scoped && others.length ? html`<p class="scope" id=${scope}><ha-icon icon="mdi:link-variant"></ha-icon><span>${this._t('These actions also count for {rooms}.', { rooms: this._list(others) })}</span></p>` : nothing}
+      <div class="actions">${buttons}</div>
+    `;
   }
 
   private _renderDialog(overview: AirOverview): TemplateResult | typeof nothing {
@@ -1504,7 +1560,7 @@ export class AirAdviceSection extends LitElement {
             <select id="air-contacts-${id}" aria-describedby="air-contacts-${id}-help" @change=${(event: Event) => this._setRoom(id, { contact_mode: value(event) as AirRoomSettings['contact_mode'] })}>
               <option value="auto" ?selected=${contactMode === 'auto'}>${this._t('From the room\'s area')}</option>
               <option value="chosen" ?selected=${contactMode === 'chosen'}>${this._t('Choose contacts')}</option>
-              <option value="none" ?selected=${contactMode === 'none'}>${this._t(windowless ? 'No own contacts' : 'No contacts')}</option>
+              <option value="none" ?selected=${contactMode === 'none'}>${this._t(windowless ? 'No contacts of its own' : 'No contacts')}</option>
             </select>
             <small class="help" id="air-contacts-${id}-help">
               ${contactMode === 'auto' ? html`<span class="line">${areaNames.length
@@ -1542,7 +1598,9 @@ export class AirAdviceSection extends LitElement {
             <small class="help" id="air-room-target-${id}-help">${this._t('The room asks to be aired from about {value}%.', { value: (settings.humidity_target ?? this._home?.humidity_target ?? 60) + HUMIDITY_REQUEST_POINTS })} ${this._t('Leave blank to use the home setting.')} ${this._t('From {min} to {max}.', { min: 40, max: 75 })}</small>
           </div>
           <div class="actions" style="margin-top: 14px">
-            ${this._forgotten.includes(id) ? html`<span class="muted forget-done" tabindex="-1">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
+            ${!(this._overview?.settings.enabled && room.settings.enabled) && !this._forgotten.includes(id) ? html`
+              <span class="muted">${this._t('Air advice is off for this room, so it has nothing learned to forget.')}</span>
+            ` : this._forgotten.includes(id) ? html`<span class="muted forget-done" tabindex="-1">${this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
               <span class="muted" id="air-forget-${id}">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
               <button class="btn danger" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
               <button class="btn forget-cancel" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._cancelReset(id)}>${this._t('Cancel')}</button>

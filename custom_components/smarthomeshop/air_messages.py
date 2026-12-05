@@ -51,6 +51,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "done": "Aired",
         "snooze": "Pause 1 hour",
         "and": "and",
+        "decimal": ".",
         "a_window": "a window",
         "the_windows": "the windows",
         "the_window": "the window",
@@ -106,6 +107,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "done": "Gelucht",
         "snooze": "1 uur pauzeren",
         "and": "en",
+        "decimal": ",",
         "a_window": "een raam",
         "the_windows": "de ramen",
         "the_window": "het raam",
@@ -161,6 +163,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "done": "Gelüftet",
         "snooze": "1 Stunde pausieren",
         "and": "und",
+        "decimal": ",",
         "a_window": "ein Fenster",
         "the_windows": "die Fenster",
         "the_window": "das Fenster",
@@ -216,16 +219,17 @@ _TEXT: dict[str, dict[str, str]] = {
         "done": "Aéré",
         "snooze": "Pause d'une heure",
         "and": "et",
+        "decimal": ",",
         "a_window": "une fenêtre",
         "the_windows": "les fenêtres",
         "the_window": "la fenêtre",
         "in_room": "{what} dans {via}",
         "keep_door": "laissez la porte ouverte",
         "keep_doors": "laissez les portes ouvertes",
-        "also_one": "Laissez aussi la porte de {rooms} ouverte, pour aérer aussi cette pièce.",
-        "also_many": "Laissez aussi les portes de {rooms} ouvertes, pour aérer aussi ces pièces.",
-        "also_cool_one": "Laissez aussi la porte de {rooms} ouverte, pour rafraîchir aussi cette pièce.",
-        "also_cool_many": "Laissez aussi les portes de {rooms} ouvertes, pour rafraîchir aussi ces pièces.",
+        "also_one": "Laissez aussi la porte de {rooms} ouverte pour aérer cette pièce en même temps.",
+        "also_many": "Laissez aussi les portes de {rooms} ouvertes pour aérer ces pièces en même temps.",
+        "also_cool_one": "Laissez aussi la porte de {rooms} ouverte pour rafraîchir cette pièce en même temps.",
+        "also_cool_many": "Laissez aussi les portes de {rooms} ouvertes pour rafraîchir ces pièces en même temps.",
     },
     "es": {
         "recommend_title": "{room}: hora de ventilar",
@@ -271,16 +275,17 @@ _TEXT: dict[str, dict[str, str]] = {
         "done": "Ventilado",
         "snooze": "Pausar 1 hora",
         "and": "y",
+        "decimal": ",",
         "a_window": "una ventana",
         "the_windows": "las ventanas",
         "the_window": "la ventana",
         "in_room": "{what} en {via}",
         "keep_door": "deja la puerta abierta",
         "keep_doors": "deja las puertas abiertas",
-        "also_one": "Deja también abierta la puerta de {rooms} para ventilar también esa habitación.",
-        "also_many": "Deja también abiertas las puertas de {rooms} para ventilar también esas habitaciones.",
-        "also_cool_one": "Deja también abierta la puerta de {rooms} para refrescar también esa habitación.",
-        "also_cool_many": "Deja también abiertas las puertas de {rooms} para refrescar también esas habitaciones.",
+        "also_one": "Deja también abierta la puerta de {rooms} para ventilar esa habitación a la vez.",
+        "also_many": "Deja también abiertas las puertas de {rooms} para ventilar esas habitaciones a la vez.",
+        "also_cool_one": "Deja también abierta la puerta de {rooms} para refrescar esa habitación a la vez.",
+        "also_cool_many": "Deja también abiertas las puertas de {rooms} para refrescar esas habitaciones a la vez.",
     },
 }
 
@@ -297,10 +302,14 @@ def action_titles(language: str | None) -> tuple[str, str]:
     return text["done"], text["snooze"]
 
 
-def _number(value: Any, digits: int = 0) -> str:
+def _number(value: Any, digits: int = 0, text: dict[str, str] | None = None) -> str:
     if value is None:
         return "?"
-    return f"{value:.{digits}f}" if digits else str(round(value))
+    if not digits:
+        return str(round(value))
+    shown = f"{value:.{digits}f}"
+    # Written as the language writes it: 1,5° in Dutch, German, French and Spanish.
+    return shown.replace(".", text["decimal"]) if text else shown
 
 
 def _warmer_outside(room: dict[str, Any]) -> bool:
@@ -360,7 +369,7 @@ def build_message(
             # Aired to cool down: the room is cool now, as measured.
             title = text["cool_title"].format(room=name)
             return title, text["enough_cool"].format(
-                temperature=_number(room.get("temperature"), 1), the_window=the_window
+                temperature=_number(room.get("temperature"), 1, text), the_window=the_window
             )
         # A held reading is the sensor's own last one and keeps its number.
         measured = room.get("co2") is not None and (
@@ -381,7 +390,7 @@ def build_message(
             # The shared window closes for the sake of another room: name it.
             return title, text[f"close_{reason}_from"].format(
                 other=source["room_name"],
-                cooled=_number(source.get("cooled"), 1),
+                cooled=_number(source.get("cooled"), 1, text),
                 the_window=the_window,
             )
         if reason == "limit":
@@ -390,7 +399,7 @@ def build_message(
             return title, text["close_humid"].format(the_window=the_window)
         if reason == "cooled":
             return title, text["close_cooled"].format(
-                cooled=_number(airing.get("cooled"), 1), the_window=the_window
+                cooled=_number(airing.get("cooled"), 1, text), the_window=the_window
             )
         return title, text["close_long"].format(
             elapsed=_number(airing.get("elapsed_minutes")), the_window=the_window

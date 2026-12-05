@@ -69,6 +69,17 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
         # To cool down while the outdoor temperature is unknown: a hint, also
         # while its reminders are paused.
         return "air_when_cooler"
+    shared = advice.get("shared") or {}
+    own = advice.get("minutes")
+    if (
+        state == "air_briefly"
+        and own is not None
+        and (shared.get("minutes") is not None or shared.get("cooling"))
+        and (shared.get("minutes") is None or shared["minutes"] > own)
+    ):
+        # The one request at a shared window airs this room longer, as the
+        # card, Live Home and the message say: not a brief airing.
+        return "air"
     return state
 
 

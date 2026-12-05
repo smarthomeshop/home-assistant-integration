@@ -3559,7 +3559,11 @@ var airCopy = {
     airIn: "Ventila en {minutes} min"
   }
 };
-var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
+var airLanguage = (language) => {
+  const base = String(language ?? "").split("-")[0].toLowerCase();
+  return airCopy[base] ? base : "en";
+};
+var airText = (language) => airCopy[airLanguage(language)];
 var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 var airList = (names, language) => {
   if (names.length < 2 || typeof Intl.ListFormat !== "function") return names.join(", ");
@@ -3655,7 +3659,8 @@ function roomNote(advice, plan, text, now, list2) {
       if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
       const minutes = plannedMinutes(advice);
-      const brief = advice.state === "air_briefly" && minutes === advice.minutes;
+      const raised = advice.minutes != null && (minutes == null || minutes > advice.minutes);
+      const brief = advice.state === "air_briefly" && !raised;
       const tone = brief ? "warn" : "urgent";
       if (plan?.route_missing) return note("noWindow", tone);
       if (rooms) return note(minutes == null ? "viaOpen" : "via", tone, { rooms, minutes });
@@ -3703,7 +3708,7 @@ function airNotesSpoken(rooms, notes) {
 function airRoomNotes(overview, language, now = Date.now()) {
   if (!overview?.settings?.enabled || overview.available === false) return {};
   const text = airText(language);
-  const list2 = (names) => airList(names, language);
+  const list2 = (names) => airList(names, airLanguage(language));
   const notes = {};
   for (const room of overview.rooms ?? []) {
     if (room.settings?.enabled === false) continue;

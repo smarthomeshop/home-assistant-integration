@@ -388,6 +388,11 @@ def evaluate(
 
     advice.scores = scores
     advice.time_constant = exchange_minutes(model, conditions)
+    if advice.time_constant is not None:
+        # Known in every state: a shared window asks no more of this room.
+        longest, reason = _ceiling(conditions, model, settings, advice.time_constant)
+        advice.limit_minutes = max(1, math.floor(longest + 1e-6))
+        advice.limit_reason = reason
 
     # The mould risk follows the day average and stays up for a while after
     # the room has dried. It only asks for airing, or for waiting, while the
@@ -502,19 +507,7 @@ def _duration(
     if time_constant is None:
         return None, None
     temperature = conditions.temperature
-    outdoor = conditions.outdoor_temperature
-    longest, longest_reason = float(settings.max_minutes), "maximum"
-    if conditions.heating and temperature is not None and outdoor is not None:
-        limit = minutes_until_drop(
-            temperature,
-            outdoor,
-            settings.max_temperature_drop,
-            time_constant * model.thermal_factor,
-        )
-        if limit is not None and limit < longest:
-            longest, longest_reason = limit, "temperature"
-    advice.limit_minutes = max(1, math.floor(longest + 1e-6))
-    advice.limit_reason = longest_reason
+    longest, longest_reason = _ceiling(conditions, model, settings, time_constant)
     fractions: list[float] = []
     fresh_air_fraction: float | None = None
     targets: dict[str, float] = {}
@@ -601,8 +594,34 @@ def _duration(
         # A ceiling is never rounded past, not even to reach the usual minimum:
         # in hard frost a minute or two is all a room can take.
         return max(1, math.floor(minutes + 1e-6)), limited_by
-    minutes = max(settings.min_minutes, minutes)
-    return math.ceil(minutes - 1e-6), limited_by
+    rounded = math.ceil(max(settings.min_minutes, minutes) - 1e-6)
+    ceiling = max(1, math.floor(longest + 1e-6))
+    if rounded > ceiling:
+        # Neither the usual minimum nor rounding up goes past the ceiling.
+        return ceiling, longest_reason
+    return rounded, limited_by
+
+
+def _ceiling(
+    conditions: Conditions,
+    model: RoomModel,
+    settings: AirSettings,
+    time_constant: float,
+) -> tuple[float, str]:
+    """Return the longest this room may be aired, and what sets it."""
+    temperature = conditions.temperature
+    outdoor = conditions.outdoor_temperature
+    longest, reason = float(settings.max_minutes), "maximum"
+    if conditions.heating and temperature is not None and outdoor is not None:
+        limit = minutes_until_drop(
+            temperature,
+            outdoor,
+            settings.max_temperature_drop,
+            time_constant * model.thermal_factor,
+        )
+        if limit is not None and limit < longest:
+            longest, reason = limit, "temperature"
+    return longest, reason
 
 
 def fresh_co2_target(settings: AirSettings) -> float:

@@ -223,6 +223,19 @@ test('rooms that share a window show the time of its one message on the plan', (
     // A plan without a time keeps the room's own time.
     const own = airRoomNotes(planned({ bed: advice({ state: 'air_briefly', recommended: true, minutes: 2, shared: plan(null) }) }, { bed: { has_window: true, via_names: [] } }), 'en', NOW);
     assert.equal(own.bed.tone, 'warn');
+    // Kept shorter still by the one request: still brief, as on the card.
+    const shorter = airRoomNotes(planned({ bed: advice({ state: 'air_briefly', recommended: true, minutes: 5, shared: plan(3) }) }, { bed: { has_window: true, via_names: [] } }), 'en', NOW);
+    assert.deepEqual(shorter.bed, { text: 'Air briefly, 3 min', tone: 'warn' });
+});
+
+test('room names join in the language of the note around them', () => {
+    // Italian is not one of the five: the note is English, so is the "and".
+    const notes = roomNotesWithShort(planned({
+        via: advice({ state: 'air', need: 70, recommended: true, minutes: 6 }),
+    }, {
+        via: { has_window: false, via_names: ['Kitchen', 'Hall'], route_windows: 1 },
+    }), 'it', NOW);
+    assert.equal(notes.via.text, 'Air via Kitchen and Hall, 6 min');
 });
 
 test('room names on the plan are joined as the language does', () => {

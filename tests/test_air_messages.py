@@ -13,6 +13,20 @@ from custom_components.smarthomeshop.air_messages import (
 )
 
 
+def test_decimals_are_written_as_the_language_writes_them():
+    room = _room(state="close_window", close_reason="cooled", airing={"cooled": 1.5})
+    assert "1.5°" in build_message("close", room, "en")[1]
+    for language in ("nl", "de", "fr", "es"):
+        assert "1,5°" in build_message("close", room, language)[1], language
+
+
+def test_french_and_spanish_ask_to_keep_the_door_open_in_plain_words():
+    _title, french = build_message("recommend", _room(also_for=["Salle de bain"]), "fr")
+    assert french.endswith("Laissez aussi la porte de Salle de bain ouverte pour aérer cette pièce en même temps.")
+    _title, spanish = build_message("recommend", _room(also_for=["Baño"]), "es")
+    assert spanish.endswith("Deja también abierta la puerta de Baño para ventilar esa habitación a la vez.")
+
+
 def _room(**overrides):
     return {
         "room_name": "Bedroom",

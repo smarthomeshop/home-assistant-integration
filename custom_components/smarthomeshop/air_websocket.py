@@ -305,7 +305,11 @@ async def ws_reset_air_learning(hass: HomeAssistant, connection, msg: dict[str, 
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
-    await coordinator.async_reset_learning([msg["room_id"]] if msg.get("room_id") else None)
+    done = await coordinator.async_reset_learning([msg["room_id"]] if msg.get("room_id") else None)
+    if msg.get("room_id") and not done:
+        # Air advice is off for this room: there is nothing to forget.
+        connection.send_error(msg["id"], "not_found", "Air advice is off for this room")
+        return
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 

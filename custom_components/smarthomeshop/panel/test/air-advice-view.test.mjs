@@ -425,9 +425,11 @@ test('the card of a window room asks to keep the doors of the rooms behind it op
   assert.deepEqual(airShared(advice({ shared: plan({ rooms: ['Bathroom', 'Hall'], rooms_cool: true }) }), window), ['Keep the doors to {rooms} open too, so they cool down as well.', { rooms: ['Bathroom', 'Hall'] }]);
   assert.deepEqual(airHeadline(cool, window), ['Open a window to let cooler air in.']);
   assert.deepEqual(airBadge({ ...cool, state: 'air_briefly' }, NOW), { label: 'Air now', tone: 'urgent' });
-  // The room behind says where to open: its headline names the window room already.
+  // The room behind says where to open: its headline names the window room
+  // already. Another room aired through the same window gets the door line.
   const behind = { has_window: false, via_names: ['Bedroom'], route_windows: 1, route_doors: 1 };
-  assert.equal(airShared(advice({ shared: plan({ rooms: ['Bedroom'] }) }), behind), null);
+  assert.equal(airShared(advice({ shared: plan({ rooms: [] }) }), behind), null);
+  assert.deepEqual(airShared(advice({ shared: plan({ rooms: ['Toilet'] }) }), behind), ['Keep the door to {rooms} open too, so it is aired as well.', { rooms: ['Toilet'] }]);
   // Nothing asked for: no line.
   assert.equal(airShared(advice({ state: 'ok', recommended: false, shared: plan() }), window), null);
   assert.equal(airShared(advice({ minutes: 5 }), window), null);
@@ -609,7 +611,7 @@ test('an airing for humidity ends when the outdoor air stops drying the room', (
 
 test('a high mould risk while the room is dry says where it comes from', () => {
   assert.deepEqual(airMouldNote(advice({ state: 'ok', mould_level: 'high' })),
-    ['The mould risk comes from the damp hours of the past day. The room is dry enough now.']);
+    ['The mould risk comes from damp hours earlier, mostly of the past day. The room is dry enough now.']);
   // Only when nothing is asked: a room asked to air says why in its reason.
   assert.equal(airMouldNote(advice({ state: 'air', mould_level: 'high' })), null);
   assert.equal(airMouldNote(advice({ state: 'ok', mould_level: 'raised' })), null);

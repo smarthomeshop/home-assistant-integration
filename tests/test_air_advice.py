@@ -207,6 +207,48 @@ def test_heating_season_limits_how_far_the_room_cools():
     assert 1 <= frost.minutes < 3
 
 
+@pytest.mark.parametrize(
+    ("needed", "ceiling", "minutes", "limited_by"),
+    [
+        # The usual minimum of 3 would go past a ceiling of 2.53.
+        (2.44, 2.53, 2, "temperature"),
+        # Rounding 4.3 up would go past a ceiling of 4.5.
+        (4.3, 4.5, 4, "temperature"),
+        # A ceiling of 5.2 leaves room to round 4.3 up.
+        (4.3, 5.2, 5, None),
+    ],
+)
+def test_rounding_never_goes_past_the_heating_limit(
+    monkeypatch, needed, ceiling, minutes, limited_by
+):
+    monkeypatch.setattr(advice_module, "minutes_to_replace", lambda *args: needed)
+    monkeypatch.setattr(advice_module, "minutes_until_drop", lambda *args: ceiling)
+    advice = evaluate(
+        Conditions(
+            temperature=20, humidity=50, co2=1700, heating=True,
+            outdoor_temperature=0, outdoor_humidity=80,
+        ),
+        BEDROOM,
+    )
+    assert advice.minutes == minutes
+    assert advice.limited_by == limited_by
+    assert advice.minutes <= advice.limit_minutes
+
+
+def test_a_room_that_waits_still_knows_its_limit(monkeypatch):
+    monkeypatch.setattr(advice_module, "minutes_until_drop", lambda *args: 6.4)
+    advice = evaluate(
+        Conditions(
+            temperature=21, humidity=72, heating=True,
+            outdoor_temperature=24, outdoor_humidity=85,
+        ),
+        BEDROOM,
+    )
+    assert advice.state == "wait"
+    assert advice.minutes is None
+    assert (advice.limit_minutes, advice.limit_reason) == (6, "temperature")
+
+
 def test_dry_room_is_only_aired_for_the_stale_air():
     advice = evaluate(
         Conditions(

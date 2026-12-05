@@ -13,6 +13,16 @@ def _advice_value(advice):
     return sensor.value(advice)
 
 
+def test_a_brief_airing_that_a_shared_window_makes_longer_is_air_now():
+    brief = {"state": "air_briefly", "minutes": 3}
+    assert _advice_value(brief) == "air_briefly"
+    assert _advice_value({**brief, "shared": {"minutes": 9, "cooling": False}}) == "air"
+    assert _advice_value({**brief, "shared": {"minutes": None, "cooling": True}}) == "air"
+    # Kept shorter still, or no time to share: still brief.
+    assert _advice_value({**brief, "shared": {"minutes": 2, "cooling": False}}) == "air_briefly"
+    assert _advice_value({**brief, "shared": {"minutes": None, "cooling": False}}) == "air_briefly"
+
+
 def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():
     assert _advice_value({"state": "aired_enough", "airing": {"unmeasured": False}}) == "aired_enough"
     assert _advice_value({"state": "aired_enough", "airing": {"unmeasured": True}}) == "airing_time_over"

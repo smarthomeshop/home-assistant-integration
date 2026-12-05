@@ -87,6 +87,8 @@ def default_room_state() -> dict[str, Any]:
         "airings_today": 0,
         "minutes_today": 0.0,
         "snoozed_until": None,
+        # The rooms paused together with this one.
+        "paused_with": [],
         "notified": {},
         "session": None,
         "build_up": None,
@@ -101,6 +103,20 @@ def default_room_state() -> dict[str, Any]:
         "warm_up": None,
         "day_humidity": None,
     }
+
+
+def _plan_at(
+    earlier: list[tuple[datetime, dict[str, Any] | None]],
+    moment: datetime,
+    current: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return the plan that was in force at `moment`."""
+    found = current
+    for since, plan in reversed(earlier):
+        found = plan
+        if since <= moment:
+            break
+    return found
 
 
 def normalise_room_state(raw: Any) -> dict[str, Any]:
@@ -129,6 +145,8 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["co2_seen"] = None
     if not isinstance(state["held"], dict):
         state["held"] = {}
+    if not isinstance(state["paused_with"], list):
+        state["paused_with"] = []
     if "recommended_sent" not in raw:
         # Stored before this was kept: a request that was running had its event.
         state["recommended_sent"] = state["recommended_since"] is not None
@@ -156,6 +174,7 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     # recommended_since stays: if the sensors still ask for air, that is the
     # same request and no new `airing_recommended` event.
     state["snoozed_until"] = None
+    state["paused_with"] = []
     return state
 
 
@@ -225,6 +244,7 @@ def step_room(
     slowdown: float = 1.0,
     wait_until: datetime | None = None,
     plan: dict[str, Any] | None = None,
+    earlier_plans: list[tuple[datetime, dict[str, Any] | None]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
@@ -234,6 +254,9 @@ def step_room(
     `plan` is the one airing asked for the rooms at a shared window: an
     airing that starts follows its time and what kept it short, so the
     window closes when the message said, for every room at it.
+    `earlier_plans` are the plans of the past hour, oldest first, each with
+    the moment it came: an airing noticed later follows the one of the
+    moment the window opened.
 
     Returns the new state to keep, the advice to show and a list of events:
     `airing_recommended`, `airing_started`, `aired_enough`, `close_window`
@@ -408,10 +431,17 @@ def step_room(
                 # cooling request stays a cooling airing.
                 was_recommended=state["recommended_since"] is not None,
             )
-        planned, limited_by = basis.minutes, basis.limited_by
-        if plan and plan.get("minutes") is not None and basis.minutes is not None:
-            # Asked together with the other rooms at this window: one time.
-            planned, limited_by = plan["minutes"], plan.get("limited_by")
+        planned, limited_by, limit_room = basis.minutes, basis.limited_by, None
+        chosen = plan
+        if source == "detected" and earlier_plans:
+            # Noticed after a few minutes: the plan of the request as it was
+            # when the window opened.
+            chosen = _plan_at(earlier_plans, started, plan)
+        if chosen and chosen.get("minutes") is not None and basis.minutes is not None:
+            # Asked together with the other rooms at this window: one time,
+            # and the room whose limit kept it short closes it.
+            planned, limited_by = chosen["minutes"], chosen.get("limited_by")
+            limit_room = chosen.get("limit_room_id")
         session = {
             "started": started.isoformat(),
             "source": source,
@@ -419,6 +449,7 @@ def step_room(
             "reason": basis.reason,
             "targets": dict(basis.targets),
             "limited_by": limited_by,
+            "limit_room": limit_room,
             "start": {
                 "co2": first.get("co2"),
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
@@ -536,6 +567,8 @@ def step_room(
             "source": session.get("source"),
             "elapsed_minutes": round(elapsed, 1),
             "planned_minutes": session.get("planned_minutes"),
+            # The room whose limit ends this airing, when another room's.
+            "limit_room": session.get("limit_room"),
             "remaining_minutes": progress["remaining_minutes"],
             "extended": progress["extended"],
             "replaced": progress["replaced"],
@@ -553,6 +586,7 @@ def step_room(
     snoozed = snoozed_until is not None and snoozed_until > now
     if not snoozed:
         state["snoozed_until"] = None
+        state["paused_with"] = []
     recommended = advice.recommended and session is None
     warm_up_minutes = None
     # True while the wait is for the rooms this room is aired through.

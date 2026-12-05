@@ -8,6 +8,7 @@ import pytest
 from custom_components.smarthomeshop.air_advice import AirSettings
 from custom_components.smarthomeshop.air_geometry import Opening
 from custom_components.smarthomeshop.air_room import (
+    _plan_at,
     default_room_state,
     end_airing,
     mark_aired,
@@ -740,3 +741,15 @@ def test_a_day_average_kept_from_before_counts_as_a_whole_day():
     }
     room.step()
     assert room.result["day_hours"] == 7
+
+
+def test_an_airing_noticed_later_follows_the_plan_of_when_it_began():
+    start = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    early, late = {"minutes": 9}, {"minutes": 4}
+    history = [(start, early), (start + timedelta(minutes=6), late)]
+    # Opened at minute 3, noticed at minute 8: the plan of minute 3.
+    assert _plan_at(history, start + timedelta(minutes=3), late) is early
+    assert _plan_at(history, start + timedelta(minutes=7), late) is late
+    # Before anything was known, the oldest plan; without a history, the current one.
+    assert _plan_at(history, start - timedelta(minutes=5), late) is early
+    assert _plan_at([], start, late) is late

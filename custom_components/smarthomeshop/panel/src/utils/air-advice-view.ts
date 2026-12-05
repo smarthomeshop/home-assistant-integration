@@ -45,6 +45,8 @@ export interface AirShared {
   rooms_cool?: boolean;
   /** The rooms the request asks for: Mark as aired and Pause count for all of them. */
   asked: string[];
+  /** The room whose limit sets the time, by id. */
+  limit_room_id?: string | null;
   /** A room at the window cools down, so the request has no time. */
   cooling: boolean;
 }
@@ -90,6 +92,8 @@ export interface AirAdvice {
   airings_today: number;
   minutes_today: number;
   snoozed_until: string | null;
+  /** The other rooms Mark as aired, Pause and Resume on this card count for. */
+  action_rooms?: string[];
   /** Minutes the room warms up after an airing that had to stop early. */
   warm_up_minutes?: number | null;
   /** The wait is for the rooms this room is aired through, named here. */
@@ -513,7 +517,7 @@ export const airEffect = (advice: AirAdvice | null, route: AirRoute | null = nul
  */
 export const airMouldNote = (advice: AirAdvice | null): AirPhrase | null =>
   advice && advice.state === 'ok' && advice.mould_level === 'high'
-    ? ['The mould risk comes from the damp hours of the past day. The room is dry enough now.']
+    ? ['The mould risk comes from damp hours earlier, mostly of the past day. The room is dry enough now.']
     : null;
 
 /**
@@ -522,7 +526,9 @@ export const airMouldNote = (advice: AirAdvice | null): AirPhrase | null =>
  */
 export const airShared = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
   const rooms = advice?.shared?.rooms;
-  if (!advice || !ADVISING.includes(advice.state) || !route?.has_window || !rooms?.length) return null;
+  // The rooms whose door to keep open too: aired through this room's window,
+  // or for a room without a window, aired through the same window.
+  if (!advice || !route || !ADVISING.includes(advice.state) || !rooms?.length) return null;
   const many = rooms.length > 1;
   if (advice.shared?.rooms_cool) {
     return many

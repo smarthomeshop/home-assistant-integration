@@ -112,7 +112,13 @@ const airCopy = {
     },
 };
 
-export const airText = language => airCopy[String(language ?? '').split('-')[0].toLowerCase()] ?? airCopy.en;
+// The language the notes are shown in: one of the five, else English.
+const airLanguage = language => {
+    const base = String(language ?? '').split('-')[0].toLowerCase();
+    return airCopy[base] ? base : 'en';
+};
+
+export const airText = language => airCopy[airLanguage(language)];
 
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 
@@ -190,8 +196,10 @@ function roomNote(advice, plan, text, now, list) {
             if (!advice.recommended) return null;
             // Rooms that share a window say the time of its one request.
             const minutes = plannedMinutes(advice);
-            // Kept open longer for a room behind its window: not brief any more.
-            const brief = advice.state === 'air_briefly' && minutes === advice.minutes;
+            // Kept open longer for a room behind its window, or for as long as a
+            // room cools down: not brief any more. Kept shorter still is brief.
+            const raised = advice.minutes != null && (minutes == null || minutes > advice.minutes);
+            const brief = advice.state === 'air_briefly' && !raised;
             const tone = brief ? 'warn' : 'urgent';
             if (plan?.route_missing) return note('noWindow', tone);
             if (rooms) return note(minutes == null ? 'viaOpen' : 'via', tone, { rooms, minutes });
@@ -258,7 +266,8 @@ export function airRoomNotes(overview, language, now = Date.now()) {
     // Old advice is worse than none: an update that failed shows nothing.
     if (!overview?.settings?.enabled || overview.available === false) return {};
     const text = airText(language);
-    const list = names => airList(names, language);
+    // Joined in the language of the sentence around the names.
+    const list = names => airList(names, airLanguage(language));
     const notes = {};
     for (const room of overview.rooms ?? []) {
         if (room.settings?.enabled === false) continue;
