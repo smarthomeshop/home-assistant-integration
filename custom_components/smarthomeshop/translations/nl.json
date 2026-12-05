@@ -403,6 +403,9 @@
     "no_air_room": {
       "message": "Kies een SmartHomeShop-kamer met luchtadvies."
     },
+    "nothing_learned": {
+      "message": "Deze kamers hebben nog niets geleerd, dus er is niets te vergeten."
+    },
     "window_still_open": {
       "message": "Het raam voor {room} staat nog open. De luchtbeurt telt vanzelf zodra het dicht is."
     }

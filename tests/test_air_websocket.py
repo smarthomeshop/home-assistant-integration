@@ -330,6 +330,11 @@ def test_marking_an_unknown_room_is_an_error(hass):
     assert connection.error == ("not_found", "Room not found")
 
 
+def test_a_pause_that_reaches_no_room_says_so(hass):
+    connection = _call(air_websocket.ws_snooze_air, hass, _Connection(), room_id="gone", hours=1.0)
+    assert connection.error == ("not_found", "No room with air advice to pause")
+
+
 def test_forgetting_a_room_without_air_advice_says_so(hass):
     connection = _call(air_websocket.ws_reset_air_learning, hass, _Connection(), room_id="attic")
     assert connection.error == ("not_found", "Nothing learned for this room yet")

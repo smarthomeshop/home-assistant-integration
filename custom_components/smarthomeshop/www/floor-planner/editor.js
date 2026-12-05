@@ -2489,53 +2489,123 @@ function paintSpace(plan2, camera3, selected2, {
     return Number.isFinite(left2) && Number.isFinite(right2) ? 2 * Math.min(x - left2, right2 - x) : 0;
   };
   const tints2 = [];
-  const labels = plan2.rooms.map((room) => {
+  const entries2 = plan2.rooms.map((room) => {
     const note = roomNotes2?.get(room.haRoom ?? room.id);
     const big = Math.min(room.width, room.depth) >= 2;
-    if (!big && !note?.text) return "";
-    const place = (named3) => {
-      const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named3 ? 0.68 : 0.5) });
+    if (!big && !note?.text) return null;
+    const place = (named2, along = null) => {
+      const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (along ?? (named2 ? 0.68 : 0.5)) });
       return project([label.x, label.y]);
     };
-    const nameLabel = ([x2, y2]) => `<text class="fp-space-room-label" x="${x2}" y="${y2}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
-    if (!note?.text) return nameLabel(place(true));
-    const arrange = (named3, text2, bare2 = false) => {
-      const [x2, y2] = place(named3);
-      const title2 = named3 || bare2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
-      const first2 = (count) => named3 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare2 ? 0.35 : 0);
-      const baselines = (count) => Array.from({ length: count }, (_, index) => y2 + (first2(count) + (index + (title2 ? 1 : 0)) * 1.15) * noteSize);
-      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline]));
-      const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => past(lines3[index], baseline)), 0);
+    const nameLabel = ([x, y]) => `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
+    if (!note?.text) return { room, nameLabel, spot: place(true), layout: null };
+    const arrange = (named2, text2, bare = false, along = null) => {
+      const [x, y] = place(named2, along);
+      const title = named2 || bare || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
+      const first = (count) => named2 ? 1.6 : -((title ? 1 : 0) + count - 1) * 0.58 + (bare ? 0.35 : 0);
+      const baselines = (count) => Array.from({ length: count }, (_, index) => y + (first(count) + (index + (title ? 1 : 0)) * 1.15) * noteSize);
+      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x, baseline - 0.7 * noteSize]), floorWidthAt(room, [x, baseline]));
+      const spill = (lines2) => Math.max(...baselines(lines2.length).map((baseline, index) => past(lines2[index], baseline)), 0);
       const fit2 = (text3) => {
         let best = null;
         for (let chars = Math.max(8, String(text3).length); chars >= 8; chars--) {
-          const lines3 = noteLines(text3, (chars + 0.5) * noteSize * 0.56, noteSize);
-          if (bare2 && lines3.length > 2) break;
-          const over2 = spill(lines3);
+          const lines2 = noteLines(text3, (chars + 0.5) * noteSize * 0.56, noteSize);
+          if (bare && lines2.length > 2) break;
+          const over2 = spill(lines2);
           if (best && best.over <= 0) {
-            if (lines3.length > best.lines.length || over2 > 0) break;
-            best = { lines: lines3, over: over2 };
+            if (lines2.length > best.lines.length || over2 > 0) break;
+            best = { lines: lines2, over: over2 };
             continue;
           }
-          if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
+          if (!best || over2 < best.over - 1e-6) best = { lines: lines2, over: over2 };
         }
         return best;
       };
-      const { lines: lines2, over } = fit2(text2);
-      const nameOver = title2 ? Math.max(past(title2, y2 + first2(lines2.length) * noteSize), 0) : 0;
-      return { named: named3, bare: bare2, x: x2, y: y2, title: title2, lines: lines2, over, nameOver, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
+      const { lines, over } = fit2(text2);
+      const nameOver = title ? Math.max(past(title, y + first(lines.length) * noteSize), 0) : 0;
+      return { named: named2, bare, x, y, title, lines, over, nameOver, rows: lines.length + (title ? 1 : 0), first: +first(lines.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
-    const texts = [note.text, note.short, note.tiny].filter(Boolean);
-    const candidates = [
-      ...texts.map((text2) => spots.map((named3) => arrange(named3, text2))),
-      ...big ? [] : texts.map((text2) => [arrange(false, text2, true)])
-    ];
-    const fits = (candidate) => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
-    const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
-    const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
-    const layout2 = fitting ? fewest(fitting) : candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
-    const { named: named2, bare, x, y, title, lines, first } = layout2;
+    const forms = [note.text, note.short, note.tiny].filter(Boolean);
+    const choose = (from, along = null) => {
+      const bareOnly = from >= forms.length;
+      const texts = forms.slice(Math.min(from, forms.length - 1));
+      const candidates = bareOnly ? texts.map((text2) => [arrange(false, text2, true, along)]) : [
+        ...texts.map((text2) => spots.map((named2) => arrange(named2, text2, false, along))),
+        ...big ? [] : texts.map((text2) => [arrange(false, text2, true, along)])
+      ];
+      const fits = (candidate) => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
+      const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
+      const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
+      const usable = candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize);
+      return fitting ? fewest(fitting) : (usable.length ? usable : candidates.flat()).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
+    };
+    return { room, note, nameLabel, choose, form: 0, forms: forms.length, small: !big, along: null, moved: false, layout: choose(0) };
+  });
+  const nameSize = Math.max(noteSize, 0.27);
+  const box2 = (x, rows, top3, bottom3, size) => {
+    const half = rows * size * 0.25 + 0.08 * size;
+    return { left: x - half, right: x + half, top: top3 - 0.15 * size, bottom: bottom3 + 0.15 * size };
+  };
+  const bounds = (entry) => {
+    const name = Math.min(entry.room.name.length, 21);
+    if (!entry.layout) {
+      const [x2, y2] = entry.spot;
+      return box2(x2, name, y2 - 0.85 * nameSize, y2 + 0.2 * nameSize, nameSize);
+    }
+    const { named: named2, x, y, title, lines, first } = entry.layout;
+    const rows = title ? [title, ...lines] : lines;
+    const baselines = rows.map((_, index) => y + (first + index * 1.15) * noteSize);
+    const widest = Math.max(...rows.map((line) => line.length));
+    const note = box2(x, widest, Math.min(...baselines) - 0.85 * noteSize, Math.max(...baselines) + 0.2 * noteSize, noteSize);
+    if (!named2) return note;
+    const label = box2(x, name, y - 0.85 * nameSize, y + 0.2 * nameSize, nameSize);
+    return { left: Math.min(note.left, label.left), right: Math.max(note.right, label.right), top: label.top, bottom: note.bottom };
+  };
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const shownLabels = entries2.filter(Boolean);
+  const clear = (entry) => shownLabels.every((other) => other === entry || !overlap(bounds(entry), bounds(other)));
+  const stepDown = (entry) => {
+    if (!entry.layout || entry.form >= entry.forms - 1) return false;
+    entry.form += 1;
+    entry.layout = entry.choose(entry.form, entry.along);
+    return true;
+  };
+  const bareDown = (entry) => {
+    if (!entry.layout || !entry.small || entry.form >= entry.forms) return false;
+    entry.form = entry.forms;
+    entry.layout = entry.choose(entry.form, entry.along);
+    entry.moved = false;
+    return true;
+  };
+  const move = (entry) => {
+    if (!entry.layout || entry.moved) return false;
+    entry.moved = true;
+    const before = entry.layout;
+    for (const along of [0.35, 0.65, 0.22, 0.78]) {
+      entry.layout = entry.choose(entry.form, along);
+      if (entry.layout.over <= before.over + 1e-6 && entry.layout.nameOver <= before.nameOver + 1e-6 && clear(entry)) {
+        entry.along = along;
+        return true;
+      }
+    }
+    entry.layout = before;
+    return false;
+  };
+  for (let round = 0; round < 8; round++) {
+    let changed = false;
+    shownLabels.forEach((one, index) => shownLabels.slice(index + 1).forEach((other) => {
+      if (!overlap(bounds(one), bounds(other))) return;
+      const [small, large] = [one, other].sort((a, b) => a.room.width * a.room.depth - b.room.width * b.room.depth);
+      if (stepDown(small) || move(small) || move(large) || bareDown(small) || move(small) || stepDown(large) || bareDown(large) || move(large)) changed = true;
+    }));
+    if (!changed) break;
+  }
+  const labels = entries2.map((entry) => {
+    if (!entry) return "";
+    if (!entry.layout) return entry.nameLabel(entry.spot);
+    const { room, note, nameLabel } = entry;
+    const { named: named2, bare, x, y, title, lines, first } = entry.layout;
     const name = named2 ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
     if (bare) {

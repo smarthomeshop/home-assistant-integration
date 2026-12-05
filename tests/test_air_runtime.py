@@ -1754,8 +1754,8 @@ def test_a_hallway_between_two_asking_rooms_joins_their_one_request(monkeypatch)
         assert "Keep the door to Hall open too, so it is aired as well." in message
     # Aired and Pause also count for the other window room, which the message
     # does not name otherwise: it says so.
-    assert messages["Kitchen: time to air"].endswith("The buttons also count for Living room and Hall.")
-    assert messages["Living room: time to air"].endswith("The buttons also count for Kitchen and Hall.")
+    assert messages["Kitchen: time to air"].endswith('The buttons "Aired" and "Pause 1 hour" also count for Living room and Hall.')
+    assert messages["Living room: time to air"].endswith('The buttons "Aired" and "Pause 1 hour" also count for Kitchen and Hall.')
     for room_id in data:
         assert data[room_id]["shared"]["asked"] == ["living", "kitchen", "hall"]
     assert coordinator._spoken_for("kitchen") == ["kitchen", "living", "hall"]
@@ -1843,8 +1843,10 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     # The card of the bedroom asks to keep the door open so the bathroom cools.
     assert data["bedroom"]["shared"]["rooms_cool"] is True
     assert data["bathroom"]["shared"]["rooms_cool"] is False
-    # An airing that starts keeps its own way to end: no plan with a time.
-    assert coordinator._plans == {}
+    # An airing that starts follows that request: no time, and no brief
+    # airing of the bedroom cuts it off.
+    assert set(coordinator._plans) == {"bedroom", "bathroom"}
+    assert all(plan["minutes"] is None and plan["cooling"] for plan in coordinator._plans.values())
 
 
 def test_a_room_behind_a_window_waits_while_that_room_warms_up(monkeypatch):

@@ -815,3 +815,50 @@ def test_a_room_without_readings_follows_the_time_of_its_request():
     # The time is over; nothing measured the air, so nothing calls it fresh.
     assert room.result["state"] == "aired_enough"
     assert room.result["airing"]["timed"] is True
+
+
+def test_a_co2_sensor_that_missed_the_start_still_judges_the_airing():
+    # A reading missed as the window opens: the held one is the start.
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True, co2=None)
+    assert room.state["session"]["start"]["co2"] == 1500.0
+    planned = room.result["airing"]["planned_minutes"]
+    for _ in range(math.ceil(planned) + 2):
+        room.step(co2=1450.0)
+    # Back and still high: not aired enough on the clock.
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["extended"] is True
+
+    # Gone for longer, so the window opens on an estimate: when the sensor
+    # comes back, its reading decides all the same.
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(11, co2=None)
+    room.step(window_open=True)
+    assert room.state["session"]["start"]["co2"] is None
+    planned = room.result["airing"]["planned_minutes"]
+    for _ in range(math.ceil(planned) + 2):
+        room.step(co2=1450.0)
+    assert room.result["state"] == "airing"
+    room.step(co2=650.0)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["timed"] is False
+
+
+def test_a_brief_airing_follows_a_request_kept_open_to_cool_a_room():
+    humid = {"temperature": 24.0, "mean_temperature": 20.0, "humidity": 85.0, "wind_speed": 1.0}
+    room = Room(temperature=21.0, humidity=72.0, co2=1500.0, occupied=True, outdoor=humid)
+    room.step()
+    assert room.result["state"] == "air_briefly"
+    planned = room.result["minutes"]
+    # The window is kept open while the room behind it cools down.
+    cooling = {"minutes": None, "cooling": True, "limited_by": None, "limit_room_id": None}
+    room.step(window_open=True, plan=cooling)
+    assert room.state["session"]["brief"] is None
+    kinds = []
+    for _ in range(math.ceil(planned) + 2):
+        kinds += room.step(co2=1300.0)
+    # Its own short time does not close the window the request keeps open.
+    assert room.result["state"] == "airing"
+    assert "close_window" not in kinds

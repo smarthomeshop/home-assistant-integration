@@ -287,6 +287,9 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     # A pause is for every room the request asked to air with it.
     room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
     done = await coordinator.async_snooze(room_ids, msg["hours"])
+    if not done:
+        connection.send_error(msg["id"], "not_found", "No room with air advice to pause")
+        return
     connection.send_result(msg["id"], {**air_overview(hass, connection.user.is_admin), "changed": done})
 
 

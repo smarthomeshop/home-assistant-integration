@@ -403,6 +403,9 @@
     "no_air_room": {
       "message": "Wählen Sie einen SmartHomeShop-Raum mit Lüftungsempfehlung."
     },
+    "nothing_learned": {
+      "message": "Diese Räume haben noch nichts gelernt, es gibt also nichts zu vergessen."
+    },
     "window_still_open": {
       "message": "Das Fenster für {room} ist noch offen. Das Lüften zählt von selbst, sobald es geschlossen ist."
     }

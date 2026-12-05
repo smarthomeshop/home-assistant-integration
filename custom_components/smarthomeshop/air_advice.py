@@ -701,7 +701,9 @@ def airing_progress(
         co2_target = fresh_co2_target(settings)
     # A reading of this room judges a target, not only the clock.
     sensed = False
-    if measured_co2 and co2_target is not None and start.co2 is not None:
+    if measured_co2 and co2_target is not None:
+        # Also when the sensor missed the start: its reading now still says
+        # whether the air is fresh, only the share replaced is then guessed.
         reached = now.co2 <= co2_target + 50
         checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
         sensed = True

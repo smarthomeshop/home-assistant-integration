@@ -117,23 +117,24 @@ export function paintSpace(plan, camera, selected, {
     // The floors tinted under a note without its room name, drawn with the
     // floors so the walls in front of them cover them.
     const tints = [];
-    const labels = plan.rooms.map(room => {
+    const entries = plan.rooms.map(room => {
         const note = roomNotes?.get(room.haRoom ?? room.id);
         const big = Math.min(room.width, room.depth) >= 2;
-        if (!big && !note?.text) return '';
+        if (!big && !note?.text) return null;
         // The name of a big room sits a little toward its front; a small room,
-        // or a note that needs the room, sits around its middle.
-        const place = named => {
-            const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named ? .68 : .5) });
+        // or a note that needs the room, sits around its middle. A label in the
+        // way of the label next door may move toward the back or the front.
+        const place = (named, along = null) => {
+            const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (along ?? (named ? .68 : .5)) });
             return project([label.x, label.y]);
         };
         const nameLabel = ([x, y]) => `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + '...' : room.name)}</text>`;
-        if (!note?.text) return nameLabel(place(true));
+        if (!note?.text) return { room, nameLabel, spot: place(true), layout: null };
         // How a note sits: under the name label, or around the middle of the
         // room with the name as its first line, so the note cannot be read as
         // being about the room next door.
-        const arrange = (named, text, bare = false) => {
-            const [x, y] = place(named);
+        const arrange = (named, text, bare = false, along = null) => {
+            const [x, y] = place(named, along);
             const title = named || bare || !room.name ? '' : room.name.length > 14 ? room.name.slice(0, 13) + '...' : room.name;
             // Where the first row sits, in lines below the point: a note alone
             // is centred on its letters, so it uses the widest part of the
@@ -187,16 +188,103 @@ export function paintSpace(plan, camera, selected, {
         // by about a letter on each side at most, so it reads as a line across
         // the middle of the room rather than a column of single words.
         const spots = big ? [true, false] : [false];
-        const texts = [note.text, note.short, note.tiny].filter(Boolean);
-        const candidates = [...texts.map(text => spots.map(named => arrange(named, text))),
-            ...(big ? [] : texts.map(text => [arrange(false, text, true)]))];
-        // The name may run past the floor by about a letter on each side, as a note alone may.
-        const fits = candidate => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
-        const fewest = list => list.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
-        const fitting = candidates.map(list => list.filter(fits)).find(list => list.length);
-        const layout = fitting ? fewest(fitting) : candidates.flat().filter(candidate => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) =>
-            candidate.over < best.over - 1e-6 || (Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows) ? candidate : best);
-        const { named, bare, x, y, title, lines, first } = layout;
+        const forms = [note.text, note.short, note.tiny].filter(Boolean);
+        // The layout from one form of the note on: the whole note, its short
+        // form, or the action alone. One step further, a small room shows its
+        // shortest form alone, its floor tinted, as a room too small for its
+        // name does.
+        const choose = (from, along = null) => {
+            const bareOnly = from >= forms.length;
+            const texts = forms.slice(Math.min(from, forms.length - 1));
+            const candidates = bareOnly ? texts.map(text => [arrange(false, text, true, along)]) : [...texts.map(text => spots.map(named => arrange(named, text, false, along))),
+                ...(big ? [] : texts.map(text => [arrange(false, text, true, along)]))];
+            // The name may run past the floor by about a letter on each side, as a note alone may.
+            const fits = candidate => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
+            const fewest = list => list.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
+            const fitting = candidates.map(list => list.filter(fits)).find(list => list.length);
+            const usable = candidates.flat().filter(candidate => !candidate.bare || candidate.over <= 1.12 * noteSize);
+            return fitting ? fewest(fitting) : (usable.length ? usable : candidates.flat()).reduce((best, candidate) =>
+                candidate.over < best.over - 1e-6 || (Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows) ? candidate : best);
+        };
+        return { room, note, nameLabel, choose, form: 0, forms: forms.length, small: !big, along: null, moved: false, layout: choose(0) };
+    });
+    // Labels of rooms next to each other must not run into each other on
+    // screen. Where two do, the note of the smaller room steps down to its
+    // short form, then to the action alone. When it has no shorter form, it
+    // moves toward the back or the front of its room, onto the floor, clear
+    // of the other labels, or else the label of the bigger room moves. Only
+    // then a small room shows its note without its name, and the bigger room
+    // steps down.
+    // Room names are a little larger than notes on a big screen.
+    const nameSize = Math.max(noteSize, .27);
+    // The letters as drawn: about half the size wide, from the top of an
+    // accent to the bottom of a comma, with a little room around them.
+    const box = (x, rows, top, bottom, size) => {
+        const half = rows * size * .25 + .08 * size;
+        return { left: x - half, right: x + half, top: top - .15 * size, bottom: bottom + .15 * size };
+    };
+    const bounds = entry => {
+        const name = Math.min(entry.room.name.length, 21);
+        if (!entry.layout) {
+            const [x, y] = entry.spot;
+            return box(x, name, y - .85 * nameSize, y + .2 * nameSize, nameSize);
+        }
+        const { named, x, y, title, lines, first } = entry.layout;
+        const rows = title ? [title, ...lines] : lines;
+        const baselines = rows.map((_, index) => y + (first + index * 1.15) * noteSize);
+        const widest = Math.max(...rows.map(line => line.length));
+        const note = box(x, widest, Math.min(...baselines) - .85 * noteSize, Math.max(...baselines) + .2 * noteSize, noteSize);
+        if (!named) return note;
+        const label = box(x, name, y - .85 * nameSize, y + .2 * nameSize, nameSize);
+        return { left: Math.min(note.left, label.left), right: Math.max(note.right, label.right), top: label.top, bottom: note.bottom };
+    };
+    const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const shownLabels = entries.filter(Boolean);
+    const clear = entry => shownLabels.every(other => other === entry || !overlap(bounds(entry), bounds(other)));
+    const stepDown = entry => {
+        if (!entry.layout || entry.form >= entry.forms - 1) return false;
+        entry.form += 1;
+        entry.layout = entry.choose(entry.form, entry.along);
+        return true;
+    };
+    const bareDown = entry => {
+        if (!entry.layout || !entry.small || entry.form >= entry.forms) return false;
+        entry.form = entry.forms;
+        entry.layout = entry.choose(entry.form, entry.along);
+        entry.moved = false;
+        return true;
+    };
+    // Once per form: the first place along its room that runs no further
+    // past its floor and is clear of every other label.
+    const move = entry => {
+        if (!entry.layout || entry.moved) return false;
+        entry.moved = true;
+        const before = entry.layout;
+        for (const along of [.35, .65, .22, .78]) {
+            entry.layout = entry.choose(entry.form, along);
+            if (entry.layout.over <= before.over + 1e-6 && entry.layout.nameOver <= before.nameOver + 1e-6 && clear(entry)) {
+                entry.along = along;
+                return true;
+            }
+        }
+        entry.layout = before;
+        return false;
+    };
+    for (let round = 0; round < 8; round++) {
+        let changed = false;
+        shownLabels.forEach((one, index) => shownLabels.slice(index + 1).forEach(other => {
+            if (!overlap(bounds(one), bounds(other))) return;
+            const [small, large] = [one, other].sort((a, b) => a.room.width * a.room.depth - b.room.width * b.room.depth);
+            if (stepDown(small) || move(small) || move(large) || bareDown(small) || move(small)
+                || stepDown(large) || bareDown(large) || move(large)) changed = true;
+        }));
+        if (!changed) break;
+    }
+    const labels = entries.map(entry => {
+        if (!entry) return '';
+        if (!entry.layout) return entry.nameLabel(entry.spot);
+        const { room, note, nameLabel } = entry;
+        const { named, bare, x, y, title, lines, first } = entry.layout;
         const name = named ? nameLabel([x, y]) : '';
         const tone = escapeText(note.tone ?? '');
         // A note without the name of its room tints the floor of that room in

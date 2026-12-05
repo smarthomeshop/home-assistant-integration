@@ -1918,53 +1918,123 @@ function paintSpace(plan, camera, selected, {
     return Number.isFinite(left2) && Number.isFinite(right2) ? 2 * Math.min(x - left2, right2 - x) : 0;
   };
   const tints = [];
-  const labels = plan.rooms.map((room) => {
+  const entries2 = plan.rooms.map((room) => {
     const note = roomNotes?.get(room.haRoom ?? room.id);
     const big = Math.min(room.width, room.depth) >= 2;
-    if (!big && !note?.text) return "";
-    const place = (named2) => {
-      const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (named2 ? 0.68 : 0.5) });
+    if (!big && !note?.text) return null;
+    const place = (named, along = null) => {
+      const label = roomInteriorPoint(room, { x: room.x + room.width / 2, y: room.y + room.depth * (along ?? (named ? 0.68 : 0.5)) });
       return project([label.x, label.y]);
     };
-    const nameLabel = ([x2, y2]) => `<text class="fp-space-room-label" x="${x2}" y="${y2}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
-    if (!note?.text) return nameLabel(place(true));
-    const arrange = (named2, text, bare2 = false) => {
-      const [x2, y2] = place(named2);
-      const title2 = named2 || bare2 || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
-      const first2 = (count) => named2 ? 1.6 : -((title2 ? 1 : 0) + count - 1) * 0.58 + (bare2 ? 0.35 : 0);
-      const baselines = (count) => Array.from({ length: count }, (_, index) => y2 + (first2(count) + (index + (title2 ? 1 : 0)) * 1.15) * noteSize);
-      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x2, baseline - 0.7 * noteSize]), floorWidthAt(room, [x2, baseline]));
-      const spill = (lines3) => Math.max(...baselines(lines3.length).map((baseline, index) => past(lines3[index], baseline)), 0);
+    const nameLabel = ([x, y]) => `<text class="fp-space-room-label" x="${x}" y="${y}">${escapeText(room.name.length > 19 ? room.name.slice(0, 18) + "..." : room.name)}</text>`;
+    if (!note?.text) return { room, nameLabel, spot: place(true), layout: null };
+    const arrange = (named, text, bare = false, along = null) => {
+      const [x, y] = place(named, along);
+      const title = named || bare || !room.name ? "" : room.name.length > 14 ? room.name.slice(0, 13) + "..." : room.name;
+      const first = (count) => named ? 1.6 : -((title ? 1 : 0) + count - 1) * 0.58 + (bare ? 0.35 : 0);
+      const baselines = (count) => Array.from({ length: count }, (_, index) => y + (first(count) + (index + (title ? 1 : 0)) * 1.15) * noteSize);
+      const past = (line, baseline) => line.length * noteSize * 0.56 - 0.9 * Math.min(floorWidthAt(room, [x, baseline - 0.7 * noteSize]), floorWidthAt(room, [x, baseline]));
+      const spill = (lines2) => Math.max(...baselines(lines2.length).map((baseline, index) => past(lines2[index], baseline)), 0);
       const fit = (text2) => {
         let best = null;
         for (let chars = Math.max(8, String(text2).length); chars >= 8; chars--) {
-          const lines3 = noteLines(text2, (chars + 0.5) * noteSize * 0.56, noteSize);
-          if (bare2 && lines3.length > 2) break;
-          const over2 = spill(lines3);
+          const lines2 = noteLines(text2, (chars + 0.5) * noteSize * 0.56, noteSize);
+          if (bare && lines2.length > 2) break;
+          const over2 = spill(lines2);
           if (best && best.over <= 0) {
-            if (lines3.length > best.lines.length || over2 > 0) break;
-            best = { lines: lines3, over: over2 };
+            if (lines2.length > best.lines.length || over2 > 0) break;
+            best = { lines: lines2, over: over2 };
             continue;
           }
-          if (!best || over2 < best.over - 1e-6) best = { lines: lines3, over: over2 };
+          if (!best || over2 < best.over - 1e-6) best = { lines: lines2, over: over2 };
         }
         return best;
       };
-      const { lines: lines2, over } = fit(text);
-      const nameOver = title2 ? Math.max(past(title2, y2 + first2(lines2.length) * noteSize), 0) : 0;
-      return { named: named2, bare: bare2, x: x2, y: y2, title: title2, lines: lines2, over, nameOver, rows: lines2.length + (title2 ? 1 : 0), first: +first2(lines2.length).toFixed(2) };
+      const { lines, over } = fit(text);
+      const nameOver = title ? Math.max(past(title, y + first(lines.length) * noteSize), 0) : 0;
+      return { named, bare, x, y, title, lines, over, nameOver, rows: lines.length + (title ? 1 : 0), first: +first(lines.length).toFixed(2) };
     };
     const spots = big ? [true, false] : [false];
-    const texts = [note.text, note.short, note.tiny].filter(Boolean);
-    const candidates = [
-      ...texts.map((text) => spots.map((named2) => arrange(named2, text))),
-      ...big ? [] : texts.map((text) => [arrange(false, text, true)])
-    ];
-    const fits = (candidate) => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
-    const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
-    const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
-    const layout = fitting ? fewest(fitting) : candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
-    const { named, bare, x, y, title, lines, first } = layout;
+    const forms = [note.text, note.short, note.tiny].filter(Boolean);
+    const choose = (from, along = null) => {
+      const bareOnly = from >= forms.length;
+      const texts = forms.slice(Math.min(from, forms.length - 1));
+      const candidates = bareOnly ? texts.map((text) => [arrange(false, text, true, along)]) : [
+        ...texts.map((text) => spots.map((named) => arrange(named, text, false, along))),
+        ...big ? [] : texts.map((text) => [arrange(false, text, true, along)])
+      ];
+      const fits = (candidate) => candidate.over <= 1e-6 && candidate.nameOver <= 1.12 * noteSize && candidate.lines.length <= 3;
+      const fewest = (list2) => list2.reduce((best, candidate) => candidate.lines.length < best.lines.length ? candidate : best);
+      const fitting = candidates.map((list2) => list2.filter(fits)).find((list2) => list2.length);
+      const usable = candidates.flat().filter((candidate) => !candidate.bare || candidate.over <= 1.12 * noteSize);
+      return fitting ? fewest(fitting) : (usable.length ? usable : candidates.flat()).reduce((best, candidate) => candidate.over < best.over - 1e-6 || Math.abs(candidate.over - best.over) <= 1e-6 && candidate.rows < best.rows ? candidate : best);
+    };
+    return { room, note, nameLabel, choose, form: 0, forms: forms.length, small: !big, along: null, moved: false, layout: choose(0) };
+  });
+  const nameSize = Math.max(noteSize, 0.27);
+  const box = (x, rows, top2, bottom2, size) => {
+    const half = rows * size * 0.25 + 0.08 * size;
+    return { left: x - half, right: x + half, top: top2 - 0.15 * size, bottom: bottom2 + 0.15 * size };
+  };
+  const bounds = (entry) => {
+    const name = Math.min(entry.room.name.length, 21);
+    if (!entry.layout) {
+      const [x2, y2] = entry.spot;
+      return box(x2, name, y2 - 0.85 * nameSize, y2 + 0.2 * nameSize, nameSize);
+    }
+    const { named, x, y, title, lines, first } = entry.layout;
+    const rows = title ? [title, ...lines] : lines;
+    const baselines = rows.map((_, index) => y + (first + index * 1.15) * noteSize);
+    const widest = Math.max(...rows.map((line) => line.length));
+    const note = box(x, widest, Math.min(...baselines) - 0.85 * noteSize, Math.max(...baselines) + 0.2 * noteSize, noteSize);
+    if (!named) return note;
+    const label = box(x, name, y - 0.85 * nameSize, y + 0.2 * nameSize, nameSize);
+    return { left: Math.min(note.left, label.left), right: Math.max(note.right, label.right), top: label.top, bottom: note.bottom };
+  };
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const shownLabels = entries2.filter(Boolean);
+  const clear = (entry) => shownLabels.every((other) => other === entry || !overlap(bounds(entry), bounds(other)));
+  const stepDown = (entry) => {
+    if (!entry.layout || entry.form >= entry.forms - 1) return false;
+    entry.form += 1;
+    entry.layout = entry.choose(entry.form, entry.along);
+    return true;
+  };
+  const bareDown = (entry) => {
+    if (!entry.layout || !entry.small || entry.form >= entry.forms) return false;
+    entry.form = entry.forms;
+    entry.layout = entry.choose(entry.form, entry.along);
+    entry.moved = false;
+    return true;
+  };
+  const move = (entry) => {
+    if (!entry.layout || entry.moved) return false;
+    entry.moved = true;
+    const before = entry.layout;
+    for (const along of [0.35, 0.65, 0.22, 0.78]) {
+      entry.layout = entry.choose(entry.form, along);
+      if (entry.layout.over <= before.over + 1e-6 && entry.layout.nameOver <= before.nameOver + 1e-6 && clear(entry)) {
+        entry.along = along;
+        return true;
+      }
+    }
+    entry.layout = before;
+    return false;
+  };
+  for (let round = 0; round < 8; round++) {
+    let changed = false;
+    shownLabels.forEach((one, index) => shownLabels.slice(index + 1).forEach((other) => {
+      if (!overlap(bounds(one), bounds(other))) return;
+      const [small, large] = [one, other].sort((a, b) => a.room.width * a.room.depth - b.room.width * b.room.depth);
+      if (stepDown(small) || move(small) || move(large) || bareDown(small) || move(small) || stepDown(large) || bareDown(large) || move(large)) changed = true;
+    }));
+    if (!changed) break;
+  }
+  const labels = entries2.map((entry) => {
+    if (!entry) return "";
+    if (!entry.layout) return entry.nameLabel(entry.spot);
+    const { room, note, nameLabel } = entry;
+    const { named, bare, x, y, title, lines, first } = entry.layout;
     const name = named ? nameLabel([x, y]) : "";
     const tone = escapeText(note.tone ?? "");
     if (bare) {
@@ -3293,15 +3363,15 @@ var airCopy = {
     closeViaMany: "Ramen in {rooms} dichtdoen",
     enoughViaMany: "Genoeg gelucht, ramen in {rooms} dichtdoen",
     timeToCloseViaMany: "Tijd om de ramen in {rooms} dicht te doen",
-    timeUp: "Tijd is om",
-    timeUpVia: "Tijd is om, raam in {rooms} dichtdoen",
-    timeUpViaMany: "Tijd is om, ramen in {rooms} dichtdoen",
+    timeUp: "Luchttijd is om",
+    timeUpVia: "Luchttijd is om, raam in {rooms} dichtdoen",
+    timeUpViaMany: "Luchttijd is om, ramen in {rooms} dichtdoen",
     held: "Fris, open laten voor {rooms}",
     wait: "Luchten droogt nu niet",
     waitUnknown: "Luchten droogt nu misschien niet",
     later: "Luchten zodra het buiten koeler is",
     laterVia: "Via {rooms} luchten zodra het buiten koeler is",
-    heldTime: "Tijd is om, open laten voor {rooms}",
+    heldTime: "Luchttijd is om, open laten voor {rooms}",
     heldCool: "Koel genoeg, open laten voor {rooms}",
     cool: "Koel genoeg",
     coolVia: "Koel genoeg, raam in {rooms} dichtdoen",
@@ -3317,17 +3387,17 @@ var airCopy = {
     enoughOwnMany: "Genoeg gelucht, ramen dichtdoen",
     coolOwn: "Koel genoeg, raam dichtdoen",
     coolOwnMany: "Koel genoeg, ramen dichtdoen",
-    timeUpOwn: "Tijd is om, raam dichtdoen",
-    timeUpOwnMany: "Tijd is om, ramen dichtdoen",
+    timeUpOwn: "Luchttijd is om, raam dichtdoen",
+    timeUpOwnMany: "Luchttijd is om, ramen dichtdoen",
     airLater: "Later luchten",
     keepShut: "Dicht laten",
     warmVia: "Wacht tot {rooms} weer warm is",
     warmViaMany: "Wacht tot {rooms} weer warm zijn",
     doorOpen: "Deur open laten",
     airIn: "Over {minutes} min luchten",
-    openFor: "Raam open voor {rooms}, {minutes} min",
-    openForOpen: "Raam open voor {rooms}",
-    openWindow: "Raam open"
+    openFor: "Raam openzetten voor {rooms}, {minutes} min",
+    openForOpen: "Raam openzetten voor {rooms}",
+    openWindow: "Raam openzetten"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -3354,15 +3424,15 @@ var airCopy = {
     closeViaMany: "Close the windows in {rooms}",
     enoughViaMany: "Aired enough, close the windows in {rooms}",
     timeToCloseViaMany: "Time to close the windows in {rooms}",
-    timeUp: "Time is up",
-    timeUpVia: "Time is up, close the window in {rooms}",
-    timeUpViaMany: "Time is up, close the windows in {rooms}",
+    timeUp: "Airing time is over",
+    timeUpVia: "Airing time is over, close the window in {rooms}",
+    timeUpViaMany: "Airing time is over, close the windows in {rooms}",
     held: "Fresh, keep open for {rooms}",
     wait: "Airing will not dry it now",
     waitUnknown: "Airing may not dry it now",
     later: "Air when cooler outside",
     laterVia: "Air via {rooms} when cooler outside",
-    heldTime: "Time is up here, keep open for {rooms}",
+    heldTime: "Airing time is over here, keep open for {rooms}",
     heldCool: "Cool enough, keep open for {rooms}",
     cool: "Cool enough",
     coolVia: "Cool enough, close the window in {rooms}",
@@ -3378,8 +3448,8 @@ var airCopy = {
     enoughOwnMany: "Aired enough, close the windows",
     coolOwn: "Cool enough, close the window",
     coolOwnMany: "Cool enough, close the windows",
-    timeUpOwn: "Time is up, close the window",
-    timeUpOwnMany: "Time is up, close the windows",
+    timeUpOwn: "Airing time is over, close the window",
+    timeUpOwnMany: "Airing time is over, close the windows",
     airLater: "Air later",
     keepShut: "Keep closed",
     warmVia: "Wait for {rooms} to warm up",
@@ -3415,15 +3485,15 @@ var airCopy = {
     closeViaMany: "Fenster in {rooms} schließen",
     enoughViaMany: "Genug gelüftet, Fenster in {rooms} schließen",
     timeToCloseViaMany: "Zeit, die Fenster in {rooms} zu schließen",
-    timeUp: "Zeit ist um",
-    timeUpVia: "Zeit ist um, Fenster in {rooms} schließen",
-    timeUpViaMany: "Zeit ist um, Fenster in {rooms} schließen",
+    timeUp: "Lüftungszeit ist um",
+    timeUpVia: "Lüftungszeit ist um, Fenster in {rooms} schließen",
+    timeUpViaMany: "Lüftungszeit ist um, Fenster in {rooms} schließen",
     held: "Frisch, für {rooms} offen lassen",
     wait: "Lüften trocknet gerade nicht",
     waitUnknown: "Lüften trocknet gerade vielleicht nicht",
     later: "Lüften, wenn es draußen kühler ist",
     laterVia: "Über {rooms} lüften, wenn es draußen kühler ist",
-    heldTime: "Zeit ist um, für {rooms} offen lassen",
+    heldTime: "Lüftungszeit ist um, für {rooms} offen lassen",
     heldCool: "Kühl genug, für {rooms} offen lassen",
     cool: "Kühl genug",
     coolVia: "Kühl genug, Fenster in {rooms} schließen",
@@ -3439,8 +3509,8 @@ var airCopy = {
     enoughOwnMany: "Genug gelüftet, Fenster schließen",
     coolOwn: "Kühl genug, Fenster schließen",
     coolOwnMany: "Kühl genug, Fenster schließen",
-    timeUpOwn: "Zeit ist um, Fenster schließen",
-    timeUpOwnMany: "Zeit ist um, Fenster schließen",
+    timeUpOwn: "Lüftungszeit ist um, Fenster schließen",
+    timeUpOwnMany: "Lüftungszeit ist um, Fenster schließen",
     airLater: "Später lüften",
     keepShut: "Geschlossen lassen",
     warmVia: "Warten, bis {rooms} wieder warm ist",
@@ -3476,15 +3546,15 @@ var airCopy = {
     closeViaMany: "Fermez les fenêtres dans {rooms}",
     enoughViaMany: "Assez aéré, fermez les fenêtres dans {rooms}",
     timeToCloseViaMany: "Il est temps de fermer les fenêtres dans {rooms}",
-    timeUp: "Temps écoulé",
-    timeUpVia: "Temps écoulé, fermez la fenêtre dans {rooms}",
-    timeUpViaMany: "Temps écoulé, fermez les fenêtres dans {rooms}",
+    timeUp: "Temps d'aération écoulé",
+    timeUpVia: "Temps d'aération écoulé, fermez la fenêtre dans {rooms}",
+    timeUpViaMany: "Temps d'aération écoulé, fermez les fenêtres dans {rooms}",
     held: "Frais, laissez ouvert pour {rooms}",
     wait: "Aérer ne sèche pas maintenant",
     waitUnknown: "Aérer ne sèche peut-être pas maintenant",
     later: "Aérez quand il fera plus frais",
     laterVia: "Aérez par {rooms} quand il fera plus frais",
-    heldTime: "Temps écoulé, laissez ouvert pour {rooms}",
+    heldTime: "Temps d'aération écoulé, laissez ouvert pour {rooms}",
     heldCool: "Assez frais, laissez ouvert pour {rooms}",
     cool: "Assez frais",
     coolVia: "Assez frais, fermez la fenêtre dans {rooms}",
@@ -3500,8 +3570,8 @@ var airCopy = {
     enoughOwnMany: "Assez aéré, fermez les fenêtres",
     coolOwn: "Assez frais, fermez la fenêtre",
     coolOwnMany: "Assez frais, fermez les fenêtres",
-    timeUpOwn: "Temps écoulé, fermez la fenêtre",
-    timeUpOwnMany: "Temps écoulé, fermez les fenêtres",
+    timeUpOwn: "Temps d'aération écoulé, fermez la fenêtre",
+    timeUpOwnMany: "Temps d'aération écoulé, fermez les fenêtres",
     airLater: "Aérez plus tard",
     keepShut: "N'ouvrez pas",
     warmVia: "Attendez que {rooms} se réchauffe",
@@ -3537,15 +3607,15 @@ var airCopy = {
     closeViaMany: "Cierra las ventanas en {rooms}",
     enoughViaMany: "Ya está ventilado, cierra las ventanas en {rooms}",
     timeToCloseViaMany: "Hora de cerrar las ventanas en {rooms}",
-    timeUp: "Tiempo cumplido",
-    timeUpVia: "Tiempo cumplido, cierra la ventana en {rooms}",
-    timeUpViaMany: "Tiempo cumplido, cierra las ventanas en {rooms}",
+    timeUp: "Tiempo de ventilación cumplido",
+    timeUpVia: "Tiempo de ventilación cumplido, cierra la ventana en {rooms}",
+    timeUpViaMany: "Tiempo de ventilación cumplido, cierra las ventanas en {rooms}",
     held: "Fresco, déjala abierta para {rooms}",
     wait: "Ventilar no seca ahora",
     waitUnknown: "Puede que ventilar no seque ahora",
     later: "Ventila cuando haga más fresco",
     laterVia: "Ventila por {rooms} cuando haga más fresco",
-    heldTime: "Tiempo cumplido, déjala abierta para {rooms}",
+    heldTime: "Tiempo de ventilación cumplido, déjala abierta para {rooms}",
     heldCool: "Ya está fresco, déjala abierta para {rooms}",
     cool: "Ya está fresco",
     coolVia: "Ya está fresco, cierra la ventana en {rooms}",
@@ -3561,8 +3631,8 @@ var airCopy = {
     enoughOwnMany: "Ya está ventilado, cierra las ventanas",
     coolOwn: "Ya está fresco, cierra la ventana",
     coolOwnMany: "Ya está fresco, cierra las ventanas",
-    timeUpOwn: "Tiempo cumplido, cierra la ventana",
-    timeUpOwnMany: "Tiempo cumplido, cierra las ventanas",
+    timeUpOwn: "Tiempo de ventilación cumplido, cierra la ventana",
+    timeUpOwnMany: "Tiempo de ventilación cumplido, cierra las ventanas",
     airLater: "Ventila más tarde",
     keepShut: "No abras",
     warmVia: "Espera a que {rooms} se caliente",
@@ -3669,6 +3739,11 @@ function roomNote(advice, plan, text, now, list2) {
     return result;
   };
   const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
+  const shared = advice.shared;
+  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length && !(Date.parse(advice.snoozed_until ?? "") > now)) {
+    const names = list2(shared.rooms);
+    return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
+  }
   switch (advice.state) {
     case "air":
     case "air_briefly": {
@@ -3702,13 +3777,6 @@ function roomNote(advice, plan, text, now, list2) {
       if (advice.close_reason === "limit" || advice.close_reason === "brief") return closeNote("timeToClose", "timeToCloseVia", "warn");
       if (advice.close_reason === "humid") return closeNote(many ? "humidMany" : "humid", "humidVia", "warn");
       return closeNote(many ? "closeMany" : "close", "closeVia", "urgent");
-    case "ok":
-    case "unknown": {
-      const shared = advice.shared;
-      if (!plan?.has_window || airing || !shared?.rooms?.length || !shared.asked?.length) return null;
-      const names = list2(shared.rooms);
-      return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
-    }
     case "keep_closed":
       return note("keepClosed", "info");
     case "wait":

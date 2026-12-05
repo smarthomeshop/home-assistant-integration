@@ -160,9 +160,9 @@ test('the plan never claims fresh air that was not measured', () => {
         damp: { has_window: true, via_names: [], route_windows: 1 },
     }), 'en', NOW);
     assert.deepEqual(notes, {
-        clock: { text: 'Time is up, close the window', tone: 'info' },
-        hall: { text: 'Time is up, close the windows in Kitchen', tone: 'info' },
-        damp: { text: 'Time is up, close the window', tone: 'info' },
+        clock: { text: 'Airing time is over, close the window', tone: 'info' },
+        hall: { text: 'Airing time is over, close the windows in Kitchen', tone: 'info' },
+        damp: { text: 'Airing time is over, close the window', tone: 'info' },
     });
 });
 
@@ -328,8 +328,8 @@ test('a held room says only what is known about its own air', () => {
         fresh: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 9, waiting_for: ['Bathroom'] } }),
     }), 'es', NOW);
     assert.deepEqual(notes, {
-        clock: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
-        timed: { text: 'Tiempo cumplido, déjala abierta para Bathroom', tone: 'active' },
+        clock: { text: 'Tiempo de ventilación cumplido, déjala abierta para Bathroom', tone: 'active' },
+        timed: { text: 'Tiempo de ventilación cumplido, déjala abierta para Bathroom', tone: 'active' },
         cool: { text: 'Ya está fresco, déjala abierta para Bathroom', tone: 'active' },
         dry: { text: 'Ya no seca, déjala abierta para Bathroom', tone: 'active' },
         fresh: { text: 'Fresco, déjala abierta para Bathroom', tone: 'active' },
@@ -451,7 +451,11 @@ test('the room whose window a request needs says to open it for the rooms behind
     assert.equal(notes.guest.tiny, 'Open the window');
     // Nobody asks: no line.
     assert.equal(notes.other, undefined);
-    assert.equal(roomNotesWithShort(data, 'nl', NOW).guest.text, 'Raam open voor Bijkeuken en Gastentoilet, 9 min');
+    assert.equal(roomNotesWithShort(data, 'nl', NOW).guest.text, 'Raam openzetten voor Bijkeuken en Gastentoilet, 9 min');
+    // Better kept closed itself: the request still needs it.
+    const warm = overview({ guest: advice({ state: 'keep_closed', shared }) });
+    for (const room of warm.rooms) room.plan = { has_window: true, via_names: [] };
+    assert.equal(roomNotesWithShort(warm, 'en', NOW).guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
     // Closing at the end of a brief airing is routine.
     const brief = airRoomNotes(overview({ a: advice({ state: 'close_window', close_reason: 'brief', airing: { elapsed_minutes: 7, planned_minutes: 6 } }) }), 'en', NOW);
     assert.deepEqual(brief, { a: { text: 'Time to close', tone: 'warn' } });

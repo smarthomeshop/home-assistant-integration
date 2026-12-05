@@ -477,13 +477,16 @@ def step_room(
             limit_room = chosen.get("limit_room_id")
             borrowed = basis.minutes is None
         # Advised briefly: the planned time ends it, unless the request airs
-        # this room longer for another one.
+        # this room longer for another one, or keeps the window open while a
+        # room cools down.
+        open_request = bool(chosen and chosen.get("minutes") is None and chosen.get("cooling"))
         brief = None
         if (
             basis.state == "air_briefly"
             and basis.minutes is not None
             and planned is not None
             and planned <= basis.minutes
+            and not open_request
         ):
             brief = _brief_reason(basis, _first(first.get("temperature"), temperature), outdoor_temperature)
         session = {
@@ -499,7 +502,11 @@ def step_room(
             # The time is the request's: this room had none of its own.
             "borrowed": borrowed,
             "start": {
-                "co2": first.get("co2"),
+                # A reading or two the sensor missed as the window opened: its
+                # last one, held, is the start.
+                "co2": first.get("co2")
+                if first.get("co2") is not None or source != "window" or not co2_held
+                else effective_co2,
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
                 "absolute_humidity": first.get("absolute_humidity"),
                 "temperature": first.get("temperature"),

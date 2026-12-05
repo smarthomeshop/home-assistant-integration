@@ -403,6 +403,9 @@
     "no_air_room": {
       "message": "Elige una habitación de SmartHomeShop con consejo de ventilación."
     },
+    "nothing_learned": {
+      "message": "Estas habitaciones todavía no han aprendido nada, así que no hay nada que olvidar."
+    },
     "window_still_open": {
       "message": "La ventana de {room} sigue abierta. La ventilación cuenta sola en cuanto se cierre."
     }

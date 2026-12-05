@@ -455,6 +455,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if not settings["enabled"] or not rooms:
             self._refresh_listener(set())
             self.outdoor = {}
+            # Nothing is planned while it is off.
+            self._plans = {}
+            self._plan_history = {}
             return {}
 
         now = dt_util.utcnow()
@@ -580,10 +583,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # The cards, Live Home and the entities show the plan of the one
         # message per window, and an airing that starts next follows it.
         _window_requests(data, now)
+        # A request kept open while a room cools down is a plan as well.
         self._plans = {
             room_id: room["shared"]
             for room_id, room in data.items()
-            if room.get("shared") and room["shared"].get("minutes") is not None
+            if room.get("shared")
+            and (room["shared"].get("minutes") is not None or room["shared"].get("cooling"))
         }
         for room_id in data:
             history = self._plan_history.setdefault(room_id, [])
@@ -1629,7 +1634,7 @@ def _register_services(hass: HomeAssistant, coordinator: AirAdviceCoordinator) -
     async def _reset(call: ServiceCall) -> None:
         if not await coordinator.async_reset_learning(_room_ids_from_call(hass, call)):
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="no_air_room"
+                translation_domain=DOMAIN, translation_key="nothing_learned"
             )
 
     hass.services.async_register(

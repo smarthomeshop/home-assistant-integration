@@ -403,6 +403,9 @@
     "no_air_room": {
       "message": "Choose a SmartHomeShop room with air advice."
     },
+    "nothing_learned": {
+      "message": "These rooms have not learned anything yet, so there is nothing to forget."
+    },
     "window_still_open": {
       "message": "The window for {room} is still open. The airing counts by itself once it is closed."
     }

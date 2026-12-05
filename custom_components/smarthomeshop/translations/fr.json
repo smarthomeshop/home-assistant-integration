@@ -403,6 +403,9 @@
     "no_air_room": {
       "message": "Choisissez une pièce SmartHomeShop avec conseil d'aération."
     },
+    "nothing_learned": {
+      "message": "Ces pièces n'ont encore rien appris, il n'y a donc rien à oublier."
+    },
     "window_still_open": {
       "message": "La fenêtre pour {room} est encore ouverte. L'aération compte d'elle-même une fois la fenêtre fermée."
     }

@@ -378,7 +378,7 @@ def test_a_brief_airing_and_the_longest_time_close_with_their_own_reason():
     )
     longest = {"room_name": "Bedroom", "close_reason": "limit", "airing": {"limited_by": "maximum"}}
     assert build_message("close", longest, "en")[1] == (
-        "This is the longest airing time set. Close the window now to keep the warmth in. Air again a little later."
+        "This airing has reached its longest time, 30 minutes. Close the window now to keep the warmth in. Air again a little later."
     )
 
 
@@ -388,8 +388,8 @@ def test_a_message_says_which_other_rooms_its_buttons_count_for():
         "also_for": ["Hall"], "buttons_for": ["Living room", "Hall"],
     }
     assert build_message("recommend", room, "en")[1].endswith(
-        "Keep the door to Hall open too, so it is aired as well. The buttons also count for Living room and Hall."
+        'Keep the door to Hall open too, so it is aired as well. The buttons "Aired" and "Pause 1 hour" also count for Living room and Hall.'
     )
     assert build_message("recommend", room, "de")[1].endswith(
-        "Die Schaltflächen gelten auch für Living room und Hall."
+        'Die Schaltflächen "Gelüftet" und "1 Stunde pausieren" gelten auch für Living room und Hall.'
     )

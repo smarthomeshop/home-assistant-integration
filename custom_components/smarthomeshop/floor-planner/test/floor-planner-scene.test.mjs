@@ -152,6 +152,42 @@ test('a note that does not fit under the name of a big room moves to its middle,
         /<text class="fp-space-room-label" [^>]*>Slaapkamer<\/text><text class="fp-space-room-label fp-space-room-note" [^>]*dy="1.6em">Time is up<\/text>/);
 });
 
+test('the note of a small room steps down to its short form where it would run into the label next door', () => {
+    const bathroom = { ...room, id: 'bath', name: 'Badkamer', x: 4.5, width: 1.8, depth: 2.6 };
+    const study = { ...room, id: 'study', name: 'Werkkamer', x: 6.3, width: 3.4, depth: 4 };
+    const notes = new Map([
+        ['bath', { text: 'Aérez par Slaapkamer, 9 min', short: 'Aérez par Slaapkamer', tiny: 'Aérez maintenant', tone: 'urgent' }],
+        ['study', { text: 'Il est temps de fermer', tone: 'warn' }],
+    ]);
+    const rows = rooms => {
+        const markup = paintSpace(plan({ furniture: [], sensors: [], rooms }), defaultSpaceCamera, null, { roomNotes: notes, noteSize: .4 }).markup;
+        return [...markup.matchAll(/<text class="fp-space-room-label[^"]*"[^>]*>(.*?)<\/text>/g)]
+            .map(([, inner]) => [...inner.matchAll(/<tspan [^>]*>([^<]*)<\/tspan>/g)].map(([, line]) => line).join(' '));
+    };
+    // Alone, the bathroom shows its whole note.
+    assert.deepEqual(rows([bathroom]), ['Badkamer Aérez par Slaapkamer, 9 min']);
+    // Next to the study its lines would run into the study's name, so it steps
+    // down until they do not; the bigger room keeps its whole note.
+    assert.deepEqual(rows([bathroom, study]), ['Badkamer Aérez maintenant', 'Werkkamer Il est temps de fermer']);
+});
+
+test('a note with no shorter form moves along its room, clear of the label next door', () => {
+    const bathroom = { ...room, id: 'bath', name: 'Badkamer', x: 4.5, width: 1.8, depth: 2.6 };
+    const study = { ...room, id: 'study', name: 'Werkkamer', x: 6.3, width: 3.4, depth: 4 };
+    const notes = new Map([['bath', { text: 'Aérez maintenant', tone: 'urgent' }], ['study', { text: 'Il est temps de fermer', tone: 'warn' }]]);
+    const spot = rooms => {
+        const markup = paintSpace(plan({ furniture: [], sensors: [], rooms }), defaultSpaceCamera, null, { roomNotes: notes, noteSize: .45 }).markup;
+        const [, x, y, inner] = markup.match(/<text class="fp-space-room-label fp-space-room-note"[^>]*x="([^"]*)" y="([^"]*)"[^>]*>(.*?)<\/text>/);
+        return { x: +x, y: +y, text: inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() };
+    };
+    const alone = spot([bathroom]);
+    const beside = spot([bathroom, study]);
+    // The same words, named, a little further toward the back of the room.
+    assert.equal(beside.text, alone.text);
+    assert.equal(beside.text, 'Badkamer Aérez maintenant');
+    assert.ok(beside.y < alone.y - .2, `${beside.y} vs ${alone.y}`);
+});
+
 test('a room note wraps on words and keeps a number with its unit', () => {
     assert.deepEqual(noteLines('Air now, 6 min', 4, .17), ['Air now, 6 min']);
     assert.deepEqual(noteLines('Airing, 4 of 9 min', 1.2, .17), ['Airing, 4 of', '9 min']);
