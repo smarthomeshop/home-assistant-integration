@@ -402,6 +402,17 @@
           }
         }
       }
+    },
+    "scanned_windows_opened": {
+      "title": "Las ventanas escaneadas pasaron a ser ventanas que se abren",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Las ventanas escaneadas pasaron a ser ventanas que se abren",
+            "description": "Las ventanas importadas de un escaneo de Apple RoomPlan se guardaron como \"Ventana fija\". El consejo de ventilación lee el tipo de ventana, así que en estas habitaciones pasaron a ser ventanas que se abren: {rooms}.\n\nSi una ventana de ahí de verdad no se abre, vuelve a ponerla como **Ventana fija** en el Diseñador de planos. Envía para cerrar este mensaje."
+          }
+        }
+      }
     }
   },
   "exceptions": {

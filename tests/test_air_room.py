@@ -648,6 +648,29 @@ def test_a_guessed_end_of_an_airing_is_followed_by_the_measured_end_once():
     ]
 
 
+def test_an_airing_for_an_estimated_co2_ends_as_a_guess():
+    # No CO2 sensor: the CO2 is estimated from presence, and only the
+    # planned time can say the airing is done.
+    room = Room(co2=None, occupied=True)
+    for _ in range(60):
+        room.step(5)
+    assert room.result["state"] == "air"
+    assert room.result["reason"] == "co2"
+    room.step(window_open=True)
+    planned = room.state["session"]["planned_minutes"]
+    assert planned
+    room.step(planned - 1)
+    assert room.result["state"] == "airing"
+    room.step(1)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["timed"] is True
+    assert room.result["airing"]["unmeasured"] is False
+    room.step(1)
+    room.step(1)
+    enough = [event for event in room.events if event["type"] == "aired_enough"]
+    assert enough == [{"type": "aired_enough", "measured": False}]
+
+
 def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
     evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
     room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)

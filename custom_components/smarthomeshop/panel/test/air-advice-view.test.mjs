@@ -151,15 +151,15 @@ test('the headline asks for every window the time counts on and names the doors'
   // Windows drawn, but all as fixed glazing: not "no window", and what to
   // change instead of drawing one.
   const fixed = { ...missing, fixed_only: true };
-  assert.deepEqual(airHeadline(advice(), fixed), ['This room needs fresh air, but its windows do not open.']);
+  assert.deepEqual(airHeadline(advice(), fixed), ['This room needs fresh air, but its windows are drawn as "Fixed window".']);
   // The drawing is only to change if a window really opens; otherwise it is
   // aired through another room, chosen in the settings when there is one.
-  assert.deepEqual(airRouteHint(advice(), fixed), ['Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, choose in the settings which room it is aired through.']);
-  assert.deepEqual(airRouteHint(advice(), fixed, true, false), ['Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.']);
-  assert.deepEqual(airRouteHint(advice(), fixed, false), ['Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, ask an administrator to change that.']);
+  assert.deepEqual(airRouteHint(advice(), fixed), ['Leave its door open. If one of its windows does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, choose in the settings which room it is aired through.']);
+  assert.deepEqual(airRouteHint(advice(), fixed, true, false), ['Leave its door open. If one of its windows does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.']);
+  assert.deepEqual(airRouteHint(advice(), fixed, false), ['Leave its door open. If one of its windows does open, ask an administrator to change that.']);
   assert.deepEqual(airRouteHint(advice(), fixed, false, false), airRouteHint(advice(), fixed, false));
-  assert.deepEqual(airRouteHint(fine, fixed), ['Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, choose in the settings which room it is aired through.']);
-  assert.deepEqual(airRouteHint(fine, fixed, true, false), ['Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, it needs a room next to it with a window that opens.']);
+  assert.deepEqual(airRouteHint(fine, fixed), ['Its windows are drawn as "Fixed window". If one of them does open, or to air it through another room, see its settings.']);
+  assert.deepEqual(airRouteHint(fine, fixed, true, false), ['Its windows are drawn as "Fixed window". If one of them does open, set Window to "A window that opens" in its settings.']);
   assert.equal(airRouteHint(fine, fixed, false), null);
   assert.equal(airRouteHint(advice({ airing: { elapsed_minutes: 2, planned_minutes: 6 } }), missing), null);
 });
@@ -960,6 +960,18 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes('id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === \'auto\''));
   // One cog for the settings, in the header and on a card.
   assert.ok(!source.includes("'mdi:cog'"));
+  // Without a room ticked the doors decide, also for a room that has a
+  // window now and is set to No window that opens in the dialog.
+  assert.ok(source.includes('const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.door_via ?? room.plan.via;'));
+  assert.ok(source.includes("this._t('Leave blank to air it through {rooms}, from the doors in the floor plan.', { rooms: this._list(doorNames) })"));
+  // A Window choice other than the floor plan says it is used instead.
+  assert.ok(source.includes("this._t('Opening windows in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })"));
+  // Window is closed names the rooms it ends while it runs, on its own card
+  // and on the cards that wait for it.
+  assert.ok(source.includes("this._t('Ending the airing for {rooms}...', { rooms: this._list([this._roomName(roomId), ...others]) })"));
+  assert.ok(source.includes("end: 'Ending the airing from the card of {room}...',"));
+  // What decides the heating season without a thermostat or switch.
+  assert.ok(source.includes("this._t('Without one, or while it is unavailable, the outdoor temperature below decides.')"));
   assert.ok(source.includes("data-air-retry aria-disabled=${this._retrying ? 'true' : 'false'} @click=${() => !this._retrying && this._load(true)}>${this._retrying ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
   // The refresh behind the note leaves the button as it is; a press while
   // it is under way waits for that answer.

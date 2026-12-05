@@ -402,6 +402,17 @@
           }
         }
       }
+    },
+    "scanned_windows_opened": {
+      "title": "Les fenêtres scannées sont devenues des fenêtres ouvrantes",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Les fenêtres scannées sont devenues des fenêtres ouvrantes",
+            "description": "Les fenêtres importées d'un scan Apple RoomPlan étaient enregistrées comme \"Fenêtre fixe\". Le conseil d'aération lit le type de fenêtre : dans ces pièces, elles sont donc devenues des fenêtres ouvrantes : {rooms}.\n\nSi une fenêtre ne s'ouvre vraiment pas, remettez-la sur **Fenêtre fixe** dans le Concepteur de plan. Validez pour fermer ce message."
+          }
+        }
+      }
     }
   },
   "exceptions": {

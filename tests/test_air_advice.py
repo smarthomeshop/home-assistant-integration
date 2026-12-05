@@ -735,9 +735,12 @@ def test_an_estimated_co2_target_is_not_a_sensor_that_went_quiet():
     progress = airing_progress(4, 8, start, now, time_constant=4, targets={"co2": 650})
     assert progress["unmeasured"] is False
     assert progress["state"] == "airing"
+    assert progress["timed"] is False
     progress = airing_progress(8, 8, start, now, time_constant=4, targets={"co2": 650})
     assert progress["state"] == "aired_enough"
     assert progress["unmeasured"] is False
+    # Only the clock said it was enough: the end is a guess.
+    assert progress["timed"] is True
 
 
 def test_a_still_day_still_moves_some_air():

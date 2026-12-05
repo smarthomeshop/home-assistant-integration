@@ -402,6 +402,17 @@
           }
         }
       }
+    },
+    "scanned_windows_opened": {
+      "title": "Gescande ramen zijn ingesteld als ramen die open kunnen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Gescande ramen zijn ingesteld als ramen die open kunnen",
+            "description": "Ramen uit een Apple RoomPlan-scan waren opgeslagen als \"Vast raam\". Het luchtadvies leest het raamtype, dus in deze kamers zijn ze ingesteld als ramen die open kunnen: {rooms}.\n\nKan een raam daar echt niet open, zet het dan terug op **Vast raam** in de Plattegrondontwerper. Verzend om dit bericht te sluiten."
+          }
+        }
+      }
     }
   },
   "exceptions": {

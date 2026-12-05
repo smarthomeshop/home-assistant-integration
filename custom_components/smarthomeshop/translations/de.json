@@ -402,6 +402,17 @@
           }
         }
       }
+    },
+    "scanned_windows_opened": {
+      "title": "Gescannte Fenster wurden zu Fenstern zum Öffnen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Gescannte Fenster wurden zu Fenstern zum Öffnen",
+            "description": "Fenster aus einem Apple-RoomPlan-Scan wurden als \"Festes Fenster\" gespeichert. Die Lüftungsempfehlung liest den Fenstertyp, daher wurden sie in diesen Räumen zu Fenstern zum Öffnen: {rooms}.\n\nLässt sich ein Fenster dort wirklich nicht öffnen, stelle es im Grundriss-Designer wieder auf **Festes Fenster**. Sende ab, um diese Meldung zu schließen."
+          }
+        }
+      }
     }
   },
   "exceptions": {

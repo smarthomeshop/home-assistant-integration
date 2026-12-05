@@ -31,10 +31,18 @@ STORAGE_VERSION = 1
 # downgrade.
 STORAGE_MINOR_VERSION = 3
 STORAGE_KEY = f"{DOMAIN}.rooms"
-# A copy of the data exactly as it was before the first upgrade to 1.2.
-BACKUP_KEY = f"{DOMAIN}.rooms.backup_1_1"
 ROOM_DATA_REPAIRED_ISSUE = "room_data_repaired"
 ROOM_DATA_UNREADABLE_ISSUE = "room_data_unreadable"
+SCANNED_WINDOWS_ISSUE = "scanned_windows_opened"
+
+
+def _backup_key(major_version: int, minor_version: int) -> str:
+    """Return where the data of one storage version is kept before its upgrade.
+
+    `backup_1_1` holds the data as it was before the upgrade to 1.2,
+    `backup_1_2` before the upgrade to 1.3.
+    """
+    return f"{DOMAIN}.rooms.backup_{major_version}_{minor_version}"
 
 
 class _RoomsStore(Store):
@@ -44,9 +52,13 @@ class _RoomsStore(Store):
         self, old_major_version: int, old_minor_version: int, old_data: Any
     ) -> Any:
         backup = Store(
-            self.hass, old_major_version, BACKUP_KEY, minor_version=old_minor_version
+            self.hass,
+            old_major_version,
+            _backup_key(old_major_version, old_minor_version),
+            minor_version=old_minor_version,
         )
-        # Never replace an earlier backup: the first one is the original data.
+        # Never replace an earlier backup of the same version: the first one
+        # is the data as that version left it.
         if not await self.hass.async_add_executor_job(os.path.exists, backup.path):
             await backup.async_save(copy.deepcopy(old_data))
             LOGGER.info(
@@ -60,26 +72,32 @@ class _RoomsStore(Store):
             if opened:
                 LOGGER.info(
                     "Set %d windows from an Apple RoomPlan scan to windows that open",
-                    opened,
+                    sum(opened.values()),
                 )
+                # Said in Repairs, with the rooms, until the user confirms.
+                rooms = old_data["rooms"]
+                old_data["opened_windows"] = {
+                    room_id: {"name": str(rooms[room_id].get("name") or room_id), "windows": count}
+                    for room_id, count in opened.items()
+                }
         # The rooms themselves are upgraded in SmartHomeShopStore.async_load.
         return old_data
 
 
-def _open_scanned_windows(data: Any) -> int:
+def _open_scanned_windows(data: Any) -> dict[str, int]:
     """Make the windows a RoomPlan scan saved as fixed glazing windows that open.
 
     Up to storage 1.2 the import gave every scanned window the type "fixed".
     The air advice reads that type, so a scanned home would have no window
     that opens. A scan cannot tell whether a window opens: like the import
     does now, they become windows that open, as one drawn by hand is.
-    Returns how many windows changed.
+    Returns how many windows changed, per room.
     """
     rooms = data.get("rooms") if isinstance(data, dict) else None
     if not isinstance(rooms, dict):
-        return 0
-    opened = 0
-    for room in rooms.values():
+        return {}
+    opened: dict[str, int] = {}
+    for room_id, room in rooms.items():
         windows = room.get("windows") if isinstance(room, dict) else None
         for window in windows if isinstance(windows, list) else []:
             if (
@@ -88,7 +106,7 @@ def _open_scanned_windows(data: Any) -> int:
                 and window.get("windowType") == "fixed"
             ):
                 window["windowType"] = "open"
-                opened += 1
+                opened[str(room_id)] = opened.get(str(room_id), 0) + 1
     return opened
 
 
@@ -331,12 +349,32 @@ class SmartHomeShopStore:
             )
         else:
             ir.async_delete_issue(hass, DOMAIN, ROOM_DATA_UNREADABLE_ISSUE)
+        opened = self._data.get("opened_windows") or {}
+        if opened:
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                SCANNED_WINDOWS_ISSUE,
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=SCANNED_WINDOWS_ISSUE,
+                translation_placeholders={
+                    "rooms": ", ".join(sorted(
+                        str(entry.get("name") or room_id) if isinstance(entry, dict) else str(room_id)
+                        for room_id, entry in opened.items()
+                    )),
+                },
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, SCANNED_WINDOWS_ISSUE)
 
     async def async_clear_room_recovery(self, issue_id: str) -> None:
         """Forget kept originals once the user confirmed in Repairs."""
         key = {
             ROOM_DATA_REPAIRED_ISSUE: "repaired_rooms",
             ROOM_DATA_UNREADABLE_ISSUE: "invalid_rooms",
+            SCANNED_WINDOWS_ISSUE: "opened_windows",
         }.get(issue_id)
         if key is None:
             return

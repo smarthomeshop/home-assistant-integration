@@ -247,9 +247,9 @@ The details:
   earlier that day; when the risk is still high while the room is dry, the
   card says where it comes from. Tap the mould risk on a card to read what it
   means and what lowers it. Tell it how well your home is insulated.
-- **How long.** A few minutes with frost, longer in summer. The time counts
-  on every window of the room that opens, so the advice asks you to open all
-  of them. While you heat, the time is kept short so the room cools down by no
+- **How long.** A few minutes with frost, longer in summer. The time counts on
+  every window of the room that opens, so the advice asks you to open all of
+  them. While you heat, the time is kept short so the room cools down by no
   more than two degrees (you choose that number), and the room asks you to
   close the window once it has cooled that much. In hard frost that can be a
   single minute. Heating counts while it is cold outside, or you link the
@@ -257,7 +257,8 @@ The details:
   heat, auto or heat and cool mode. One that stays in such a mode all summer
   only counts while it is heating or while it is cold outside, and one that
   pauses between bursts still counts for two hours after it last heated,
-  unless you switch it off.
+  unless you switch it off. Until you pick one, or while it is unavailable,
+  the outdoor temperature decides.
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
   up.
@@ -380,18 +381,18 @@ The details:
     settings say to draw a window or to set **Window** to **A window that
     opens** for a room next to it.
   - **Until there is a way to air it.** The card of such a room that needs
-    fresh air says it has no window, or that its windows do not open, with a
-    line under it: leave its door open, or choose a room to air it through, or
-    draw a window. For windows drawn as **Fixed window** the line says what to
-    do if one of them does open (set **Window** to **A window that opens**, or
-    change its type in the floor plan) and otherwise to choose a room to air
-    it through, and the card opens the room settings. Once **Window** is set
-    to **No window that opens**, it is a room without a window like any other.
-    When it does not ask, administrators get a line that says why the button
-    is there. A drop in its readings (a door that was opened, for example) or
-    a contact on its door is not taken for an airing, as there is no window to
-    close afterwards: only **Mark as aired** counts, also while that door is
-    open, and its settings say so.
+    fresh air says it has no window, or that its windows are drawn as **Fixed
+    window**, with a line under it: leave its door open, or choose a room to
+    air it through, or draw a window. For windows drawn as **Fixed window**
+    the line says what to do if one of them does open (set **Window** to **A
+    window that opens**, or change its type in the floor plan) and otherwise
+    to choose a room to air it through, and the card opens the room settings.
+    Once **Window** is set to **No window that opens**, it is a room without a
+    window like any other. When it does not ask, administrators get a line
+    that says why the button is there. A drop in its readings (a door that was
+    opened, for example) or a contact on its door is not taken for an airing,
+    as there is no window to close afterwards: only **Mark as aired** counts,
+    also while that door is open, and its settings say so.
   - **Sharing a window.** Rooms aired through the same window agree on it: one
     room does not say close while the other still needs fresh air, and a
     reason to close that is about the window itself (the room got too cold or
@@ -405,7 +406,9 @@ The details:
   to air, so it sends no message.
 - **Presence counts.** A room in use fills up faster. For a room without a CO2
   sensor the advice estimates the stale air from how long somebody has been in
-  the room.
+  the room. No reading can then tell when that air is fresh again, so the
+  advised time ends the airing: the room says **Airing time is over**, not
+  **Aired enough**.
 - **Missed and faulty readings.** When a sensor misses a few readings, its
   last CO2, temperature or humidity value stands for ten minutes, so a stuffy
   room does not look fresh for a moment and an airing still ends on the
@@ -620,35 +623,35 @@ not how long to air it. **Air advice** shows **CO2 is fine** (`co2_fine`)
 instead of **Air is fine** for a room with CO2 and a humidity but no
 temperature, **Airing time is over** instead of **Aired enough** when the
 clock ended an airing because its sensor stopped reporting, the outdoor
-humidity was unknown, or the room has no readings of its own and followed the
-time of its request, **Cool enough** after airing to cool down, **Check the
-window** (`check_window`) when the temperature of an airing to cool down
-stopped reporting, **Air when cooler outside** for the hint without an outdoor
-temperature, **Wait before airing** for a room without a window while a room
-it is aired through warms up (its `warm_up_rooms` attribute names them), and
-**Window needed** for a room that does not ask itself while a request needs
-its window for the rooms aired through it (**Airing recommended** stays off
-there, as the room itself does not ask; a room that asks but whose own
-reminders are paused shows it too). Like the card, it shows **Time to close**
-when the window closes as planned (the planned time or limit is reached, or
-the outdoor air no longer dries the room) and **Close the window** for the
-other reasons, and **Paused** while paused reminders hold back a request; its
-`close_reason` and `snoozed_until` attributes say why and until when. **Air
-advice** stays available as **Window needed** and during an airing, also in a
-room without readings of its own. When the room shares a window with other
-rooms, the `shared_minutes` attribute of **Air advice** and **Recommended
-airing time** holds the time of their one request; the state of **Recommended
-airing time** stays the room's own time. A room that would air briefly shows
-**Air now** when that one request airs it longer. These are off at first and
-you can turn them on in the entity settings: **Airing need**, **Recommended
-airing time**, **Estimated humidity at the wall**, **Absolute humidity**,
-**Dew point**, **Airing time today**, **Airings today** and **Outdoor absolute
-humidity**. **Outdoor absolute humidity** is the air as measured outside; the
-advice compares it with the room at the room's temperature. When you turn the
-advice off for the home or a room, these entities stay in Home Assistant as
-unavailable, with the names, entity IDs and sensors you turned on, and come
-back as they were when you turn it on again. They are removed when the room is
-deleted.
+humidity was unknown, its CO2 was only estimated from presence, or the room
+has no readings of its own and followed the time of its request, **Cool
+enough** after airing to cool down, **Check the window** (`check_window`) when
+the temperature of an airing to cool down stopped reporting, **Air when cooler
+outside** for the hint without an outdoor temperature, **Wait before airing**
+for a room without a window while a room it is aired through warms up (its
+`warm_up_rooms` attribute names them), and **Window needed** for a room that
+does not ask itself while a request needs its window for the rooms aired
+through it (**Airing recommended** stays off there, as the room itself does
+not ask; a room that asks but whose own reminders are paused shows it too).
+Like the card, it shows **Time to close** when the window closes as planned
+(the planned time or limit is reached, or the outdoor air no longer dries the
+room) and **Close the window** for the other reasons, and **Paused** while
+paused reminders hold back a request; its `close_reason` and `snoozed_until`
+attributes say why and until when. **Air advice** stays available as **Window
+needed** and during an airing, also in a room without readings of its own.
+When the room shares a window with other rooms, the `shared_minutes` attribute
+of **Air advice** and **Recommended airing time** holds the time of their one
+request; the state of **Recommended airing time** stays the room's own time. A
+room that would air briefly shows **Air now** when that one request airs it
+longer. These are off at first and you can turn them on in the entity
+settings: **Airing need**, **Recommended airing time**, **Estimated humidity
+at the wall**, **Absolute humidity**, **Dew point**, **Airing time today**,
+**Airings today** and **Outdoor absolute humidity**. **Outdoor absolute
+humidity** is the air as measured outside; the advice compares it with the
+room at the room's temperature. When you turn the advice off for the home or a
+room, these entities stay in Home Assistant as unavailable, with the names,
+entity IDs and sensors you turned on, and come back as they were when you turn
+it on again. They are removed when the room is deleted.
 
 Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
 aired (a room whose window contact reports the window open is left out, and
@@ -673,14 +676,14 @@ and `airing_finished` tell the `source` (`window`, `detected` or `manual`);
 `close_window` tells the `close_reason` (`cooled`, `limit`, `brief`, `long`,
 `heat` or `humid`); `aired_enough` tells whether it was `measured`: false when
 the time decided because a reading, the outdoor humidity or the temperature of
-an airing to cool down was missing, so the room may need more air. Should the
-readings come back and later show the room aired enough, a second
-`aired_enough` follows with `measured` true; each comes at most once per
-airing. `airing_finished` also tells how long the window was open in
-`aired_minutes`, whether the airing `counted` and whether the room `learned`
-from it (an airing marked by hand has `aired_minutes` 0 and `learned` false).
-A paused room fires no `airing_recommended`: it fires when the pause ends and
-the room still asks.
+an airing to cool down was missing, or because the room's CO2 is only
+estimated from presence, so the room may need more air. Should the readings
+come back and later show the room aired enough, a second `aired_enough`
+follows with `measured` true; each comes at most once per airing.
+`airing_finished` also tells how long the window was open in `aired_minutes`,
+whether the airing `counted` and whether the room `learned` from it (an airing
+marked by hand has `aired_minutes` 0 and `learned` false). A paused room fires
+no `airing_recommended`: it fires when the pause ends and the room still asks.
 
 ```yaml
 triggers:
@@ -790,8 +793,11 @@ device links, energy settings and statistics are kept. Release notes are on the
 - Windows imported from an Apple RoomPlan scan were saved as **Fixed window**.
   As the air advice reads the window type, the first start sets them once to
   windows that open, the way a scan is imported now. Set a window that really
-  does not open back to **Fixed window** in the floor plan. The room storage
-  moves to version 1.3; an older release can still read it.
+  does not open back to **Fixed window** in the floor plan. **Settings >
+  Repairs** names the rooms whose windows changed until you confirm. The room
+  storage moves to version 1.3: a copy of the data before it is kept in
+  `.storage/smarthomeshop.rooms.backup_1_2`, and an older release can still
+  read the new file.
 
 ### Notes for 1.17
 

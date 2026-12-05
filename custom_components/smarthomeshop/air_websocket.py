@@ -16,6 +16,7 @@ from .air_geometry import (
     airing_capacity,
     airing_routes,
     closed_routes,
+    door_routes,
     floor_area,
     room_neighbours,
     room_opening,
@@ -86,6 +87,7 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
     advice = (coordinator.data or {}) if coordinator else {}
     stored_rooms = [room for room in store.get_rooms() if room.get("id")]
     routes = airing_routes(stored_rooms, settings["rooms"])
+    doors = door_routes(stored_rooms, settings["rooms"])
     neighbours = room_neighbours(stored_rooms)
     names = {str(room["id"]): str(room.get("name") or "Room") for room in stored_rooms}
     by_id = {str(room["id"]): room for room in stored_rooms}
@@ -121,6 +123,9 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
                     "auto_opens": opens_by_plan[room_id],
                     "via": list(route.via),
                     "via_names": [names[other] for other in route.via],
+                    # The rooms its doors would air it through without a
+                    # window that opens and without a room chosen for it.
+                    "door_via": list(doors[room_id]),
                     "route_source": route.source,
                     "route_missing": route.missing,
                     "route_windows": 0 if route.missing else route_opening.count,

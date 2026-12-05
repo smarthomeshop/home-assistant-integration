@@ -764,6 +764,8 @@ def airing_progress(
         co2_target = fresh_co2_target(settings)
     # A reading of this room judges a target, not only the clock.
     sensed = False
+    # The CO2 was only estimated from presence, so the clock judged it.
+    clocked = False
     if measured_co2 and co2_target is not None:
         # Also when the sensor missed the start: its reading now still says
         # whether the air is fresh, only the share replaced is then guessed.
@@ -776,14 +778,16 @@ def airing_progress(
     elif targets.get("co2") is not None:
         # Never measured, only estimated from presence: the time decides, as
         # planned, and no sensor stopped reporting.
+        clocked = True
         checks.append((planned_minutes is not None and elapsed_minutes >= planned_minutes, None))
     time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
     humidity_target = targets.get("absolute_humidity")
     # The room is about as humid as the outdoor air: airing longer does not
     # dry it any more.
     humid = False
-    # The humidity could not be judged, so the planned time ended the airing.
-    timed = False
+    # The planned time ended the airing: the humidity could not be judged, or
+    # the CO2 was only estimated.
+    timed = clocked and time_done
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
         reached = current <= humidity_target + HUMIDITY_MARGIN_G_M3

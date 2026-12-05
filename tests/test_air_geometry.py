@@ -157,6 +157,32 @@ def test_fixed_glazing_is_no_window_that_opens():
     assert geometry.closed_routes(rooms, {"hall": {"via_room_ids": ["studio"]}}) == {("hall", "studio")}
 
 
+def test_the_doors_give_every_room_a_route_also_one_with_a_window():
+    # What "No window that opens" would do: the settings show it before it
+    # is saved.
+    rooms = [
+        _room("bedroom", 0, 0, windows=[_WINDOW], doors=[_DOOR_RIGHT]),
+        _room("hall", 4100, 0),
+        _room("study", 9000, 0, windows=[_WINDOW]),
+    ]
+    routes = geometry.airing_routes(rooms)
+    assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "plan")
+    doors = geometry.door_routes(rooms)
+    assert doors["bedroom"] == ()
+    assert doors["hall"] == ("bedroom",)
+    # A door between two rooms with windows: each would air through the other.
+    rooms = [
+        _room("bedroom", 0, 0, windows=[_WINDOW], doors=[_DOOR_RIGHT]),
+        _room("study", 4100, 0, windows=[_WINDOW]),
+    ]
+    assert geometry.door_routes(rooms) == {"bedroom": ("study",), "study": ("bedroom",)}
+    # Set to "No window that opens", it follows those doors once saved.
+    settings = {"bedroom": {"window_mode": "none"}}
+    assert geometry.airing_routes(rooms, settings)["bedroom"].via == geometry.door_routes(rooms, settings)["bedroom"]
+    # A room set to no window that opens cannot air another one.
+    assert geometry.door_routes(rooms, settings)["study"] == ()
+
+
 def test_a_windowless_room_without_a_way_out_is_assumed_to_have_a_window():
     rooms = [_room("cellar", 0, 0), _room("living", 9000, 0, windows=[_WINDOW])]
     assert geometry.airing_routes(rooms)["cellar"].source == "assumed"

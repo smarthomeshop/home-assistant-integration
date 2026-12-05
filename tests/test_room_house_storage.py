@@ -195,6 +195,12 @@ def test_storage_upgrade_keeps_one_backup_of_the_original(monkeypatch, tmp_path)
     # A later upgrade (after a downgrade) never replaces the first backup.
     asyncio.run(rooms_store._async_migrate_func(1, 1, {"rooms": {}}))
     assert len(saved) == 1
+    # The data of 1.2 is kept next to it, before its own upgrade.
+    newer = {"rooms": {"hall": {"id": "hall"}}}
+    asyncio.run(rooms_store._async_migrate_func(1, 2, newer))
+    assert saved[1] == ((1, 2), newer)
+    assert (tmp_path / "smarthomeshop.rooms.backup_1_1").exists()
+    assert (tmp_path / "smarthomeshop.rooms.backup_1_2").exists()
     assert storage_module.STORAGE_VERSION == 1
     assert storage_module.STORAGE_MINOR_VERSION == 3
 
@@ -217,7 +223,7 @@ def test_storage_upgrade_opens_the_windows_of_a_roomplan_scan(monkeypatch, tmp_p
     rooms_store.hass = SimpleNamespace(async_add_executor_job=executor)
 
     def plan():
-        return {"rooms": {"hall": {"id": "hall", "windows": [
+        return {"rooms": {"hall": {"id": "hall", "name": "Hall", "windows": [
             {"id": "window_roomplan_1_1", "windowType": "fixed"},
             {"id": "window_roomplan_1_2", "windowType": "tilt"},
             {"id": "window_17", "windowType": "fixed"},
@@ -229,8 +235,49 @@ def test_storage_upgrade_opens_the_windows_of_a_roomplan_scan(monkeypatch, tmp_p
     upgraded = asyncio.run(rooms_store._async_migrate_func(1, 2, plan()))
     windows = upgraded["rooms"]["hall"]["windows"]
     assert [window["windowType"] for window in windows[:3]] == ["open", "tilt", "fixed"]
+    # Kept for Repairs, with the rooms it changed.
+    assert upgraded["opened_windows"] == {"hall": {"name": "Hall", "windows": 1}}
     # Once at 1.3, a scanned window set to fixed later stays fixed.
-    assert asyncio.run(rooms_store._async_migrate_func(1, 3, plan()))["rooms"]["hall"]["windows"][0]["windowType"] == "fixed"
+    later = asyncio.run(rooms_store._async_migrate_func(1, 3, plan()))
+    assert later["rooms"]["hall"]["windows"][0]["windowType"] == "fixed"
+    assert "opened_windows" not in later
+
+
+def test_opened_scan_windows_show_in_repairs_until_confirmed(monkeypatch):
+    from types import SimpleNamespace
+
+    issues = {}
+    monkeypatch.setattr(
+        storage_module.ir, "async_create_issue",
+        lambda _hass, _domain, issue_id, **kwargs: issues.__setitem__(issue_id, kwargs),
+    )
+    monkeypatch.setattr(
+        storage_module.ir, "async_delete_issue",
+        lambda _hass, _domain, issue_id: issues.pop(issue_id, None),
+    )
+    store = SmartHomeShopStore.__new__(SmartHomeShopStore)
+    store.hass = SimpleNamespace()
+
+    class UpgradedStore:
+        async def async_load(self):
+            return {
+                "rooms": {"hall": {"id": "hall", "name": "Hall"}, "study": {"id": "study", "name": "Study"}},
+                "opened_windows": {
+                    "study": {"name": "Study", "windows": 2},
+                    "hall": {"name": "Hall", "windows": 1},
+                },
+            }
+
+        async def async_save(self, data):
+            return None
+
+    store._store = UpgradedStore()
+    asyncio.run(store.async_load())
+    assert issues["scanned_windows_opened"]["translation_placeholders"] == {"rooms": "Hall, Study"}
+    assert issues["scanned_windows_opened"]["is_fixable"] is True
+    asyncio.run(store.async_clear_room_recovery("scanned_windows_opened"))
+    assert "opened_windows" not in store._data
+    assert issues == {}
 
 
 def test_load_quarantines_a_non_mapping_rooms_root():

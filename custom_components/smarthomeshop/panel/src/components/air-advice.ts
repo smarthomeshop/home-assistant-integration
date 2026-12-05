@@ -60,6 +60,8 @@ interface AirPlan {
   route_source?: string;
   /** Rooms a door leads to in the floor plan: the likely ones to air through. */
   door_neighbours?: string[];
+  /** The rooms its doors would air it through without a window that opens or a room chosen. */
+  door_via?: string[];
   area_contacts: string[];
 }
 
@@ -149,6 +151,7 @@ const WAITING_FOR: Record<string, string> = {
   pause: 'Pausing reminders from the card of {room}...',
   resume: 'Turning reminders on again from the card of {room}...',
   own: 'Turning reminders on again for {room}...',
+  end: 'Ending the airing from the card of {room}...',
 };
 
 /** The locale numbers are written in, by the number format of the user's profile. */
@@ -753,8 +756,11 @@ export class AirAdviceSection extends LitElement {
         : { kind: 'resume', text: say('Turning reminders on again...', 'Turning reminders on again for {rooms}...') };
     }
     if (message.type === 'smarthomeshop/air/end_airing') {
-      return message.aired === false
-        ? { kind: 'notaired', text: this._t('Noting that there was no airing...') }
+      if (message.aired === false) return { kind: 'notaired', text: this._t('Noting that there was no airing...') };
+      // Window is closed names the rooms whose airings it ends with this one.
+      const others = Array.isArray(message.room_ids) ? (message.room_ids as string[]).map(id => this._roomName(id)) : [];
+      return others.length
+        ? { kind: 'end', text: this._t('Ending the airing for {rooms}...', { rooms: this._list([this._roomName(roomId), ...others]) }) }
         : { kind: 'end', text: this._t('Ending the airing...') };
     }
     return { kind: 'other', text: this._t('Saving...') };
@@ -2030,7 +2036,7 @@ export class AirAdviceSection extends LitElement {
                 null,
                 this._t('Choose'),
                 entityId => this._setHome({ heating: { ...home.heating, entity: entityId } }),
-                this._t('A thermostat in a mode that can heat, such as heat or auto, counts while it heats or while it is cold outside.'),
+                `${this._t('A thermostat in a mode that can heat, such as heat or auto, counts while it heats or while it is cold outside.')} ${this._t('Without one, or while it is unavailable, the outdoor temperature below decides.')}`,
               ) : nothing}
               ${home.heating.mode === 'auto' || home.heating.mode === 'entity' ? html`
                 <div class="field">
@@ -2217,7 +2223,12 @@ export class AirAdviceSection extends LitElement {
     };
     const ownCount = counted(room).length;
     // A room ticked under "Aired through" wins over the doors in the plan.
-    const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.via;
+    // Without one, the doors decide: also for a room that has a window now
+    // and is set to No window that opens, or whose ticks are taken away.
+    const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.door_via ?? room.plan.via;
+    const doorNames = (room.plan.door_via ?? []).map(otherId => overview.rooms.find(other => other.room_id === otherId)?.room_name).filter((name): name is string => Boolean(name));
+    // The doors are what airs it now, as saved.
+    const doorsNow = !room.plan.has_window && room.plan.via_names.length > 0 && room.plan.via.join() === (room.plan.door_via ?? room.plan.via).join();
     const viaRooms = windowless
       ? viaIds.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other))
       : [];
@@ -2263,16 +2274,20 @@ export class AirAdviceSection extends LitElement {
             </select>
             <small class="help" id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === 'auto'
               ? this._t('Its windows are drawn as "Fixed window". If one of them does open, choose "A window that opens" here, or change its type in the floor plan.')
-              : this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
+              : settings.window_mode === 'auto'
+                ? this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })
+                : this._t('Opening windows in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })}</small>
           </div>
           ${windowless && (others.length || goneVia.length) ? html`
             <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${closedVia.length ? ` air-via-${id}-closed` : ''}${viaCapped || viaFull ? ` air-via-${id}-limit` : ''}">
               <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
               <small class="help" id="air-via-${id}-help">${room.plan.route_missing && !settings.via_room_ids.length
                 ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
-                : !settings.via_room_ids.length && room.plan.via_names.length
+                : !settings.via_room_ids.length && doorsNow
                   ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: this._list(room.plan.via_names) })
-                  : this._t('Leave blank to follow the doors in the floor plan.')}</small>
+                  : !settings.via_room_ids.length && doorNames.length
+                    ? this._t('Leave blank to air it through {rooms}, from the doors in the floor plan.', { rooms: this._list(doorNames) })
+                    : this._t('Leave blank to follow the doors in the floor plan.')}</small>
               <div class="checks">
                 ${others.map(other => html`
                   <label class="check">

@@ -496,15 +496,15 @@ export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, a
   // the room is aired through another room, as a room without a window is.
   if (route.fixed_only) {
     if (advice.state === 'air' || advice.state === 'air_briefly') {
-      if (!admin) return ['Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, ask an administrator to change that.'];
+      if (!admin) return ['Leave its door open. If one of its windows does open, ask an administrator to change that.'];
       return [choosable
-        ? 'Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, choose in the settings which room it is aired through.'
-        : 'Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.'];
+        ? 'Leave its door open. If one of its windows does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, choose in the settings which room it is aired through.'
+        : 'Leave its door open. If one of its windows does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.'];
     }
     if (!admin) return null;
     return [choosable
-      ? 'Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, choose in the settings which room it is aired through.'
-      : 'Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, it needs a room next to it with a window that opens.'];
+      ? 'Its windows are drawn as "Fixed window". If one of them does open, or to air it through another room, see its settings.'
+      : 'Its windows are drawn as "Fixed window". If one of them does open, set Window to "A window that opens" in its settings.'];
   }
   if (advice.state === 'air' || advice.state === 'air_briefly') {
     if (admin) {
@@ -546,7 +546,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'air':
     case 'air_briefly':
       // How it can be aired follows under it (airRouteHint).
-      if (route?.route_missing) return [route.fixed_only ? 'This room needs fresh air, but its windows do not open.' : 'This room needs fresh air but has no window.'];
+      if (route?.route_missing) return [route.fixed_only ? 'This room needs fresh air, but its windows are drawn as "Fixed window".' : 'This room needs fresh air but has no window.'];
       {
         // Rooms that share a window say the time of its one request.
         const minutes = airPlannedMinutes(advice);

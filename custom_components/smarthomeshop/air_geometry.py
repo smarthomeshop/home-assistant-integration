@@ -257,26 +257,7 @@ def airing_routes(
     can_open = _can_open(openings, overrides, plan_shows_windows)
 
     def nearest_windows(room_id: str) -> tuple[tuple[str, ...], int]:
-        seen = {room_id}
-        frontier = [room_id]
-        for doors_away in range(1, _MAX_DOORS_AWAY + 1):
-            reached = sorted(
-                {
-                    other
-                    for current in frontier
-                    for other in neighbours.get(current, [])
-                    if other not in seen
-                }
-            )
-            if not reached:
-                break
-            with_window = [other for other in reached if can_open(other)]
-            if with_window:
-                with_window.sort(key=lambda other: -openings[other].area_m2)
-                return tuple(with_window), doors_away
-            seen.update(reached)
-            frontier = reached
-        return (), 0
+        return _nearest_windows(room_id, neighbours, openings, can_open)
 
     routes: dict[str, AiringRoute] = {}
     for room_id in known:
@@ -312,6 +293,58 @@ def airing_routes(
         else:
             routes[room_id] = AiringRoute(True, (), 0, "assumed")
     return routes
+
+
+def _nearest_windows(
+    room_id: str,
+    neighbours: dict[str, list[str]],
+    openings: dict[str, Opening],
+    can_open: Callable[[str], bool],
+) -> tuple[tuple[str, ...], int]:
+    """Return the nearest rooms behind the doors with a window that opens."""
+    seen = {room_id}
+    frontier = [room_id]
+    for doors_away in range(1, _MAX_DOORS_AWAY + 1):
+        reached = sorted(
+            {
+                other
+                for current in frontier
+                for other in neighbours.get(current, [])
+                if other not in seen
+            }
+        )
+        if not reached:
+            break
+        with_window = [other for other in reached if can_open(other)]
+        if with_window:
+            with_window.sort(key=lambda other: -openings[other].area_m2)
+            return tuple(with_window), doors_away
+        seen.update(reached)
+        frontier = reached
+    return (), 0
+
+
+def door_routes(
+    rooms: list[dict[str, Any]],
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, tuple[str, ...]]:
+    """Return per room the rooms its doors would air it through.
+
+    That is the route a room gets when it has no window that opens and no
+    room is chosen for it, also for a room that has one now: the settings
+    use it to show what setting "No window that opens" would do.
+    """
+    overrides = overrides or {}
+    known = {str(room["id"]): room for room in rooms if room.get("id")}
+    openings = {room_id: room_opening(room) for room_id, room in known.items()}
+    neighbours = room_neighbours(rooms)
+    can_open = _can_open(
+        openings, overrides, any(opening.drawn for opening in openings.values())
+    )
+    return {
+        room_id: _nearest_windows(room_id, neighbours, openings, can_open)[0]
+        for room_id in known
+    }
 
 
 def _can_open(
