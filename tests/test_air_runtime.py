@@ -924,6 +924,81 @@ def test_the_real_message_follows_check_the_window_once(monkeypatch):
     assert len(titles()) == 2
 
 
+def test_the_measured_message_follows_airing_time_is_over(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    started = "2026-01-10T11:30:00+00:00"
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "aired_enough", "co2": None,
+        "airing": {"started": started, "unmeasured": True},
+    }
+    state: dict = {}
+    coordinator._runtime["bedroom"] = state
+    day = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+
+    def send():
+        return asyncio.run(coordinator._notify_airing(room, state, settings, day))
+
+    def titles():
+        return [call[2]["title"] for call in coordinator.hass.calls if call[2].get("title")]
+
+    # The CO2 sensor went quiet and the planned time is up: the clock ends it.
+    assert send() is True
+    assert titles() == ["Bedroom: airing time is over"]
+    assert send() is False
+    # The sensor is back and the air is not fresh yet: that guess is taken
+    # off the phones, and the airing goes on.
+    room.update(state="airing", co2=1150.0, airing={"started": started})
+    assert send() is False
+    assert "bedroom" in coordinator._clearing
+    assert "showing" not in state["notified"]
+    # It goes quiet again with the time still up: the guess comes back once.
+    room.update(state="aired_enough", co2=None, airing={"started": started, "unmeasured": True})
+    assert send() is True
+    assert send() is False
+    assert titles() == ["Bedroom: airing time is over", "Bedroom: airing time is over"]
+    # Back again, and then fresh as measured: the measured message follows,
+    # once, and no guess after it.
+    room.update(state="airing", co2=1100.0, airing={"started": started})
+    assert send() is False
+    room.update(state="aired_enough", co2=640.0, airing={"started": started})
+    assert send() is True
+    assert titles()[-1] == "Bedroom: aired enough"
+    assert send() is False
+    room.update(co2=None, airing={"started": started, "timed": True})
+    assert send() is False
+    assert len(titles()) == 3
+
+
+def test_a_room_behind_takes_its_own_guess_back(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    now = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    started = (now - timedelta(minutes=6)).isoformat()
+    data = {
+        # No readings in the bedroom: its airing cannot say when it is done.
+        "bedroom": {
+            **_windowed("bedroom", "Bedroom", None, None, asks=False),
+            "state": "airing", "airing": {"started": started, "open_ended": True},
+        },
+        "bathroom": {
+            **_windowless("bathroom", "Bathroom", None, None),
+            "recommended": False, "state": "aired_enough", "airing": {"started": started, "unmeasured": True},
+        },
+    }
+    coordinator._runtime = {room_id: {} for room_id in data}
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    asyncio.run(coordinator._send_notifications(data, {"bathroom": ["bedroom"]}, settings, now))
+    assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bathroom: airing time is over"]
+    # Its CO2 is back and not fresh yet: the bathroom takes that message back
+    # itself, although the bedroom speaks for the window.
+    data["bathroom"].update({"state": "airing", "co2": 1100.0, "airing": {"started": started}})
+    asyncio.run(coordinator._send_notifications(data, {"bathroom": ["bedroom"]}, settings, now))
+    assert "bathroom" in coordinator._clearing
+    assert coordinator._runtime["bathroom"]["notified"]["enough"] == f"{started}~withdrawn"
+
+
 def test_a_window_opened_just_now_is_mentioned_in_the_quiet_hours(monkeypatch):
     coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
@@ -1180,9 +1255,12 @@ def test_i_did_not_air_is_only_for_an_airing_the_readings_noticed(monkeypatch):
     reported = {"started": (now - timedelta(minutes=8)).isoformat(), "source": "window", "start": {"co2": 1400.0}, "time_constant": 4.0}
     coordinator._runtime["bedroom"]["session"] = dict(reported)
     # A window contact reported this airing and has gone quiet since: "I did
-    # not air" from a script or an older panel leaves it alone.
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False, reported["started"])) is False
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False)) is False
+    # not air" from a card shown before, a script or an older panel leaves it
+    # alone, and says why.
+    with pytest.raises(air_runtime.AiringGoesOn):
+        asyncio.run(coordinator.async_end_airing("bedroom", False, reported["started"]))
+    with pytest.raises(air_runtime.AiringGoesOn):
+        asyncio.run(coordinator.async_end_airing("bedroom", False))
     assert coordinator._runtime["bedroom"]["session"] == reported
     assert coordinator._runtime["bedroom"].get("detect_after") is None
     assert not [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
@@ -1190,6 +1268,55 @@ def test_i_did_not_air_is_only_for_an_airing_the_readings_noticed(monkeypatch):
     assert asyncio.run(coordinator.async_end_airing("bedroom", True, reported["started"])) is True
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
+
+
+def test_i_did_not_air_says_the_window_is_open_while_a_contact_reports_it(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=900.0, occupied=True)},
+        states=[State("binary_sensor.window", "on")],
+    )
+    _update(coordinator)
+    session = coordinator._runtime["bedroom"]["session"]
+    assert session["source"] == "window"
+    # The card still showed it as recognised from the readings: the contact
+    # that reports it open now answers first.
+    with pytest.raises(air_runtime.WindowStillOpen):
+        asyncio.run(coordinator.async_end_airing("bedroom", False, session["started"]))
+    assert coordinator._runtime["bedroom"]["session"] == session
+
+
+def test_window_is_closed_also_ends_the_airing_of_a_room_aired_through_it(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 900.0, 900.0)
+    _update(coordinator)
+    assert coordinator.data["bathroom"]["via"] == ["bedroom"]
+    now = air_runtime.dt_util.utcnow()
+    started = (now - timedelta(minutes=9)).isoformat()
+
+    def airing():
+        for room_id in ("bedroom", "bathroom"):
+            coordinator._runtime[room_id]["session"] = {"started": started, "source": "detected", "start": {"co2": 1400.0}, "time_constant": 4.0}
+            # Too few readings yet to tell from them that the airing ended.
+            coordinator._samples.pop(room_id, None)
+
+    # "I did not air" on the bedroom says nothing about the bathroom.
+    airing()
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, started)) is True
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bathroom"]["session"] is not None
+    # "Window is closed" on the bedroom closes the window the bathroom is
+    # aired through: its airing ends and counts too, so it does not ask
+    # afterwards to close that window.
+    coordinator.hass.events.clear()
+    airing()
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, started)) is True
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bathroom"]["session"] is None
+    assert coordinator._runtime["bathroom"]["airings_today"] == 1
+    finished = sorted(data["room_id"] for _kind, data in coordinator.hass.events if data["type"] == "airing_finished")
+    assert finished == ["bathroom", "bedroom"]
 
 
 def test_an_older_card_does_not_end_an_airing_a_contact_shows_open(monkeypatch):

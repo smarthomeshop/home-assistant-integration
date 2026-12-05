@@ -53,6 +53,8 @@ interface AirPlan {
   via: string[];
   via_names: string[];
   route_missing?: boolean;
+  /** Windows are drawn there, but all of them as fixed glazing. */
+  fixed_only?: boolean;
   route_windows?: number;
   route_doors?: number;
   route_source?: string;
@@ -225,9 +227,7 @@ export class AirAdviceSection extends LitElement {
   private _discardFrom: HTMLElement | null = null;
   private _timer?: number;
   private _unsupported = false;
-  /** Asking for the advice right now: Try again shows it is busy. */
-  @state() private _loading = false;
-  /** That load: who asks meanwhile waits for its answer. */
+  /** The load of the advice under way: who asks meanwhile waits for its answer. */
   private _loadRun: Promise<void> | null = null;
   /** First loads that failed: a new failure is read out again. */
   @state() private _failures = 0;
@@ -406,7 +406,8 @@ export class AirAdviceSection extends LitElement {
     }
     .dialog-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 15px; border-bottom: 1px solid var(--divider-color); }
     .dialog-head h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.3; }
-    .dialog-head p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--secondary-text-color); }
+    /* Under the title, in the part that scrolls: a phone keeps its height for the settings. */
+    .dialog-intro { margin: 12px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--secondary-text-color); }
     .dialog-head div { flex: 1; min-width: 0; }
     .dialog-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; margin: -6px -8px 0 0; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--secondary-text-color); cursor: pointer; }
     .dialog-close:hover { background: var(--secondary-background-color); color: var(--primary-text-color); }
@@ -605,7 +606,6 @@ export class AirAdviceSection extends LitElement {
   }
 
   private async _fetch(): Promise<void> {
-    this._loading = true;
     // The first load failed before: once it works, from Try again or from
     // the next refresh, that note and its button are gone.
     const recovering = !this._overview && Boolean(this._error);
@@ -641,7 +641,6 @@ export class AirAdviceSection extends LitElement {
         this._error = this._t('Could not load the air advice.');
       }
     } finally {
-      this._loading = false;
       this._retrying = false;
     }
   }
@@ -685,6 +684,10 @@ export class AirAdviceSection extends LitElement {
       // Said on the card itself, where the button was pressed.
       if (roomId && error?.code === 'window_open') {
         this._notice(roomId, this._t('The window is still open. This airing counts by itself once it is closed.'), false, true);
+      } else if (roomId && error?.code === 'airing_goes_on') {
+        // A window contact reported this airing since the card was shown:
+        // there was one, and it goes on.
+        this._notice(roomId, this._t('A window contact now confirms this airing. It is still going on.'), false, true);
       } else if (roomId && error?.code === 'not_found' && message.type === 'smarthomeshop/air/end_airing') {
         // The airing on the card is over. When another began meanwhile, the
         // card shows that one after the refresh, and says so.
@@ -1614,7 +1617,7 @@ export class AirAdviceSection extends LitElement {
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
     // Recognised from the readings: said, so a room where nothing was opened
     // knows which button corrects it.
-    const noticed = airing?.source === 'detected';
+    const recognised = airing?.source === 'detected';
     // Contacts it follows that Home Assistant no longer has: until they are
     // unticked the window cannot count as closed.
     const missing = advice?.missing_contacts ?? [];
@@ -1641,7 +1644,7 @@ export class AirAdviceSection extends LitElement {
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
-        ${noticed ? html`<p class="hint" data-noticed><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._t('Airing noticed from the measurements, not from a window contact. No window open? Tap "I did not air".')}</span></p>` : nothing}
+        ${recognised ? html`<p class="hint" data-recognised><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap "I did not air".')}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${airing.sensors_changed?.includes('temperature')
           ? this._t('One of this room\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')
@@ -1767,7 +1770,10 @@ export class AirAdviceSection extends LitElement {
     const mark = !ending && !advice.airing && (needed || Boolean(advice.paused_request && paused)
       || advice.available && !['wait', 'keep_closed', 'warming_up'].includes(advice.state));
     // With no room to choose, a window is drawn in the floor plan instead.
-    const choose = Boolean(admin && room.plan.route_missing && !advice.airing && !nothingToChoose);
+    // Windows drawn as fixed glazing: its settings can say a window opens
+    // there, also when there is no room to choose.
+    const fixedOnly = Boolean(room.plan.fixed_only);
+    const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));
     // No advice: the sensors of a room are linked in the floor plan. A
     // humidity without its temperature is a sensor to check, not to link.
     const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose
@@ -1811,7 +1817,7 @@ export class AirAdviceSection extends LitElement {
     if (choose) {
       buttons.push(html`
         <button class="btn" type="button" aria-describedby=${heading} @click=${() => this._openSettings(id)}>
-          <ha-icon icon="mdi:door-open"></ha-icon>${this._t('Choose a room')}
+          <ha-icon icon=${fixedOnly ? 'mdi:cog' : 'mdi:door-open'}></ha-icon>${this._t(fixedOnly ? 'Open the room settings' : 'Choose a room')}
         </button>
       `);
     }
@@ -1939,16 +1945,16 @@ export class AirAdviceSection extends LitElement {
     `;
     return html`
       <div class="backdrop" @click=${() => this._closeSettings()}>
-        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="air-settings-title" tabindex="-1" @click=${(event: Event) => event.stopPropagation()} @keydown=${(event: KeyboardEvent) => this._dialogKeydown(event)}>
+        <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="air-settings-title" aria-describedby="air-settings-intro" tabindex="-1" @click=${(event: Event) => event.stopPropagation()} @keydown=${(event: KeyboardEvent) => this._dialogKeydown(event)}>
           <div class="dialog-head">
             <div>
               <h2 id="air-settings-title">${this._t('Air advice settings')}</h2>
-              <p>${this._t('Advice on when and how long to air each room, from the sensors in the room and the air outside.')}</p>
             </div>
             <button class="dialog-close" type="button" aria-label=${this._t('Close')} aria-disabled=${this._saving ? 'true' : 'false'} @click=${() => this._closeSettings()}><ha-icon icon="mdi:close"></ha-icon></button>
           </div>
           <div class="sr-only" role="status" aria-live="polite">${this._dialogStatus}</div>
           <div class="dialog-body" ?inert=${this._saving}>
+            <p class="dialog-intro" id="air-settings-intro">${this._t('Advice on when and how long to air each room, from the sensors in the room and the air outside.')}</p>
             <div class="group">
               <div class="switch-row">
                 <span>${this._t('Give air advice')}</span>
@@ -2235,7 +2241,9 @@ export class AirAdviceSection extends LitElement {
               <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('A window that opens')}</option>
               <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
             </select>
-            <small class="help" id="air-window-${id}-help">${this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
+            <small class="help" id="air-window-${id}-help">${room.plan.fixed_only
+              ? this._t('Opening windows in the floor plan: 0. Its windows are drawn as "Fixed window".')
+              : this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
           </div>
           ${windowless && (others.length || goneVia.length) ? html`
             <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${closedVia.length ? ` air-via-${id}-closed` : ''}${viaCapped || viaFull ? ` air-via-${id}-limit` : ''}">
@@ -2285,7 +2293,7 @@ export class AirAdviceSection extends LitElement {
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
               ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}${this._colon()}<span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}
               ${noWay
-                ? html`<span class="line">${this._t('Until this room has a window or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')}</span>`
+                ? html`<span class="line">${this._t('Until this room has a window that opens or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')}</span>`
                 : contactMode === 'chosen' && !contacts.length
                 ? html`<span class="line">${this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</span>`
                 : !ownCount && !viaNames.length

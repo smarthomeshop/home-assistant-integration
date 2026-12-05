@@ -132,6 +132,8 @@ export interface AirRoute {
   via_names: string[];
   /** No window of its own and no room to air it through. */
   route_missing?: boolean;
+  /** Windows are drawn there, but all of them as fixed glazing. */
+  fixed_only?: boolean;
   /** Windows the advised time counts on: more than one means open them all. */
   route_windows?: number;
   /** Doors between the room and the window it is aired through. */
@@ -485,6 +487,15 @@ export const airDiagnosis = (
  */
 export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase | null => {
   if (!advice || !route?.route_missing || advice.airing) return null;
+  // Its windows are drawn, but as windows that do not open: what to change.
+  if (route.fixed_only) {
+    if (advice.state === 'air' || advice.state === 'air_briefly') {
+      return [admin
+        ? 'Leave its door open. Its windows are drawn as "Fixed window": change their window type in the floor plan, or set Window to "A window that opens" in its settings.'
+        : 'Leave its door open, or ask an administrator to change the type of its windows in the floor plan.'];
+    }
+    return admin ? ['Its windows are drawn as "Fixed window", so they do not open. Change their window type in the floor plan, or set Window to "A window that opens" in its settings.'] : null;
+  }
   if (advice.state === 'air' || advice.state === 'air_briefly') {
     if (admin) {
       return [choosable
@@ -525,7 +536,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'air':
     case 'air_briefly':
       // How it can be aired follows under it (airRouteHint).
-      if (route?.route_missing) return ['This room needs fresh air but has no window.'];
+      if (route?.route_missing) return [route.fixed_only ? 'This room needs fresh air, but its windows do not open.' : 'This room needs fresh air but has no window.'];
       {
         // Rooms that share a window say the time of its one request.
         const minutes = airPlannedMinutes(advice);

@@ -45,6 +45,10 @@ from .room_runtime import ROOM_RUNTIME_COORDINATOR
 class WindowStillOpen(HomeAssistantError):
     """A window contact reports the window open right now."""
 
+
+class AiringGoesOn(HomeAssistantError):
+    """A window contact reported this airing: there was one, it is not dropped."""
+
 AIR_ADVICE_COORDINATOR = "air_advice"
 EVENT_AIR_ADVICE = f"{DOMAIN}_air_advice"
 
@@ -91,10 +95,14 @@ _HEATING_MODES = ("heat", "auto", "heat_cool")
 HEATING_HOLD_MINUTES = 120
 # The message that belongs to each state of an airing.
 _AIRING_KIND = {"aired_enough": "enough", "close_window": "close"}
-# After the start of an airing in `notified`: its message was "Check the
-# window" (the temperature of a room aired to cool down is unknown), which the
-# real "Cool enough" or "Aired enough" of the same airing may still follow.
-_CHECK = "~check"
+# After the start of an airing in `notified`: its message only guessed that
+# the room is done ("Check the window" when the temperature of a room aired to
+# cool down is unknown, "Airing time is over" when a reading is missing). The
+# measured "Cool enough" or "Aired enough" of the same airing may follow it.
+_UNSURE = "~unsure"
+# That guess was taken off the phones because the readings came back and the
+# room needs more air: a new one may be sent.
+_WITHDRAWN = "~withdrawn"
 
 _INVALID = {"", "unknown", "unavailable", "none", "null", "nan"}
 _ROOM_PREFIX = "room:"
@@ -947,13 +955,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     _AIRING_KIND.get((data.get(voice) or {}).get("state")) == kind
                     for voice in speakers[room_id]
                 ):
+                    if kind is None:
+                        # A guess it sent itself no longer applies.
+                        self._withdraw_check(room, state.setdefault("notified", {}), settings)
                     return sent
             if not await self._notify_airing(room, state, settings, now):
                 return sent
             # The rooms aired through this window heard it too, the same
-            # message ("Check the window" or the real one).
+            # message (a guess or the measured one).
             kind = _AIRING_KIND.get(room["state"])
-            mark = _CHECK if (_airing_message(room) or "").endswith(_CHECK) else ""
+            mark = _UNSURE if (_airing_message(room) or "").endswith(_UNSURE) else ""
             for other_id, voices in speakers.items():
                 other = data.get(other_id) or {}
                 started = (other.get("airing") or {}).get("started")
@@ -1136,9 +1147,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self._withdraw_check(room, notified, settings)
             return False
         sent = notified.get(kind)
-        # Sent already, or "Check the window" after the real message of this
-        # airing: nothing new for the phones.
-        if sent == message or f"{sent}{_CHECK}" == message:
+        # Sent already, or a guess after the measured message of this airing:
+        # nothing new for the phones.
+        if sent == message or f"{sent}{_UNSURE}" == message:
             if sent == message and self._missed(state, kind, message):
                 # Sent, but not every phone took it: try those again.
                 await self._notify_each(kind, room, state, settings, now, message)
@@ -1152,18 +1163,20 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     def _withdraw_check(
         self, room: dict[str, Any], notified: dict[str, Any], settings: dict[str, Any]
     ) -> None:
-        """Take "Check the window" off the phones once it no longer applies.
+        """Take a guess that the room is done off the phones once it no longer applies.
 
-        The temperature is back and the room is not cool enough yet: the
-        airing goes on, and the real message follows once it is.
+        The readings are back and the room needs more air: the airing goes
+        on, and the measured message follows once it is done. Should the
+        readings go again, the guess is sent again.
         """
         started = (room.get("airing") or {}).get("started")
         if (
             started
-            and notified.get("enough") == f"{started}{_CHECK}"
+            and notified.get("enough") == f"{started}{_UNSURE}"
             and notified.get("showing") == "enough"
         ):
             self._clear_notification(room["room_id"], settings)
+            notified["enough"] = f"{started}{_WITHDRAWN}"
 
     async def _notify_each(
         self,
@@ -1597,18 +1610,18 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         that airing ended and another one is going on by now, the button of
         the older card leaves the new one alone, as when no airing is left.
         No airing (`aired` False) is only for an airing recognised from the
-        readings: one a window contact reported is left alone.
+        readings. With the window closed (`aired` True), the airings of the
+        rooms aired only through this window end with it.
 
         Raises when a window contact of the room reports it open right now: a
         button pressed on an older card does not end an airing that a contact
-        shows is going on.
+        shows is going on. Raises AiringGoesOn for no airing when a window
+        contact reported this one since the card was shown.
         """
         if room_id not in self._known_rooms([room_id]):
             return False
         session = (self._runtime.get(room_id) or {}).get("session")
         if started is not None and (not isinstance(session, dict) or session.get("started") != started):
-            return False
-        if not aired and (not isinstance(session, dict) or session.get("source") != "detected"):
             return False
         shown = (self.data or {}).get(room_id) or {}
         if window_state(self.hass, shown.get("window_entities") or []) is True:
@@ -1617,35 +1630,61 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 translation_key="window_still_open",
                 translation_placeholders={"room": str(shown.get("room_name") or "Room")},
             )
-        samples = self._samples.get(room_id) or []
-        state, events = end_airing(
-            self._runtime.get(room_id),
-            dt_util.utcnow(),
-            latest=samples[-1] if samples else None,
-            aired=aired,
-        )
+        if not aired and isinstance(session, dict) and session.get("source") != "detected":
+            # A window contact turned up during it and reported it open.
+            raise AiringGoesOn("A window contact reported this airing")
+        now = dt_util.utcnow()
+
+        def close(target: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+            samples = self._samples.get(target) or []
+            return end_airing(
+                self._runtime.get(target),
+                now,
+                latest=samples[-1] if samples else None,
+                aired=aired if target == room_id else True,
+            )
+
+        state, events = close(room_id)
         if not events:
             return False
-        self._runtime[room_id] = state
-        # The readings that started this airing must not start it again.
-        self._samples.pop(room_id, None)
+        ended = [(room_id, state, events)]
+        if aired:
+            # The rooms aired only through this window close with it, so they
+            # do not ask afterwards to close the window that was just closed.
+            for other_id, other in (self.data or {}).items():
+                if (
+                    other_id == room_id
+                    or other.get("has_window")
+                    or list(other.get("via") or []) != [room_id]
+                    or window_state(self.hass, other.get("window_entities") or []) is True
+                ):
+                    continue
+                other_state, other_events = close(other_id)
+                if other_events:
+                    ended.append((other_id, other_state, other_events))
+        settings = self.store.get_air_settings()
+        for target, target_state, _events in ended:
+            self._runtime[target] = target_state
+            # The readings that started this airing must not start it again.
+            self._samples.pop(target, None)
+            self._clear_notification(target, settings)
         names = {
             str(item.get("id")): str(item.get("name") or "Room")
             for item in self.store.get_rooms()
         }
-        self._clear_notification(room_id, self.store.get_air_settings())
         await self.store.async_set_air_runtime(self._runtime, immediate=True)
         await self.async_refresh()
         # The events carry the advice after the change, like every other.
-        room = (self.data or {}).get(room_id) or {}
-        for event in events:
-            self.hass.bus.async_fire(
-                EVENT_AIR_ADVICE,
-                {
-                    **_shown_fields(room, room.get("room_name") or names.get(room_id, "Room"), room_id),
-                    **_event_payload(event),
-                },
-            )
+        for target, _state, target_events in ended:
+            room = (self.data or {}).get(target) or {}
+            for event in target_events:
+                self.hass.bus.async_fire(
+                    EVENT_AIR_ADVICE,
+                    {
+                        **_shown_fields(room, room.get("room_name") or names.get(target, "Room"), target),
+                        **_event_payload(event),
+                    },
+                )
         return True
 
     async def async_snooze(
@@ -1739,18 +1778,21 @@ def _event_payload(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _airing_message(room: dict[str, Any]) -> str | None:
-    """Which message about the airing of a room applies: its start, marked for a check.
+    """Which message about the airing of a room applies: its start, marked when it guesses.
 
-    "Check the window" is sent when the temperature of a room aired to cool
-    down is unknown and its air is fresh; the real message of that airing may
-    follow it once, not the other way round.
+    "Check the window" (the temperature of a room aired to cool down is
+    unknown) and "Airing time is over" (a reading is missing, or the outdoor
+    humidity) only guess that the room is done: the measured message of that
+    airing may follow such a guess once, not the other way round.
     """
     airing = room.get("airing") or {}
     started = airing.get("started")
     if not started:
         return None
-    if _AIRING_KIND.get(room.get("state")) == "enough" and airing.get("cool_unknown"):
-        return f"{started}{_CHECK}"
+    if _AIRING_KIND.get(room.get("state")) == "enough" and (
+        airing.get("cool_unknown") or airing.get("unmeasured") or airing.get("timed")
+    ):
+        return f"{started}{_UNSURE}"
     return str(started)
 
 

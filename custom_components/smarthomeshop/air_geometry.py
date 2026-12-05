@@ -357,7 +357,7 @@ def closed_routes(
     known = {str(room["id"]): room for room in rooms if room.get("id")}
     openings = {room_id: room_opening(room) for room_id, room in known.items()}
     can_open = _can_open(
-        openings, overrides, any(opening.count for opening in openings.values())
+        openings, overrides, any(opening.drawn for opening in openings.values())
     )
     return {
         (room_id, str(other))

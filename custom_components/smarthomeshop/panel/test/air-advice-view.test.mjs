@@ -148,6 +148,15 @@ test('the headline asks for every window the time counts on and names the doors'
   assert.deepEqual(airRouteHint(advice({ available: false, state: 'unknown', recommended: false }), missing), ['This room has no window and no room to air it through yet. Choose one in the settings.']);
   // With a way to air it, or while airing, nothing.
   assert.equal(airRouteHint(advice(), window), null);
+  // Windows drawn, but all as fixed glazing: not "no window", and what to
+  // change instead of drawing one.
+  const fixed = { ...missing, fixed_only: true };
+  assert.deepEqual(airHeadline(advice(), fixed), ['This room needs fresh air, but its windows do not open.']);
+  assert.deepEqual(airRouteHint(advice(), fixed), ['Leave its door open. Its windows are drawn as "Fixed window": change their window type in the floor plan, or set Window to "A window that opens" in its settings.']);
+  assert.deepEqual(airRouteHint(advice(), fixed, true, false), airRouteHint(advice(), fixed));
+  assert.deepEqual(airRouteHint(advice(), fixed, false), ['Leave its door open, or ask an administrator to change the type of its windows in the floor plan.']);
+  assert.deepEqual(airRouteHint(fine, fixed), ['Its windows are drawn as "Fixed window", so they do not open. Change their window type in the floor plan, or set Window to "A window that opens" in its settings.']);
+  assert.equal(airRouteHint(fine, fixed, false), null);
   assert.equal(airRouteHint(advice({ airing: { elapsed_minutes: 2, planned_minutes: 6 } }), missing), null);
 });
 
@@ -791,8 +800,9 @@ test('a room with too few readings says which one is missing', () => {
   // An administrator gets a way to where sensors are linked, unless only a
   // temperature is missing next to a humidity: that sensor is to check.
   assert.ok(source.includes("const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose\n      || !advice.available && !needed && advice.humidity == null);"));
-  // With no room to choose, Open floor plan takes the place of Choose a room.
-  assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && !nothingToChoose);"));
+  // With no room to choose, Open floor plan takes the place of Choose a room,
+  // unless the windows are fixed glazing: then the settings come too.
+  assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));"));
   assert.ok(source.includes("&& !overview.rooms.some(other => other.room_id !== room.room_id && this._opens(other, other.settings.window_mode));"));
   assert.ok(source.includes("<ha-icon icon=\"mdi:floor-plan\"></ha-icon>${this._t('Open floor plan')}"));
   // CO2 with a humidity but no temperature: the humidity is not judged, said
@@ -924,14 +934,15 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("if (event.key === 'Escape' && (this._escapeInOpenPicker || this._pickerOpen(event) || event.defaultPrevented)) return;"));
   // A room without a way to air it: only Mark as aired counts.
   assert.ok(source.includes('const noWay = windowless && !viaRooms.some(other => opens(other));'));
-  assert.ok(source.includes(`this._t('Until this room has a window or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')`));
+  assert.ok(source.includes(`this._t('Until this room has a window that opens or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')`));
   // A cooling airing whose temperature sensors changed says so to an administrator.
   assert.ok(source.includes("${airing.sensors_changed?.includes('temperature')"));
   assert.ok(source.includes(`this._t('One of this room\\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')`));
   // Its contacts are not used there, so they are not listed or looked for.
   assert.ok(source.includes("${contactMode === 'auto' && !noWay ? html`"));
-  // Try again shows it is busy and keeps the focus.
-  assert.ok(source.includes('@state() private _loading = false;'));
+  // Try again shows it is busy and keeps the focus; the load under way is
+  // kept as its promise, not as a flag of its own.
+  assert.ok(!source.includes('_loading'));
   assert.ok(source.includes("data-air-retry aria-disabled=${this._retrying ? 'true' : 'false'} @click=${() => !this._retrying && this._load(true)}>${this._retrying ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
   // The refresh behind the note leaves the button as it is; a press while
   // it is under way waits for that answer.
@@ -939,13 +950,12 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // A load asked for while one is under way waits for that answer, so the
   // note after a refused correction is chosen against the cards shown.
   assert.ok(source.includes("if (!this._loadRun) this._loadRun = this._fetch().finally(() => { this._loadRun = null; });\n    return this._loadRun;"));
-  assert.ok(!source.includes('if (this._loading) return;'));
   // Back on the page the cards catch up at once; the listener goes with the panel.
   assert.ok(source.includes("document.addEventListener('visibilitychange', this._onVisible);"));
   assert.ok(source.includes("document.removeEventListener('visibilitychange', this._onVisible);"));
   assert.ok(source.includes("if (document.hidden) return;\n    this._now = Date.now();\n    if (!this._dialog) void this._load();"));
   assert.ok(source.includes("else if (this._retrying) {\n        // Read out again, in words of its own."));
-  assert.ok(source.includes("this._loading = false;\n      this._retrying = false;"));
+  assert.ok(source.includes("} finally {\n      this._retrying = false;\n    }"));
   // A repeated failure is read out again, in its own words; after a retry
   // that works the keyboard goes to the settings button or the heading.
   assert.ok(source.includes('${keyed(this._failures, html`<span>${this._error}</span>`)}'));
@@ -958,6 +968,10 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("if (recovering && onRetry) {"));
   // The dialog fits a phone browser with its toolbar showing.
   assert.ok(source.includes('max-height: min(820px, calc(100dvh - 40px));'));
+  // Its description scrolls with the settings; only the title stays.
+  assert.ok(source.includes('<p class="dialog-intro" id="air-settings-intro">'));
+  assert.ok(source.includes('aria-describedby="air-settings-intro"'));
+  assert.ok(!source.includes('.dialog-head p {'));
   // Window is closed and I did not air name the airing the card shows.
   assert.ok(source.includes("type: 'smarthomeshop/air/end_airing', room_id: roomId, aired, ...(started ? { started } : {})"));
   assert.ok(source.includes('this._endAiring(id, true, advice.airing?.started)'));
@@ -965,8 +979,16 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // When another airing began meanwhile, the card says so after the refresh.
   assert.ok(source.includes("? this._t('That airing had already ended. The card now shows a newer airing.')"));
   // An airing recognised from the readings says so, and which button corrects it.
-  assert.ok(source.includes("const noticed = airing?.source === 'detected';"));
-  assert.ok(source.includes("${noticed ? html`<p class=\"hint\" data-noticed><ha-icon icon=\"mdi:chart-line\"></ha-icon><span>${this._t('Airing noticed from the measurements, not from a window contact. No window open? Tap \"I did not air\".')}</span></p>` : nothing}"));
+  assert.ok(source.includes("const recognised = airing?.source === 'detected';"));
+  assert.ok(source.includes("${recognised ? html`<p class=\"hint\" data-recognised><ha-icon icon=\"mdi:chart-line\"></ha-icon><span>${this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap \"I did not air\".')}</span></p>` : nothing}"));
+  // A correction refused because a window contact reported the airing says
+  // that it goes on, not that it ended.
+  assert.ok(source.includes("} else if (roomId && error?.code === 'airing_goes_on') {"));
+  assert.ok(source.includes("this._notice(roomId, this._t('A window contact now confirms this airing. It is still going on.'), false, true);"));
+  // A room with only fixed glazing: its settings are one press away, also
+  // with no room to choose.
+  assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));"));
+  assert.ok(source.includes("${this._t(fixedOnly ? 'Open the room settings' : 'Choose a room')}"));
   assert.ok(source.includes('later?.();'));
   assert.ok(source.includes("(this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();"));
   assert.ok(source.includes('<h2 class="section-title" tabindex="-1">'));

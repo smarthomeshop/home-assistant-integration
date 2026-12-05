@@ -276,9 +276,11 @@ const buildRoom = (group: RoomPlanGroup, index: number, defaultName: string, war
       wallIndex: placement.wallIndex,
       position: placement.position,
       width: Math.round(width * 1000),
+      // A scan cannot tell whether a window opens: like a window drawn by
+      // hand it is one that opens, until its type is changed in the plan.
       ...(key === 'doors'
         ? { openDirection: 'inward', openSide: 'left' }
-        : { height: Math.round((Number.isFinite(height) ? height : 1) * 1000), windowType: 'fixed' }),
+        : { height: Math.round((Number.isFinite(height) ? height : 1) * 1000), windowType: 'open' }),
     }];
   });
 

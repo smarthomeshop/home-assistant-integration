@@ -334,39 +334,53 @@ The details:
   window contact stopped reporting offers **Window is closed**; while its
   contact reports the window open again, the airing goes on. Both buttons act
   only on the airing the card shows: when that one ended and a new one began
-  meanwhile, the new one goes on and the card says so. A ticked contact that
-  Home Assistant no longer has, or that is disabled there, keeps the window
-  from counting as closed, so the room's card names it (a disabled one by the
-  name it still has) and links to the settings to untick it. When no update
-  came for 15 minutes during an airing (Home Assistant was off, or the advice
-  was switched off), the airing ends where it was last seen and the room does
-  not learn from it; a window still open starts a new one. An airing in a room
+  meanwhile, the new one goes on and the card says so. When a window contact
+  reported the airing since, **I did not air** leaves it alone and the card
+  says it goes on. **Window is closed** on a room with a window also ends the
+  airing of a room aired only through that window. A ticked contact that Home
+  Assistant no longer has, or that is disabled there, keeps the window from
+  counting as closed, so the room's card names it (a disabled one by the name
+  it still has) and links to the settings to untick it. When no update came
+  for 15 minutes during an airing (Home Assistant was off, or the advice was
+  switched off), the airing ends where it was last seen and the room does not
+  learn from it; a window still open starts a new one. An airing in a room
   that loses its way to air it (the room it is aired through is set to **No
   window that opens**, for example) ends at that moment, also without learning
   from it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
-  leave open. A window drawn as fixed glazing does not open: a room with only
-  such windows is aired the same way.
-  - **Choosing the room.** When no such room can be found, the advice asks you
-    to choose one in the settings. The rooms a door leads to are listed first.
-    Up to six can be ticked: where there are more rooms to choose from, the
-    settings say how many can be ticked, and a save with more is refused
-    instead of cut short. A room to air through needs a window that opens,
-    drawn in the floor plan or set in its settings. A ticked one without is
-    marked **No window that opens**; a save that ticks such a room waits until
-    it is unticked or given a window that opens. One ticked before (when a
-    window was removed from the floor plan, for example) stays marked but does
-    not hold other changes. A room, contact or phone you ticked that has since
-    gone stays listed, marked **No longer available**, until you untick it.
+  leave open. A room the floor plan shows without any window, and without a
+  door to a room with one, is more likely a plan that is not finished than a
+  room that cannot be aired: it is advised as if it had a window, and its
+  settings say **Window assumed**. Set **Window** to **No window that opens**
+  in its settings when it really has none. A window drawn as **Fixed window**
+  does not open either, so a room with only such windows is aired through
+  another room too. Windows from an Apple RoomPlan scan are imported as
+  windows that open; set one that does not to **Fixed window** in the floor
+  plan.
+  - **Choosing the room.** When no room to air it through can be found, the
+    advice asks you to choose one in the settings. The rooms a door leads to
+    are listed first. Up to six can be ticked: where there are more rooms to
+    choose from, the settings say how many can be ticked, and a save with more
+    is refused instead of cut short. A room to air through needs a window that
+    opens, drawn in the floor plan or set in its settings. A ticked one
+    without is marked **No window that opens**; a save that ticks such a room
+    waits until it is unticked or given a window that opens. One ticked before
+    (when a window was removed from the floor plan, for example) stays marked
+    but does not hold other changes. A room, contact or phone you ticked that
+    has since gone stays listed, marked **No longer available**, until you
+    untick it.
   - **Nothing to choose.** When no other room has a window that opens yet, the
     card offers **Open floor plan** instead of **Choose a room**, and the
     settings say to draw a window or to set **Window** to **A window that
     opens** for a room next to it.
   - **Until there is a way to air it.** The card of such a room that needs
-    fresh air says it has no window, with a line under it: leave its door
-    open, or choose a room to air it through, or draw a window. When it does
+    fresh air says it has no window, or that its windows do not open, with a
+    line under it: leave its door open, or choose a room to air it through,
+    or draw a window. For windows drawn as **Fixed window** the line says to
+    change their window type in the floor plan or to set **Window** to **A
+    window that opens**, and the card opens the room settings. When it does
     not ask, administrators get a line that says why the button is there. A
     drop in its readings (a door that was opened, for example) or a contact on
     its door is not taken for an airing, as there is no window to close
@@ -451,8 +465,10 @@ phone through the Home Assistant app:
   humidity is unknown, it says that the airing time is over instead. When
   the temperature of an airing to cool down stopped reporting, it asks you to
   check the window and close it once the room feels cool enough. When the
-  temperature comes back while the window is still open, that message is
-  taken off the phones, and **Cool enough** follows once the room is.
+  readings come back while the window is still open and the room needs more
+  air, such a message is taken off the phones (and sent again should the
+  readings go once more), and **Aired enough** or **Cool enough** follows once
+  the room is.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.

@@ -151,6 +151,10 @@ def test_fixed_glazing_is_no_window_that_opens():
     # an unfinished drawing.
     rooms = [_room("studio", 0, 0, windows=[fixed]), _room("cellar", 9000, 0)]
     assert geometry.airing_routes(rooms)["cellar"] == geometry.AiringRoute(True, (), 0, "assumed")
+    # A save that ticks the room with only fixed glazing to air another room
+    # through is refused the same way.
+    rooms = [_room("studio", 0, 0, windows=[fixed], doors=[_DOOR_RIGHT]), _room("hall", 4100, 0)]
+    assert geometry.closed_routes(rooms, {"hall": {"via_room_ids": ["studio"]}}) == {("hall", "studio")}
 
 
 def test_a_windowless_room_without_a_way_out_is_assumed_to_have_a_window():

@@ -25,6 +25,7 @@ from .air_geometry import (
 from .air_runtime import (
     AIR_ADVICE_COORDINATOR,
     AirAdviceCoordinator,
+    AiringGoesOn,
     WindowStillOpen,
     area_window_entities,
     find_weather_entity,
@@ -108,6 +109,8 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
                     "area_m2": None if area is None else round(area, 1),
                     "volume_m3": None if volume is None else round(volume, 1),
                     "windows": opening.count,
+                    # Windows drawn, but all of them fixed glazing.
+                    "fixed_only": opening.drawn > 0 and opening.count == 0,
                     "opening_area_m2": round(opening.area_m2, 2),
                     "has_window": route.has_window,
                     # Whether a window opens there when the room follows the
@@ -392,6 +395,10 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     except WindowStillOpen:
         # A window contact reports it open right now: the airing goes on.
         connection.send_error(msg["id"], "window_open", "The window is still open")
+        return
+    except AiringGoesOn:
+        # A window contact reported this airing since the card was shown.
+        connection.send_error(msg["id"], "airing_goes_on", "A window contact reported this airing")
         return
     if not ended:
         connection.send_error(msg["id"], "not_found", "No airing in this room")

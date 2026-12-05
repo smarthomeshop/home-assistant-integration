@@ -14,6 +14,7 @@ from custom_components.smarthomeshop import air_websocket
 from custom_components.smarthomeshop.air_runtime import (
     AIR_ADVICE_COORDINATOR,
     AirAdviceCoordinator,
+    AiringGoesOn,
     WindowStillOpen,
 )
 from custom_components.smarthomeshop.air_settings import normalise_air_settings
@@ -190,6 +191,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
         "area_m2": 16.0,
         "volume_m3": 39.2,
         "windows": 1,
+        "fixed_only": False,
         "opening_area_m2": 1.2,
         "has_window": True,
         "auto_opens": True,
@@ -205,6 +207,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
     # The bathroom has no window: it is aired through the bedroom.
     assert bathroom["advice"] is None
     assert bathroom["plan"]["has_window"] is False
+    assert bathroom["plan"]["fixed_only"] is False
     assert bathroom["plan"]["auto_opens"] is False
     assert bathroom["plan"]["via"] == ["bedroom"]
     assert bathroom["plan"]["via_names"] == ["Bedroom"]
@@ -629,6 +632,18 @@ def test_ending_an_airing_says_when_the_window_is_still_open(hass):
     coordinator.async_end_airing = still_open
     connection = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bedroom", aired=True)
     assert connection.error[0] == "window_open"
+    assert connection.result is None
+
+
+def test_i_did_not_air_says_when_a_window_contact_reported_the_airing(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+
+    async def reported(room_id, aired, started=None):
+        raise AiringGoesOn("reported")
+
+    coordinator.async_end_airing = reported
+    connection = _call(air_websocket.ws_end_airing, hass, _Connection(admin=False), room_id="bedroom", aired=False)
+    assert connection.error[0] == "airing_goes_on"
     assert connection.result is None
 
 

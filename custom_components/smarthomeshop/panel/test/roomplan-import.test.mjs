@@ -57,6 +57,9 @@ test('detects Apple RoomPlan JSON and converts metres to a centred millimetre ro
   assert.equal(room.doors[0].width, 900);
   assert.equal(room.windows.length, 1);
   assert.equal(room.windows[0].width, 1200);
+  // A scanned window is one that opens, as a window drawn by hand, so the
+  // air advice can ask to open it.
+  assert.equal(room.windows[0].windowType, 'open');
   assert.equal(room.furniture[0].typeId, 'sofa');
   assert.equal(room.furniture[0].width, 2000);
   assert.ok(result.warnings.includes('skipped_furniture'));
