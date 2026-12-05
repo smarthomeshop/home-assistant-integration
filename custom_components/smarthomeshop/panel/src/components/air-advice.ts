@@ -397,6 +397,8 @@ export class AirAdviceSection extends LitElement {
     .dialog:focus { outline: none; }
     .dialog {
       display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(820px, 92vh);
+      /* A phone browser with its toolbar showing: the height that is left. */
+      max-height: min(820px, calc(100dvh - 40px));
       border: 1px solid var(--divider-color); border-radius: 16px; background: var(--card-background-color);
       color: var(--primary-text-color); box-shadow: 0 22px 64px rgba(0, 0, 0, 0.34);
     }
@@ -589,12 +591,16 @@ export class AirAdviceSection extends LitElement {
     try {
       const overview = await this.hass.callWS<AirOverview>({ type: 'smarthomeshop/air' });
       const spot = this._focusSpot();
+      // Try again was pressed, or the keyboard is on it: only then does the
+      // keyboard move on. Advice that comes back by itself leaves the focus
+      // and the scroll position of the page as they are.
+      const onRetry = this._retrying || Boolean(this.shadowRoot?.activeElement?.hasAttribute('data-air-retry'));
       this._overview = overview;
       this._now = Date.now();
       this._error = '';
       this._pruneNotices();
       this._keepFocus(spot);
-      if (recovering) {
+      if (recovering && onRetry) {
         // Try again is gone with its note: the keyboard goes to the settings
         // button, or to the heading for those who cannot open the settings.
         void this.updateComplete.then(() => {
@@ -653,11 +659,21 @@ export class AirAdviceSection extends LitElement {
       for (const other of others) this._clearNotice(other);
       if (roomId) this._goneCheck(roomId, name);
     } catch (error: any) {
+      // Said once the card shows what is true now.
+      let later: (() => void) | null = null;
       // Said on the card itself, where the button was pressed.
       if (roomId && error?.code === 'window_open') {
         this._notice(roomId, this._t('The window is still open. This airing counts by itself once it is closed.'), false, true);
       } else if (roomId && error?.code === 'not_found' && message.type === 'smarthomeshop/air/end_airing') {
-        this._notice(roomId, this._t('This airing has already ended.'), false, true);
+        // The airing on the card is over. When another began meanwhile, the
+        // card shows that one after the refresh, and says so.
+        const shown = typeof message.started === 'string' ? message.started : '';
+        later = () => {
+          const now = this._overview?.rooms.find(room => room.room_id === roomId)?.advice?.airing?.started;
+          this._notice(roomId, now && shown && now !== shown
+            ? this._t('That airing had already ended. The card now shows the one that began since.')
+            : this._t('This airing has already ended.'), false, true);
+        };
       } else if (roomId && error?.code === 'not_found'
         && (message.type === 'smarthomeshop/air/snooze' || message.type === 'smarthomeshop/air/mark_aired')) {
         // The advice of this room was switched off in the meantime.
@@ -666,6 +682,7 @@ export class AirAdviceSection extends LitElement {
       else this._error = this._t('That did not work. Try again in a moment.');
       // The card may show an old state now: fetch what is true.
       void this._load().then(() => {
+        later?.();
         if (roomId) this._goneCheck(roomId, name);
       });
     } finally {
@@ -916,8 +933,13 @@ export class AirAdviceSection extends LitElement {
     });
   }
 
-  private _endAiring(roomId: string, aired: boolean): void {
-    void this._act(`end:${roomId}`, { type: 'smarthomeshop/air/end_airing', room_id: roomId, aired },
+  /**
+   * Window is closed, or I did not air, for the airing the card shows: when
+   * that one ended and another began meanwhile, the new one is left alone and
+   * the card says the airing has already ended.
+   */
+  private _endAiring(roomId: string, aired: boolean, started?: string): void {
+    void this._act(`end:${roomId}`, { type: 'smarthomeshop/air/end_airing', room_id: roomId, aired, ...(started ? { started } : {}) },
       () => this._t(aired ? 'Airing ended.' : 'Noted: this was not an airing.'));
   }
 
@@ -1740,13 +1762,13 @@ export class AirAdviceSection extends LitElement {
     const buttons: TemplateResult[] = [];
     if (ending) {
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true)}>
+        <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true, advice.airing?.started)}>
           ${this._pending[id]?.kind === 'end' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:window-closed-variant"></ha-icon>`}${this._t('Window is closed')}
         </button>
       `);
       if (detected) {
         buttons.push(html`
-          <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, false)}>
+          <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, false, advice.airing?.started)}>
             ${this._pending[id]?.kind === 'notaired' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:close"></ha-icon>`}${this._t('I did not air')}
           </button>
         `);

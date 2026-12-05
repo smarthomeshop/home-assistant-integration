@@ -1564,14 +1564,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
         return marked
 
-    async def async_end_airing(self, room_id: str, aired: bool) -> bool:
+    async def async_end_airing(self, room_id: str, aired: bool, started: str | None = None) -> bool:
         """End a recognised airing by hand: closed just now, or no airing at all.
+
+        `started` is when the airing on the card that was pressed began. When
+        that airing ended and another one is going on by now, the button of
+        the older card leaves the new one alone, as when no airing is left.
 
         Raises when a window contact of the room reports it open right now: a
         button pressed on an older card does not end an airing that a contact
         shows is going on.
         """
         if room_id not in self._known_rooms([room_id]):
+            return False
+        session = (self._runtime.get(room_id) or {}).get("session")
+        if started is not None and (not isinstance(session, dict) or session.get("started") != started):
             return False
         shown = (self.data or {}).get(room_id) or {}
         if window_state(self.hass, shown.get("window_entities") or []) is True:

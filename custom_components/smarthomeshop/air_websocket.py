@@ -376,6 +376,8 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         vol.Required("type"): "smarthomeshop/air/end_airing",
         vol.Required("room_id"): str,
         vol.Optional("aired", default=True): bool,
+        # When the airing on the card began: another airing is left alone.
+        vol.Optional("started"): str,
     }
 )
 @websocket_api.async_response
@@ -386,7 +388,7 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
     try:
-        ended = await coordinator.async_end_airing(msg["room_id"], msg["aired"])
+        ended = await coordinator.async_end_airing(msg["room_id"], msg["aired"], msg.get("started"))
     except WindowStillOpen:
         # A window contact reports it open right now: the airing goes on.
         connection.send_error(msg["id"], "window_open", "The window is still open")

@@ -946,7 +946,17 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // and a load that works again, by Try again or not, moves the keyboard on.
   assert.ok(source.includes("} else if (!this._error) {"));
   assert.ok(source.includes("const recovering = !this._overview && Boolean(this._error);"));
-  assert.ok(source.includes("if (recovering) {"));
+  assert.ok(source.includes("const onRetry = this._retrying || Boolean(this.shadowRoot?.activeElement?.hasAttribute('data-air-retry'));"));
+  assert.ok(source.includes("if (recovering && onRetry) {"));
+  // The dialog fits a phone browser with its toolbar showing.
+  assert.ok(source.includes('max-height: min(820px, calc(100dvh - 40px));'));
+  // Window is closed and I did not air name the airing the card shows.
+  assert.ok(source.includes("type: 'smarthomeshop/air/end_airing', room_id: roomId, aired, ...(started ? { started } : {})"));
+  assert.ok(source.includes('this._endAiring(id, true, advice.airing?.started)'));
+  assert.ok(source.includes('this._endAiring(id, false, advice.airing?.started)'));
+  // When another airing began meanwhile, the card says so after the refresh.
+  assert.ok(source.includes("? this._t('That airing had already ended. The card now shows the one that began since.')"));
+  assert.ok(source.includes('later?.();'));
   assert.ok(source.includes("(this.renderRoot.querySelector<HTMLElement>('[data-air-settings]') ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus();"));
   assert.ok(source.includes('<h2 class="section-title" tabindex="-1">'));
   // Turn on and the test message stay focusable while they work.

@@ -120,8 +120,8 @@ def _coordinator(rooms=("bathroom", "bedroom")):
     coordinator.async_mark_aired = answer("aired", rooms)
     coordinator.has_advice = lambda room_id: room_id in rooms
 
-    async def end_airing(room_id, aired):
-        coordinator.calls.append(("end", room_id, aired))
+    async def end_airing(room_id, aired, started=None):
+        coordinator.calls.append(("end", room_id, aired, started))
         return room_id == "bedroom"
 
     coordinator.async_end_airing = end_airing
@@ -596,7 +596,11 @@ def test_everyone_can_end_an_airing_that_was_recognised(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
     visitor = _Connection(admin=False)
     assert _call(air_websocket.ws_end_airing, hass, visitor, room_id="bedroom", aired=False).result
-    assert coordinator.calls[-1] == ("end", "bedroom", False)
+    assert coordinator.calls[-1] == ("end", "bedroom", False, None)
+    # The card says which airing it showed, for the coordinator to check.
+    started = "2026-01-10T09:00:00+00:00"
+    assert _call(air_websocket.ws_end_airing, hass, visitor, room_id="bedroom", aired=True, started=started).result
+    assert coordinator.calls[-1] == ("end", "bedroom", True, started)
     missing = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bathroom", aired=True)
     assert missing.error == ("not_found", "No airing in this room")
     del hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
@@ -619,7 +623,7 @@ def test_mark_aired_says_when_the_window_is_still_open(hass):
 def test_ending_an_airing_says_when_the_window_is_still_open(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
 
-    async def still_open(room_id, aired):
+    async def still_open(room_id, aired, started=None):
         raise WindowStillOpen("open")
 
     coordinator.async_end_airing = still_open

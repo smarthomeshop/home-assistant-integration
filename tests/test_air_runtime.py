@@ -1100,6 +1100,34 @@ def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
     assert asyncio.run(coordinator.async_end_airing("gone", True)) is False
 
 
+def test_an_older_card_leaves_a_newer_airing_alone(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        snapshots={"bedroom": _snapshot(co2=900.0, occupied=True)},
+    )
+    _update(coordinator)
+    now = air_runtime.dt_util.utcnow()
+    shown = (now - timedelta(minutes=40)).isoformat()
+    newer = {"started": (now - timedelta(minutes=5)).isoformat(), "source": "detected", "start": {"co2": 1400.0}, "time_constant": 4.0}
+    coordinator._runtime["bedroom"]["session"] = dict(newer)
+    # A card still showing the airing that began 40 minutes ago: neither
+    # button touches the airing going on now.
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, shown)) is False
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, shown)) is False
+    assert coordinator._runtime["bedroom"]["session"] == newer
+    assert coordinator._runtime["bedroom"].get("detect_after") is None
+    assert coordinator._runtime["bedroom"]["airings_today"] == 0
+    assert not [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
+    # After a restart the card of the airing going on still ends it.
+    coordinator._runtime = json.loads(json.dumps(coordinator._runtime))
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, newer["started"])) is True
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator._runtime["bedroom"]["airings_today"] == 0
+    # With no airing left, an older card ends nothing either.
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, newer["started"])) is False
+
+
 def test_an_older_card_does_not_end_an_airing_a_contact_shows_open(monkeypatch):
     coordinator = _coordinator(
         monkeypatch,

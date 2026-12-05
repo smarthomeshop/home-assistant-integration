@@ -332,7 +332,9 @@ The details:
   recognised from the measurements, the room offers **Window is closed** and
   **I did not air** to correct it. A room whose window contact stopped
   reporting offers **Window is closed**; while its contact reports the window
-  open again, the airing goes on. A ticked contact that Home Assistant no
+  open again, the airing goes on. Both buttons act only on the airing the
+  card shows: when that one ended and a new one began meanwhile, the new one
+  goes on and the card says so. A ticked contact that Home Assistant no
   longer has, or that is disabled there, keeps the window from counting as
   closed, so the room's card names it (a disabled one by the name it still
   has) and links to the settings to untick it. When no update came for 15
