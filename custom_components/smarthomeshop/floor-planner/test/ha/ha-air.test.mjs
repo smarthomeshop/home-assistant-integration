@@ -166,6 +166,25 @@ test('the plan never claims fresh air that was not measured', () => {
     });
 });
 
+test('cooling whose temperature went quiet asks to check the window', () => {
+    const quiet = { elapsed_minutes: 40, cooling: true, unmeasured: true, open_ended: true, cool_unknown: true };
+    const notes = airRoomNotes(planned({
+        own: advice({ state: 'aired_enough', airing: quiet }),
+        hall: advice({ state: 'aired_enough', airing: quiet }),
+        held: advice({ state: 'airing', airing: { ...quiet, waiting_for: ['Bathroom'] } }),
+    }, {
+        own: { has_window: true, via_names: [], route_windows: 1 },
+        hall: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+        held: { has_window: true, via_names: [], route_windows: 1 },
+    }), 'en', NOW);
+    // Never "cool enough": nothing measured it. Yellow, as on the card.
+    assert.deepEqual(notes, {
+        own: { text: 'Temperature unknown, check the window', tone: 'warn' },
+        hall: { text: 'Temperature unknown, check the windows in Kitchen', tone: 'warn' },
+        held: { text: 'Temperature unknown here, keep open for Bathroom', tone: 'active' },
+    });
+});
+
 test('a shared window stays open for the room that still needs it', () => {
     const notes = airRoomNotes(overview({
         bedroom: advice({ state: 'airing', airing: { elapsed_minutes: 6, planned_minutes: 4, waiting_for: ['Bathroom'] } }),
@@ -411,10 +430,12 @@ test('a long line has a short form that keeps what to do', () => {
         enoughOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9 } }), own],
         coolOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 30, cooling: true } }), own],
         timeUpOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9, unmeasured: true } }), own],
+        checkOwn: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, cool_unknown: true } }), own],
+        checkVia: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, cool_unknown: true } }), rooms],
     };
     const actions = {
-        en: /^(Air|Keep|Close|Leave|Time to close)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen)/, de: /([Ll]üften|lassen|schließen|Zeit zum Schließen)/,
-        fr: /^(Aérez|Laissez|N'ouvrez|Fermez|Il est temps de fermer)/, es: /^(Ventila|Déjala|Deja|No abras|Cierra|Hora de cerrar)/,
+        en: /^(Air|Keep|Close|Leave|Time to close|Check)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen|Controleer)/, de: /([Ll]üften|lassen|schließen|Zeit zum Schließen|prüfen)/,
+        fr: /^(Aérez|Laissez|N'ouvrez|Fermez|Il est temps de fermer|Vérifiez)/, es: /^(Ventila|Déjala|Deja|No abras|Cierra|Hora de cerrar|Revisa)/,
     };
     for (const language of Object.keys(actions)) {
         const shown = roomNotesWithShort(planned(Object.fromEntries(Object.entries(states).map(([key, [room]]) => [key, room])),

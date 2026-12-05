@@ -318,6 +318,20 @@ def test_aired_enough_after_cooling_says_the_room_is_cool():
         "enough", _room(airing={"unmeasured": True, "cooling": True}), "en"
     )
     assert title == "Bedroom: airing time is over"
+    # Cooling whose temperature went quiet: check the window, never "cool".
+    title, message = build_message(
+        "enough", _room(airing={"unmeasured": True, "cooling": True, "cool_unknown": True}), "en"
+    )
+    assert title == "Bedroom: check the window"
+    assert message == (
+        "The temperature is not reported any more, so the advice cannot tell when the room"
+        " is cool enough. Close the window once it feels cool enough."
+    )
+    title, message = build_message(
+        "enough", _room(airing={"unmeasured": True, "cooling": True, "cool_unknown": True}), "nl"
+    )
+    assert title == "Bedroom: controleer het raam"
+    assert "koel genoeg voelt" in message
     # An airing for fresh air on a warm day is not called cool.
     title, _message = build_message("enough", _room(airing_reason="cooling", airing={}), "en")
     assert title == "Bedroom: aired enough"

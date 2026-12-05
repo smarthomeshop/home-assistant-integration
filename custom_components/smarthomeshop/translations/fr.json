@@ -214,7 +214,8 @@
           "air_when_cooler": "Aérez quand il fera plus frais dehors",
           "window_needed": "Fenêtre requise",
           "time_to_close": "Il est temps de fermer",
-          "paused": "En pause"
+          "paused": "En pause",
+          "check_window": "Vérifiez la fenêtre"
         }
       },
       "air_need": {

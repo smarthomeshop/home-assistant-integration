@@ -354,6 +354,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._unsubscribe: list[Any] = []
         # The notifications of the last update, sent next to the updates.
         self._sending: Any = None
+        # Messages still to take off the phones, per room: the phones that
+        # did not take the clear yet (None: every phone) and the tries so far.
+        self._clearing: dict[str, dict[str, Any]] = {}
         # The one airing asked for each room at a shared window, from the last
         # update: an airing that starts follows it (`_window_requests`).
         self._plans: dict[str, dict[str, Any]] = {}
@@ -671,7 +674,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         earlier update are still on their way, nothing new starts: what is
         due then goes out on the next update, so nothing is sent twice.
         """
-        if not settings["notify"]["enabled"] or not data:
+        if not settings["notify"]["enabled"] or not (data or self._clearing):
             return
         if isinstance(self._sending, asyncio.Task) and not self._sending.done():
             return
@@ -687,7 +690,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         now: datetime,
         answered: list[str] | None = None,
     ) -> None:
-        withdrawn = await self._withdraw(answered or [])
+        # Messages that no longer apply go first, so a new one is never
+        # taken off right after it came.
+        withdrawn, _cleared = await asyncio.gather(
+            self._withdraw(answered or []), self._clear_pending()
+        )
         covered, also_for, plans = _window_requests(data, now)
 
         def with_also(room_id: str, room: dict[str, Any]) -> dict[str, Any]:
@@ -802,9 +809,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         A phone that does not take it is tried again on the next updates,
         `NOTIFY_TRIES` times in all, as for sending. The cooldown stays: a
-        new request soon after waits for it as usual.
+        new request soon after waits for it as usual. Every room at once, so
+        a phone that is off holds up the next messages only once.
         """
-        for room_id in room_ids:
+
+        async def one(room_id: str) -> None:
             state = self._runtime.get(room_id) or {}
             notified = state.get("notified") or {}
             pending = notified.get("withdraw")
@@ -826,12 +835,44 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 else:
                     target["notified"].pop("withdraw", None)
                     target["notified"].pop("showing", None)
+
+        await asyncio.gather(*(one(room_id) for room_id in room_ids))
         return bool(room_ids)
+
+    async def _clear_pending(self) -> bool:
+        """Take the messages asked off the phones (`_clear_notification`); True when any was due.
+
+        A phone that does not take it is tried again on the next updates,
+        `NOTIFY_TRIES` times in all, as for a withdrawal. A new message of
+        the room drops what was still to clear (`_remember`).
+        """
+        due = dict(self._clearing)
+        everyone = mobile_notify_services(self.hass)
+
+        async def one(room_id: str, pending: dict[str, Any]) -> None:
+            phones = everyone if pending.get("to") is None else list(pending["to"])
+            payload = {"message": "clear_notification", "data": {"tag": f"shs-air-{room_id}"}}
+            sent = await asyncio.gather(*(self._send(service, payload) for service in phones))
+            if self._clearing.get(room_id) is not pending:
+                # Asked again, or a new message came meanwhile.
+                return
+            failed = [service for service, ok in zip(phones, sent) if not ok]
+            tries = int(pending.get("tries") or 0) + 1
+            if failed and tries < NOTIFY_TRIES:
+                self._clearing[room_id] = {"to": failed, "tries": tries}
+            else:
+                self._clearing.pop(room_id, None)
+
+        await asyncio.gather(*(one(room_id, pending) for room_id, pending in due.items()))
+        return bool(due)
 
     def _remember(
         self, room_id: str, state: dict[str, Any] | None, kind: str, value: str
     ) -> None:
         """Note a message as sent, also in a room state an update replaced meanwhile."""
+        if kind == "showing":
+            # A new message on the phones: what was still to clear is gone.
+            self._clearing.pop(room_id, None)
         for target in (state, self._runtime.get(room_id)):
             if isinstance(target, dict):
                 notified = target.get("notified")
@@ -1067,24 +1108,20 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         }
 
     def _clear_notification(self, room_id: str, settings: dict[str, Any]) -> None:
+        """Take the message of a room off the phones.
+
+        It goes out with the messages of this update, or of the refresh that
+        follows a button, before any new one; a phone that misses it is tried
+        again on the next updates (`_clear_pending`).
+        """
         state = self._runtime.get(room_id)
         if isinstance(state, dict) and isinstance(state.get("notified"), dict):
             state["notified"].pop("showing", None)
             state["notified"].pop("withdraw", None)
-        if not settings["notify"]["enabled"]:
-            return
-        for service in mobile_notify_services(self.hass):
-            self.hass.async_create_task(
-                self.hass.services.async_call(
-                    "notify",
-                    service,
-                    {
-                        "message": "clear_notification",
-                        "data": {"tag": f"shs-air-{room_id}"},
-                    },
-                    blocking=False,
-                )
-            )
+        if settings["notify"]["enabled"]:
+            self._clearing[room_id] = {"to": None, "tries": 0}
+        else:
+            self._clearing.pop(room_id, None)
 
     @callback
     def _notification_action(self, event: Event) -> None:

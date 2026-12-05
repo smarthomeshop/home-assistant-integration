@@ -13,6 +13,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "recommend_title": "{room}: time to air",
         "enough_title": "{room}: aired enough",
         "time_title": "{room}: airing time is over",
+        "check_title": "{room}: check {the_window}",
         "close_title": "{room}: close {the_window}",
         "routine_title": "{room}: time to close {the_window}",
         "co2": "CO2 is at {co2} ppm.",
@@ -37,6 +38,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough": "The air is fresh again. You can close {the_window}.",
         "enough_co2": "CO2 is down to {co2} ppm. You can close {the_window}.",
         "enough_time": "The planned airing time is over. You can close {the_window}.",
+        "enough_cool_unknown": "The temperature is not reported any more, so the advice cannot tell when the room is cool enough. Close {the_window} once it feels cool enough.",
         "close_cooled": "The room has cooled by {cooled} °C. Close {the_window} to keep the warmth in.",
         "close_long": "Aired for {elapsed} minutes while the heating is on. Close {the_window} to keep the warmth in.",
         "close_heat": "It is warmer outside than inside now. Close {the_window} to keep the heat out.",
@@ -74,6 +76,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "recommend_title": "{room}: tijd om te luchten",
         "enough_title": "{room}: genoeg gelucht",
         "time_title": "{room}: de luchttijd is om",
+        "check_title": "{room}: controleer {the_window}",
         "close_title": "{room}: doe {the_window} dicht",
         "routine_title": "{room}: tijd om {the_window} dicht te doen",
         "co2": "CO2 staat op {co2} ppm.",
@@ -98,6 +101,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough": "De lucht is weer fris. Je kunt {the_window} dichtdoen.",
         "enough_co2": "CO2 is gezakt naar {co2} ppm. Je kunt {the_window} dichtdoen.",
         "enough_time": "De geplande luchttijd is voorbij. Je kunt {the_window} dichtdoen.",
+        "enough_cool_unknown": "De temperatuur wordt niet meer doorgegeven, dus het advies weet niet wanneer de kamer koel genoeg is. Doe {the_window} dicht zodra het koel genoeg voelt.",
         "close_cooled": "De kamer is {cooled} °C afgekoeld. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_long": "Al {elapsed} minuten gelucht terwijl de verwarming aan is. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_heat": "Buiten is het nu warmer dan binnen. Doe {the_window} dicht om de warmte buiten te houden.",
@@ -135,6 +139,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "recommend_title": "{room}: Zeit zum Lüften",
         "enough_title": "{room}: genug gelüftet",
         "time_title": "{room}: Lüftungszeit ist um",
+        "check_title": "{room}: {the_window} prüfen",
         "close_title": "{room}: {the_window} schließen",
         "routine_title": "{room}: Zeit, {the_window} zu schließen",
         "co2": "CO2 liegt bei {co2} ppm.",
@@ -159,6 +164,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough": "Die Luft ist wieder frisch. Sie können {the_window} schließen.",
         "enough_co2": "CO2 ist auf {co2} ppm gesunken. Sie können {the_window} schließen.",
         "enough_time": "Die geplante Lüftungszeit ist vorbei. Sie können {the_window} schließen.",
+        "enough_cool_unknown": "Die Temperatur wird nicht mehr gemeldet, daher kann die Empfehlung nicht erkennen, wann der Raum kühl genug ist. Schließen Sie {the_window}, sobald es sich kühl genug anfühlt.",
         "close_cooled": "Der Raum ist um {cooled} °C abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_long": "Seit {elapsed} Minuten gelüftet, während die Heizung läuft. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_heat": "Draußen ist es jetzt wärmer als drinnen. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
@@ -196,6 +202,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "recommend_title": "{room} : il est temps d'aérer",
         "enough_title": "{room} : assez aéré",
         "time_title": "{room} : temps d'aération écoulé",
+        "check_title": "{room} : vérifiez {the_window}",
         "close_title": "{room} : fermez {the_window}",
         "routine_title": "{room} : il est temps de fermer {the_window}",
         "co2": "Le CO2 est à {co2} ppm.",
@@ -220,6 +227,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough": "L'air est de nouveau frais. Vous pouvez fermer {the_window}.",
         "enough_co2": "Le CO2 est descendu à {co2} ppm. Vous pouvez fermer {the_window}.",
         "enough_time": "La durée d'aération prévue est écoulée. Vous pouvez fermer {the_window}.",
+        "enough_cool_unknown": "La température n'est plus transmise, donc le conseil ne peut pas savoir quand la pièce est assez fraîche. Fermez {the_window} dès qu'il fait assez frais.",
         "close_cooled": "La pièce a perdu {cooled} °C. Fermez {the_window} pour garder la chaleur.",
         "close_long": "Aération depuis {elapsed} minutes alors que le chauffage fonctionne. Fermez {the_window} pour garder la chaleur.",
         "close_heat": "Il fait maintenant plus chaud dehors que dedans. Fermez {the_window} pour garder la chaleur dehors.",
@@ -257,6 +265,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "recommend_title": "{room}: hora de ventilar",
         "enough_title": "{room}: ya está ventilado",
         "time_title": "{room}: tiempo de ventilación cumplido",
+        "check_title": "{room}: revisa {the_window}",
         "close_title": "{room}: cierra {the_window}",
         "routine_title": "{room}: hora de cerrar {the_window}",
         "co2": "El CO2 está en {co2} ppm.",
@@ -281,6 +290,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough": "El aire vuelve a estar fresco. Puedes cerrar {the_window}.",
         "enough_co2": "El CO2 ha bajado a {co2} ppm. Puedes cerrar {the_window}.",
         "enough_time": "El tiempo de ventilación previsto ha terminado. Puedes cerrar {the_window}.",
+        "enough_cool_unknown": "La temperatura ya no se recibe, así que el consejo no puede saber cuándo la habitación está lo bastante fresca. Cierra {the_window} cuando la notes lo bastante fresca.",
         "close_cooled": "La habitación se ha enfriado {cooled} °C. Cierra {the_window} para conservar el calor.",
         "close_long": "Llevas {elapsed} minutos ventilando con la calefacción encendida. Cierra {the_window} para conservar el calor.",
         "close_heat": "Ahora hace más calor fuera que dentro. Cierra {the_window} para que no entre el calor.",
@@ -386,6 +396,11 @@ def build_message(
     title = text[f"{kind}_title"].format(room=name, the_window=the_window)
 
     if kind == "enough":
+        if airing.get("cool_unknown"):
+            # Aired to cool down, and the temperature is not reported any
+            # more: nobody knows whether the room is cool, the user decides.
+            title = text["check_title"].format(room=name, the_window=the_window)
+            return title, text["enough_cool_unknown"].format(the_window=the_window)
         if airing.get("unmeasured") or airing.get("timed"):
             # A sensor went quiet, or the outdoor air is unknown so the
             # humidity could not be judged: the clock ended it, nobody knows

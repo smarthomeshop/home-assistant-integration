@@ -531,6 +531,30 @@ def test_a_cooling_airing_is_not_ended_by_fresh_air():
     assert room.result["state"] == "aired_enough"
 
 
+def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
+    evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(5, co2=600.0, temperature=26.0)
+    assert room.result["state"] == "airing"
+    # A missed reading is held for a while: nothing changes yet.
+    room.step(5, co2=550.0, temperature=None)
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["cool_unknown"] is False
+    # Then it is gone, and nothing can tell when the room is cool enough.
+    kinds = room.step(6, co2=500.0, temperature=None)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["cool_unknown"] is True
+    assert room.result["airing"]["cooling"] is True
+    # Said once, as the end of the airing, so a message can go out.
+    assert kinds.count("aired_enough") == 1
+    assert room.step(1) == []
+    # Closing it ends the airing as usual.
+    room.step(1, window_open=False)
+    assert room.result["airing"] is None
+
+
 def test_after_a_cut_short_airing_the_room_warms_up_first():
     room = Room(co2=2000.0, occupied=True, heating=True)
     room.step()

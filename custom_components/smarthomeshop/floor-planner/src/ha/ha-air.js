@@ -24,6 +24,7 @@ const airCopy = {
         briefOpen: 'Kort luchten', keepIt: 'Raam open laten', airingNow: 'Aan het luchten', keepFor: 'Open laten voor {rooms}',
         enoughOwn: 'Genoeg gelucht, raam dichtdoen', enoughOwnMany: 'Genoeg gelucht, ramen dichtdoen', coolOwn: 'Koel genoeg, raam dichtdoen', coolOwnMany: 'Koel genoeg, ramen dichtdoen',
         timeUpOwn: 'Luchttijd is om, raam dichtdoen', timeUpOwnMany: 'Luchttijd is om, ramen dichtdoen', airLater: 'Later luchten', keepShut: 'Dicht laten', warmVia: 'Wacht tot {rooms} weer warm is', warmViaMany: 'Wacht tot {rooms} weer warm zijn',
+        checkOwn: 'Temperatuur onbekend, controleer het raam', checkOwnMany: 'Temperatuur onbekend, controleer de ramen', checkVia: 'Temperatuur onbekend, controleer het raam in {rooms}', checkViaMany: 'Temperatuur onbekend, controleer de ramen in {rooms}', heldCheck: 'Temperatuur hier onbekend, open laten voor {rooms}', check: 'Controleer het raam', checkMany: 'Controleer de ramen', checkIn: 'Controleer het raam in {rooms}', checkInMany: 'Controleer de ramen in {rooms}',
         doorOpen: 'Deur open laten', airIn: 'Over {minutes} min luchten',
         openFor: 'Raam openzetten voor {rooms}, {minutes} min', openForOpen: 'Raam openzetten voor {rooms}', openWindow: 'Raam openzetten',
         openForMany: 'Ramen openzetten voor {rooms}, {minutes} min', openForOpenMany: 'Ramen openzetten voor {rooms}', openWindows: 'Ramen openzetten',
@@ -47,6 +48,7 @@ const airCopy = {
         briefOpen: 'Air briefly', keepIt: 'Keep it open', airingNow: 'Airing', keepFor: 'Keep open for {rooms}',
         enoughOwn: 'Aired enough, close the window', enoughOwnMany: 'Aired enough, close the windows', coolOwn: 'Cool enough, close the window', coolOwnMany: 'Cool enough, close the windows',
         timeUpOwn: 'Airing time is over, close the window', timeUpOwnMany: 'Airing time is over, close the windows', airLater: 'Air later', keepShut: 'Keep closed', warmVia: 'Wait for {rooms} to warm up', warmViaMany: 'Wait for {rooms} to warm up',
+        checkOwn: 'Temperature unknown, check the window', checkOwnMany: 'Temperature unknown, check the windows', checkVia: 'Temperature unknown, check the window in {rooms}', checkViaMany: 'Temperature unknown, check the windows in {rooms}', heldCheck: 'Temperature unknown here, keep open for {rooms}', check: 'Check the window', checkMany: 'Check the windows', checkIn: 'Check the window in {rooms}', checkInMany: 'Check the windows in {rooms}',
         doorOpen: 'Leave the door open', airIn: 'Air in {minutes} min',
         openFor: 'Open the window for {rooms}, {minutes} min', openForOpen: 'Open the window for {rooms}', openWindow: 'Open the window',
         openForMany: 'Open the windows for {rooms}, {minutes} min', openForOpenMany: 'Open the windows for {rooms}', openWindows: 'Open the windows',
@@ -70,6 +72,7 @@ const airCopy = {
         briefOpen: 'Kurz lüften', keepIt: 'Offen lassen', airingNow: 'Wird gelüftet', keepFor: 'Für {rooms} offen lassen',
         enoughOwn: 'Genug gelüftet, Fenster schließen', enoughOwnMany: 'Genug gelüftet, Fenster schließen', coolOwn: 'Kühl genug, Fenster schließen', coolOwnMany: 'Kühl genug, Fenster schließen',
         timeUpOwn: 'Lüftungszeit ist um, Fenster schließen', timeUpOwnMany: 'Lüftungszeit ist um, Fenster schließen', airLater: 'Später lüften', keepShut: 'Geschlossen lassen', warmVia: 'Warten, bis {rooms} wieder warm ist', warmViaMany: 'Warten, bis {rooms} wieder warm sind',
+        checkOwn: 'Temperatur unbekannt, Fenster prüfen', checkOwnMany: 'Temperatur unbekannt, Fenster prüfen', checkVia: 'Temperatur unbekannt, Fenster in {rooms} prüfen', checkViaMany: 'Temperatur unbekannt, Fenster in {rooms} prüfen', heldCheck: 'Temperatur hier unbekannt, für {rooms} offen lassen', check: 'Fenster prüfen', checkMany: 'Fenster prüfen', checkIn: 'Fenster in {rooms} prüfen', checkInMany: 'Fenster in {rooms} prüfen',
         doorOpen: 'Tür offen lassen', airIn: 'In {minutes} Min. lüften',
         openFor: 'Fenster öffnen für {rooms}, {minutes} Min.', openForOpen: 'Fenster öffnen für {rooms}', openWindow: 'Fenster öffnen',
         openForMany: 'Fenster öffnen für {rooms}, {minutes} Min.', openForOpenMany: 'Fenster öffnen für {rooms}', openWindows: 'Fenster öffnen',
@@ -93,6 +96,7 @@ const airCopy = {
         briefOpen: 'Aérez brièvement', keepIt: 'Laissez ouvert', airingNow: 'Aération', keepFor: 'Laissez ouvert pour {rooms}',
         enoughOwn: 'Assez aéré, fermez la fenêtre', enoughOwnMany: 'Assez aéré, fermez les fenêtres', coolOwn: 'Assez frais, fermez la fenêtre', coolOwnMany: 'Assez frais, fermez les fenêtres',
         timeUpOwn: "Temps d'aération écoulé, fermez la fenêtre", timeUpOwnMany: "Temps d'aération écoulé, fermez les fenêtres", airLater: 'Aérez plus tard', keepShut: "N'ouvrez pas", warmVia: 'Attendez que {rooms} se réchauffe', warmViaMany: 'Attendez que {rooms} se réchauffent',
+        checkOwn: 'Température inconnue, vérifiez la fenêtre', checkOwnMany: 'Température inconnue, vérifiez les fenêtres', checkVia: 'Température inconnue, vérifiez la fenêtre dans {rooms}', checkViaMany: 'Température inconnue, vérifiez les fenêtres dans {rooms}', heldCheck: 'Température inconnue ici, laissez ouvert pour {rooms}', check: 'Vérifiez la fenêtre', checkMany: 'Vérifiez les fenêtres', checkIn: 'Vérifiez la fenêtre dans {rooms}', checkInMany: 'Vérifiez les fenêtres dans {rooms}',
         doorOpen: 'Laissez la porte ouverte', airIn: 'Aérez dans {minutes} min',
         openFor: 'Ouvrez la fenêtre pour {rooms}, {minutes} min', openForOpen: 'Ouvrez la fenêtre pour {rooms}', openWindow: 'Ouvrez la fenêtre',
         openForMany: 'Ouvrez les fenêtres pour {rooms}, {minutes} min', openForOpenMany: 'Ouvrez les fenêtres pour {rooms}', openWindows: 'Ouvrez les fenêtres',
@@ -116,6 +120,7 @@ const airCopy = {
         briefOpen: 'Ventila brevemente', keepIt: 'Déjala abierta', airingNow: 'Ventilando', keepFor: 'Déjala abierta para {rooms}',
         enoughOwn: 'Ya está ventilado, cierra la ventana', enoughOwnMany: 'Ya está ventilado, cierra las ventanas', coolOwn: 'Ya está fresco, cierra la ventana', coolOwnMany: 'Ya está fresco, cierra las ventanas',
         timeUpOwn: 'Tiempo de ventilación cumplido, cierra la ventana', timeUpOwnMany: 'Tiempo de ventilación cumplido, cierra las ventanas', airLater: 'Ventila más tarde', keepShut: 'No abras', warmVia: 'Espera a que {rooms} se caliente', warmViaMany: 'Espera a que {rooms} se calienten',
+        checkOwn: 'Temperatura desconocida, revisa la ventana', checkOwnMany: 'Temperatura desconocida, revisa las ventanas', checkVia: 'Temperatura desconocida, revisa la ventana en {rooms}', checkViaMany: 'Temperatura desconocida, revisa las ventanas en {rooms}', heldCheck: 'Temperatura desconocida aquí, déjala abierta para {rooms}', check: 'Revisa la ventana', checkMany: 'Revisa las ventanas', checkIn: 'Revisa la ventana en {rooms}', checkInMany: 'Revisa las ventanas en {rooms}',
         doorOpen: 'Deja la puerta abierta', airIn: 'Ventila en {minutes} min',
         openFor: 'Abre la ventana para {rooms}, {minutes} min', openForOpen: 'Abre la ventana para {rooms}', openWindow: 'Abre la ventana',
         openForMany: 'Abre las ventanas para {rooms}, {minutes} min', openForOpenMany: 'Abre las ventanas para {rooms}', openWindows: 'Abre las ventanas',
@@ -157,8 +162,9 @@ const shortOf = {
     noWindow: 'doorOpen',
     openFor: 'openForOpen', openForOpen: 'openWindow', openForMany: 'openForOpenMany', openForOpenMany: 'openWindows',
     enoughOwn: 'close', coolOwn: 'close', timeUpOwn: 'close', enoughOwnMany: 'closeMany', coolOwnMany: 'closeMany', timeUpOwnMany: 'closeMany',
-    held: 'keepFor', heldTime: 'keepFor', heldCool: 'keepFor', heldHumid: 'keepFor',
+    held: 'keepFor', heldTime: 'keepFor', heldCool: 'keepFor', heldHumid: 'keepFor', heldCheck: 'keepFor',
     humid: 'close', humidMany: 'closeMany',
+    checkOwn: 'check', checkOwnMany: 'checkMany', checkVia: 'checkIn', checkViaMany: 'checkInMany',
     enoughVia: 'closeVia', timeToCloseVia: 'closeVia', timeUpVia: 'closeVia', coolVia: 'closeVia', humidVia: 'closeVia',
     enoughViaMany: 'closeViaMany', timeToCloseViaMany: 'closeViaMany', timeUpViaMany: 'closeViaMany', coolViaMany: 'closeViaMany', humidViaMany: 'closeViaMany',
 };
@@ -170,7 +176,8 @@ const shortOf = {
 const tinyOf = {
     openFor: 'openWindow', openForMany: 'openWindows',
     via: 'airOpen', viaOpen: 'airOpen', laterVia: 'airLater',
-    held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt',
+    held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt', heldCheck: 'keepIt',
+    checkVia: 'check', checkViaMany: 'checkMany',
     closeVia: 'timeToClose', enoughVia: 'timeToClose', timeToCloseVia: 'timeToClose', timeUpVia: 'timeToClose', coolVia: 'timeToClose', humidVia: 'timeToClose',
     closeViaMany: 'timeToClose', enoughViaMany: 'timeToClose', timeToCloseViaMany: 'timeToClose', timeUpViaMany: 'timeToClose', coolViaMany: 'timeToClose', humidViaMany: 'timeToClose',
 };
@@ -240,7 +247,7 @@ function roomNote(advice, plan, text, now, list) {
             // Only what is known about this room: by the clock, as dry as it
             // gets, cool, or fresh.
             if (airing?.waiting_for?.length) {
-                const held = airing.unmeasured || airing.timed ? 'heldTime' : airing.humid ? 'heldHumid' : airing.cooling ? 'heldCool' : 'held';
+                const held = airing.cool_unknown ? 'heldCheck' : airing.unmeasured || airing.timed ? 'heldTime' : airing.humid ? 'heldHumid' : airing.cooling ? 'heldCool' : 'held';
                 return note(held, 'active', { rooms: list(airing.waiting_for) });
             }
             if (airing?.extended) return note('more', 'active');
@@ -252,6 +259,8 @@ function roomNote(advice, plan, text, now, list) {
             // The clock ended it, so nothing says the air is fresh: a sensor
             // went quiet, or the outdoor humidity is unknown.
             // With a window of its own, the note says to close it as well.
+            // Cooling without a temperature: nothing says it is cool, check it.
+            if (airing?.cool_unknown) return closeNote(many ? 'checkOwnMany' : 'checkOwn', 'checkVia', 'warn');
             if (airing?.unmeasured || airing?.timed) return closeNote(many ? 'timeUpOwnMany' : 'timeUpOwn', 'timeUpVia', 'info');
             // Aired to cool down: the room is cool, which says more than fresh.
             if (airing?.cooling) return closeNote(many ? 'coolOwnMany' : 'coolOwn', 'coolVia', 'good');

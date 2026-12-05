@@ -214,7 +214,8 @@
           "air_when_cooler": "Ventila cuando haga más fresco fuera",
           "window_needed": "Ventana necesaria",
           "time_to_close": "Hora de cerrar",
-          "paused": "En pausa"
+          "paused": "En pausa",
+          "check_window": "Revisa la ventana"
         }
       },
       "air_need": {

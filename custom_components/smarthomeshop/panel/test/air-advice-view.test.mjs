@@ -496,6 +496,21 @@ test('an airing ended by the clock is not called aired enough', () => {
   assert.deepEqual(airReplacedLabel(52, true), ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent: 52 }]);
 });
 
+test('cooling whose temperature went quiet asks to check the window', () => {
+  // Nothing tells any more when the room is cool enough: no "cool enough".
+  const quiet = advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, open_ended: true, cool_unknown: true } });
+  assert.deepEqual(airBadge(quiet, NOW), { label: 'Check the window', tone: 'warn' });
+  assert.equal(airHeadline(quiet, window)[0], 'The temperature is not reported any more, so it is not known when the room is cool enough. Close the window once it feels cool enough.');
+  const through = { has_window: false, via_names: ['Hall'], route_windows: 2, route_doors: 1 };
+  assert.deepEqual(airHeadline(quiet, through), ['The temperature is not reported any more, so it is not known when the room is cool enough. Close the windows in {rooms} once it feels cool enough.', { rooms: ['Hall'] }]);
+  // Still airing for fresh air: the other readings decide, and it says so.
+  const fresh = advice({ state: 'airing', airing: { elapsed_minutes: 12, cooling: true, cool_unknown: true } });
+  assert.deepEqual(airHeadline(fresh, window), ['Window open for {elapsed} minutes. The temperature is not reported any more, so the other readings decide when it is done.', { elapsed: 12 }]);
+  // Held for another room: what is known here is that nothing is known.
+  const held = advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, cool_unknown: true, waiting_for: ['Bathroom'] } });
+  assert.deepEqual(airHeadline(held, window), ['The temperature here is not reported any more. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
+});
+
 test('a room keeps a shared window open for the room that still needs it', () => {
   const held = advice({ state: 'airing', airing: { elapsed_minutes: 6, planned_minutes: 4, waiting_for: ['Bathroom'] } });
   assert.deepEqual(airHeadline(held, window), ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);

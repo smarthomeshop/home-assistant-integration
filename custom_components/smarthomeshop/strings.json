@@ -214,7 +214,8 @@
           "air_when_cooler": "Air when cooler outside",
           "window_needed": "Window needed",
           "time_to_close": "Time to close",
-          "paused": "Paused"
+          "paused": "Paused",
+          "check_window": "Check the window"
         }
       },
       "air_need": {

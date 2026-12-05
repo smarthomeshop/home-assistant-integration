@@ -37,6 +37,10 @@ def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():
     assert _advice_value({"state": "aired_enough", "airing": {"unmeasured": True}}) == "airing_time_over"
     assert _advice_value({"state": "unknown"}) is None
     assert "airing_time_over" in ADVICE_OPTIONS
+    # Cooling whose temperature went quiet: nothing says it is cool.
+    quiet = {"state": "aired_enough", "airing": {"cooling": True, "unmeasured": True, "cool_unknown": True}}
+    assert _advice_value(quiet) == "check_window"
+    assert "check_window" in ADVICE_OPTIONS
 
 
 def test_every_advice_state_has_a_name_and_an_icon():

@@ -214,7 +214,8 @@
           "air_when_cooler": "Luchten zodra het buiten koeler is",
           "window_needed": "Raam nodig",
           "time_to_close": "Tijd om dicht te doen",
-          "paused": "Gepauzeerd"
+          "paused": "Gepauzeerd",
+          "check_window": "Controleer het raam"
         }
       },
       "air_need": {

@@ -214,7 +214,8 @@
           "air_when_cooler": "Lüften, wenn es draußen kühler ist",
           "window_needed": "Fenster nötig",
           "time_to_close": "Zeit zum Schließen",
-          "paused": "Pausiert"
+          "paused": "Pausiert",
+          "check_window": "Fenster prüfen"
         }
       },
       "air_need": {

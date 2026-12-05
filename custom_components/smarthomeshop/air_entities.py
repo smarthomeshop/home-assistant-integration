@@ -42,7 +42,8 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # "window_needed": fine itself, but a request needs its window for the rooms
 # aired through it. "time_to_close": the window closes as planned, at the
 # time or limit of the airing, or once the outdoor air no longer dries the
-# room. "paused": a request held back by paused reminders.
+# room. "paused": a request held back by paused reminders. "check_window":
+# an airing to cool down whose temperature is not reported any more.
 # Shown as states of their own, so the entity says what the panel says.
 ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "airing_time_over",
@@ -51,6 +52,7 @@ ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "window_needed",
     "time_to_close",
     "paused",
+    "check_window",
 ]
 # Closing for these reasons is routine; a room that cooled down too far, or
 # that was open far too long, is asked to close in so many words.
@@ -92,6 +94,9 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     if state == "close_window" and advice.get("close_reason") in ROUTINE_CLOSE:
         return "time_to_close"
     airing = advice.get("airing") or {}
+    if state == "aired_enough" and airing.get("cool_unknown"):
+        # Cooling, and nothing tells any more when the room is cool enough.
+        return "check_window"
     if state == "aired_enough" and (airing.get("unmeasured") or airing.get("timed")):
         return "airing_time_over"
     if state == "aired_enough" and airing.get("cooling"):

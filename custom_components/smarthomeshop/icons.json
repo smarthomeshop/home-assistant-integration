@@ -18,7 +18,8 @@
           "air_when_cooler": "mdi:thermometer-chevron-down",
           "window_needed": "mdi:window-open-variant",
           "time_to_close": "mdi:window-closed",
-          "paused": "mdi:bell-sleep-outline"
+          "paused": "mdi:bell-sleep-outline",
+          "check_window": "mdi:thermometer-off"
         }
       },
       "air_need": {

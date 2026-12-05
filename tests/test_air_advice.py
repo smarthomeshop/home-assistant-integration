@@ -451,7 +451,28 @@ def test_an_airing_nothing_can_judge_is_open_ended():
     warm = Conditions(temperature=27, humidity=50, outdoor_temperature=18)
     quiet = Conditions(humidity=50, outdoor_temperature=18)
     assert airing_progress(10, None, warm, warm, cooling=True)["open_ended"] is False
-    assert airing_progress(10, None, warm, quiet, cooling=True)["open_ended"] is True
+    assert airing_progress(10, None, warm, warm, cooling=True)["cool_unknown"] is False
+    lost = airing_progress(10, None, warm, quiet, cooling=True)
+    assert lost["open_ended"] is True
+    # It does not stay open without an end: the advice is done as far as it
+    # can tell, and asks to check the window, without calling it cool.
+    assert lost["state"] == "aired_enough"
+    assert lost["cool_unknown"] is True
+    assert lost["unmeasured"] is True
+    # With a planned time, that time still decides.
+    timed = airing_progress(10, 20, warm, quiet, cooling=True)
+    assert timed["state"] == "airing"
+    assert timed["cool_unknown"] is False
+    assert airing_progress(20, 20, warm, quiet, cooling=True)["state"] == "aired_enough"
+    # A request that also asked for fresh air: the CO2 still decides, and
+    # the card says the temperature is gone.
+    stuffy = Conditions(temperature=27, humidity=50, co2=1400, outdoor_temperature=18)
+    still = Conditions(humidity=50, co2=1200, outdoor_temperature=18)
+    progress = airing_progress(
+        10, None, stuffy, still, cooling=True, time_constant=8, targets={"co2": 800}
+    )
+    assert progress["state"] == "airing"
+    assert progress["cool_unknown"] is True
 
 
 def test_an_airing_is_enough_when_its_time_is_up():
@@ -609,12 +630,14 @@ def test_a_cooling_airing_ends_on_the_temperature_not_on_co2():
     cool = Conditions(temperature=23.9, co2=650, outdoor_temperature=19)
     progress = airing_progress(20, None, start, cool, settings, 5.0, cooling=True)
     assert progress["state"] == "aired_enough"
-    # Without its thermometer it is never called done.
+    # Without its thermometer it is never called cool: the advice is done as
+    # far as it can tell, and asks to check the window.
     progress = airing_progress(
         20, None, start, Conditions(co2=500, outdoor_temperature=19), settings, 5.0, cooling=True
     )
-    assert progress["state"] == "airing"
+    assert progress["state"] == "aired_enough"
     assert progress["unmeasured"] is True
+    assert progress["cool_unknown"] is True
 
 
 def test_the_next_airing_with_unknown_outdoor_humidity_is_careful():
@@ -788,6 +811,14 @@ def test_a_request_keeps_asking_only_for_what_it_asked_for():
     # Still an airing for fresh air: the same time and target, no open end.
     assert kept.minutes == first.minutes is not None
     assert kept.targets["co2"] == first.targets["co2"]
+    # Held at 1150 ppm while the warmth scores higher but does not ask: the
+    # request is still about CO2.
+    held = evaluate(
+        replace(warm, temperature=25.9, co2=1150), BEDROOM, was_recommended=True, held=["co2"]
+    )
+    assert held.scores["cooling"] > held.scores["co2"]
+    assert held.asking == ["co2"]
+    assert held.reason == "co2"
     # CO2 went down without an airing: damp that never asked ends it.
     damp = Conditions(temperature=20, humidity=65, co2=1000, outdoor_temperature=15, outdoor_humidity=50)
     assert evaluate(damp, BEDROOM, was_recommended=True, held=["co2"]).recommended is False

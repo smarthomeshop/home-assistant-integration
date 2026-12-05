@@ -27,6 +27,8 @@ export interface AirAiring {
   humid?: boolean;
   /** Aired to cool the room: it ends on the temperature, not on fresh air. */
   cooling?: boolean;
+  /** Aired to cool the room, and the temperature is not reported any more. */
+  cool_unknown?: boolean;
   /** Advised briefly, and why: the planned time ends it. */
   brief?: 'humid' | 'hot' | 'dry' | null;
   /** What kept the time short: "temperature" or "maximum". */
@@ -236,6 +238,8 @@ export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute 
     case 'airing':
       return { label: 'Airing', tone: 'active' };
     case 'aired_enough':
+      // Cooling without a temperature: nothing says whether it is cool yet.
+      if (advice.airing?.cool_unknown) return { label: 'Check the window', tone: 'warn' };
       // The clock ended it, so nothing says the air is fresh: a sensor went
       // quiet, or the outdoor humidity is unknown.
       if (advice.airing?.unmeasured || advice.airing?.timed) return { label: 'Airing time is over', tone: 'info' };
@@ -299,6 +303,10 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
   cool: {
     one: ['The room is cool enough. You can close the window.', 'The room is cool enough. You can close the window in {rooms}.'],
     many: ['The room is cool enough. You can close the windows.', 'The room is cool enough. You can close the windows in {rooms}.'],
+  },
+  cool_unknown: {
+    one: ['The temperature is not reported any more, so it is not known when the room is cool enough. Close the window once it feels cool enough.', 'The temperature is not reported any more, so it is not known when the room is cool enough. Close the window in {rooms} once it feels cool enough.'],
+    many: ['The temperature is not reported any more, so it is not known when the room is cool enough. Close the windows once it feels cool enough.', 'The temperature is not reported any more, so it is not known when the room is cool enough. Close the windows in {rooms} once it feels cool enough.'],
   },
   cooled: {
     one: ['The room has cooled down. Close the window to keep the warmth in.', 'The room has cooled down. Close the window in {rooms} to keep the warmth in.'],
@@ -370,10 +378,18 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
     const rooms = airing.waiting_for;
     // Only what is known about this room: by the clock, as dry as it gets,
     // cool, or fresh.
+    if (airing.cool_unknown) return ['The temperature here is not reported any more. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cooling) return ['This room is cool enough. Keep the window open a little longer for {rooms}.', { rooms }];
     return ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms }];
+  }
+  // Cooling, and the temperature went quiet while the air is not fresh yet:
+  // the other readings decide, and the card says so.
+  if (airing.cool_unknown) {
+    return elapsed === 1
+      ? ['Window open for 1 minute. The temperature is not reported any more, so the other readings decide when it is done.']
+      : ['Window open for {elapsed} minutes. The temperature is not reported any more, so the other readings decide when it is done.', { elapsed }];
   }
   if (airing.extended) {
     const remaining = airing.remaining_minutes;
@@ -451,6 +467,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'airing':
       return advice.airing ? airingHeadline(advice.airing) : ['The window is open.'];
     case 'aired_enough':
+      if (advice.airing?.cool_unknown) return closing('cool_unknown', windows, via);
       if (advice.airing?.unmeasured || advice.airing?.timed) return closing('unmeasured', windows, via);
       return closing(advice.airing?.cooling ? 'cool' : 'enough', windows, via);
     case 'warming_up': {

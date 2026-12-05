@@ -469,6 +469,9 @@ def evaluate(
         reason for reason, score in helped.items() if score >= levels.get(reason, ACTION_NEED)
     )
     if advice.asking:
+        # The reason said is one that asks: a held CO2 request in a warm room
+        # stays about CO2, also when the warmth scores a little higher.
+        advice.reason = max(advice.asking, key=lambda reason: (helped[reason], reason == "co2"))
         advice.recommended = True
         advice.minutes, advice.limited_by = _duration(
             conditions, model, settings, advice, helped, levels
@@ -691,7 +694,9 @@ def airing_progress(
     runs past its planned time because the air is not fresh yet, whether
     a sensor the airing counted on stopped reporting (then the planned time
     decides, without calling the air fresh), and whether nothing at all can
-    tell when it is done (`open_ended`).
+    tell when it is done (`open_ended`). An airing to cool down whose
+    temperature is not reported any more is done as far as the advice can
+    tell (`cool_unknown`): the window is for the user to check.
 
     The measurements decide when an airing has done its work. The clock only
     decides for what no sensor can check, and for the limits: in the heating
@@ -785,6 +790,10 @@ def airing_progress(
             )
     elif humidity_target is not None:
         unmeasured = True
+    # Aired to cool down without a time, and the temperature is not reported
+    # any more (past the minutes a missed reading is held): nothing can tell
+    # when the room is cool enough, so the advice says to check the window.
+    cool_unknown = cooling and now.temperature is None and planned_minutes is None
     if cooling:
         if now.temperature is not None:
             checks.append((now.temperature <= settings.cooling_from, None))
@@ -795,7 +804,7 @@ def airing_progress(
     if unmeasured:
         # Without its reading a target can only be judged by the planned time,
         # and never before it: no airing ends early on a sensor that went away.
-        checks.append((time_done, None))
+        checks.append((time_done or cool_unknown, None))
     # Nothing left to wait for when the room no longer dries.
     enough = all(reached for reached, _ in checks) if checks else (humid or time_done)
     extended = time_done and not enough
@@ -858,6 +867,8 @@ def airing_progress(
         # also when the one reading it counted on stopped reporting.
         "open_ended": planned_minutes is None
         and (not checks or (unmeasured and len(checks) == 1)),
+        # Cooling, and its temperature is not reported any more: check the window.
+        "cool_unknown": cool_unknown and not close_reason,
         # A reading of the room itself judges the airing, not only the clock.
         "judged": sensed,
     }

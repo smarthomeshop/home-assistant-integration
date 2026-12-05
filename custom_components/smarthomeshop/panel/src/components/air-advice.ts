@@ -134,6 +134,7 @@ const WAITING_FOR: Record<string, string> = {
   aired: 'Recording the airing from the card of {room}...',
   pause: 'Pausing reminders from the card of {room}...',
   resume: 'Turning reminders on again from the card of {room}...',
+  own: 'Turning reminders on again for {room}...',
 };
 
 /** The locale numbers are written in, by the number format of the user's profile. */
@@ -349,9 +350,9 @@ export class AirAdviceSection extends LitElement {
     .chip-toggle .more { --mdc-icon-size: 14px; margin-right: -3px; }
     .forget-error { margin: 8px 0 0; }
     .btn ha-icon { --mdc-icon-size: 15px; }
-    .snooze-row { display: grid; gap: 6px; margin-top: auto; font-size: 12px; color: var(--secondary-text-color); }
+    .snooze-row { display: grid; gap: 6px; margin-top: auto; font-size: 12px; color: var(--secondary-text-color); container-type: inline-size; }
     .snooze-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .snooze-row { container-type: inline-size; }
+    .snooze-head .link[aria-disabled="true"] { opacity: 0.5; cursor: default; }
     .snooze-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
     .snooze-choices .btn { justify-content: center; gap: 4px; padding: 6px 4px; text-align: center; }
     .snooze-choices .spinner { width: 10px; height: 10px; }
@@ -405,6 +406,13 @@ export class AirAdviceSection extends LitElement {
       border-radius: var(--ha-border-radius-sm, 4px) var(--ha-border-radius-sm, 4px) 0 0;
       background: var(--ha-color-form-background, var(--input-fill-color, var(--secondary-background-color)));
       color: var(--primary-text-color); font: inherit; font-size: 16px;
+    }
+    /* Its own arrow, set in from the edge as on the entity pickers. */
+    .field select {
+      appearance: none; -webkit-appearance: none; padding-right: 44px;
+      background-image: linear-gradient(45deg, transparent 50%, var(--secondary-text-color) 50%), linear-gradient(135deg, var(--secondary-text-color) 50%, transparent 50%);
+      background-position: right 22px center, right 17px center;
+      background-size: 5px 5px; background-repeat: no-repeat;
     }
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
@@ -1405,11 +1413,12 @@ export class AirAdviceSection extends LitElement {
         <div class="snooze-row" role="group" aria-labelledby="air-pause-${id} ${heading}" aria-describedby=${others.length ? scope : nothing} @keydown=${(event: KeyboardEvent) => {
           if (event.key !== 'Escape') return;
           event.preventDefault();
-          this._closeSnooze(id);
+          // A pause on its way cannot be called back: the row stays until it is done.
+          if (!busy) this._closeSnooze(id);
         }}>
           <div class="snooze-head">
             <span id="air-pause-${id}">${this._t('Pause reminders for')}</span>
-            <button class="link" type="button" @click=${() => this._closeSnooze(id)}>${this._t('Cancel')}</button>
+            <button class="link" type="button" aria-disabled=${wait} @click=${() => !busy && this._closeSnooze(id)}>${this._t('Cancel')}</button>
           </div>
           ${others.length ? line('These buttons also count for {rooms}.', { rooms }) : nothing}
           <div class="snooze-choices" aria-busy=${busy ? 'true' : 'false'}>

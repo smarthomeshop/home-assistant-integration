@@ -669,6 +669,8 @@ def step_room(
                 and shown_state == "aired_enough"
             ),
             "open_ended": progress["open_ended"],
+            # Cooling, and the temperature is not reported any more.
+            "cool_unknown": progress["cool_unknown"],
             # Aired to cool the room: "cool enough" is about this, not about
             # which need was highest when it started.
             "cooling": bool(session.get("cooling")),
