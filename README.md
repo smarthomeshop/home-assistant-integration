@@ -364,7 +364,8 @@ The details:
     not ask, administrators get a line that says why the button is there. A
     drop in its readings (a door that was opened, for example) or a contact on
     its door is not taken for an airing, as there is no window to close
-    afterwards: only **Mark as aired** counts, and its settings say so.
+    afterwards: only **Mark as aired** counts, also while that door is open,
+    and its settings say so.
   - **Sharing a window.** Rooms aired through the same window agree on it: one
     room does not say close while the other still needs fresh air, and a
     reason to close that is about the window itself (the room got too cold or
@@ -393,9 +394,11 @@ The details:
   changing: that jump is not taken for an airing, nor for CO2 or moisture
   building up, and during an airing the readings are not compared with those
   from before. The last comparable reading stands in, then the estimate, as
-  for a sensor gone quiet: an airing noticed without a window contact ends on
-  the readings from before, once those have been missing for ten minutes. That
-  part of the airing is not learned from.
+  for a sensor gone quiet. An airing noticed without a window contact then
+  goes by the readings that are left; when none is left, as when the room's
+  only sensor stops or one of its two sensors that measure everything drops
+  out, it ends ten minutes after the last reading, where the readings bottomed
+  out. That part of the airing is not learned from.
 - **Steady advice.** Once a room asks for air it keeps asking for the same
   reason until that is clearly better, so a reading that hovers around the
   limit does not ask again and again: CO2 until it is a little below its
@@ -460,7 +463,9 @@ Who gets them, and when:
   covers the **Cool enough**, **Airing time is over** and **Check the window**
   messages, and **Close the window** also covers **Time to close the window**;
   the settings say so too. A room does not ask again within the time you set,
-  and a room without a way to air it gets no message to open a window.
+  unless another room starts to need the same window: the message is then
+  updated at once to name it. A room without a way to air it gets no message
+  to open a window.
 - **Quiet hours** keep the night silent (set both times the same to get
   messages at any hour): an **Aired enough**, **Time to close the window** or
   **Close the window** message that falls in them is sent when they end, if it

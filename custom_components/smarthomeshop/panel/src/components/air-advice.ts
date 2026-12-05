@@ -224,7 +224,8 @@ export class AirAdviceSection extends LitElement {
   private _discardFrom: HTMLElement | null = null;
   private _timer?: number;
   private _unsupported = false;
-  private _loading = false;
+  /** Asking for the advice right now: Try again shows it is busy. */
+  @state() private _loading = false;
 
   static styles = css`
     :host { display: block; --shs-primary: #4361ee; }
@@ -1353,7 +1354,7 @@ export class AirAdviceSection extends LitElement {
           <div class="note stale" role="alert">
             <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
             <span>${this._error}</span>
-            <button class="btn" type="button" ?disabled=${this._loading} @click=${() => this._load()}>${this._t('Try again')}</button>
+            <button class="btn" type="button" aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load()}>${this._loading ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Try again')}</button>
           </div>
         </section>
       ` : nothing;
@@ -1551,7 +1552,7 @@ export class AirAdviceSection extends LitElement {
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${airing.sensors_changed?.includes('temperature')
-          ? this._t('A temperature sensor of this room stopped or came back during this airing, so its readings are not compared with the start.')
+          ? this._t('One of this room\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')
           : this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
           : noWarmth ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${admin
             ? this._t('No temperature comes from the SmartHomeShop sensors of this room, so its humidity is not judged. Check them in Home Assistant.')
@@ -2001,7 +2002,7 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>
                   <input id="air-cooldown" type="number" min="15" max="720" step="15" aria-describedby="air-cooldown-help" .value=${String(home.notify.cooldown_minutes)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, cooldown_minutes: number(event, home.notify.cooldown_minutes) } })}>
-                  <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })}</small>
+                  <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })} ${this._t('A reminder can come sooner when another room starts to need the same window.')}</small>
                 </div>
                 ${failedPhones.length && !this._testResult ? html`
                   <p class="status warn failed-phones" tabindex="-1"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })} ${this._t('Send a test message to check.')}${home.notify.targets === 'services' ? html` ${this._t('If a phone keeps failing, untick it under Chosen phones.')}` : nothing}</span></p>
@@ -2187,7 +2188,7 @@ export class AirAdviceSection extends LitElement {
               <option value="none" ?selected=${contactMode === 'none'}>${this._t(windowless ? 'No contacts of its own' : 'No contacts')}</option>
             </select>
             <small class="help" id="air-contacts-${id}-help">
-              ${contactMode === 'auto' ? html`<span class="line">${areaNames.length
+              ${contactMode === 'auto' && !(noWay && areaNames.length) ? html`<span class="line">${areaNames.length
                 ? html`${this._t('Used now')}${this._colon()}<span data-i18n-ignore>${areaNames.join(', ')}</span>`
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
               ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}${this._colon()}<span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}

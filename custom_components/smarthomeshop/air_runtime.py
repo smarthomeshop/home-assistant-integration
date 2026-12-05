@@ -671,6 +671,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                         for entity_id in windows.get(other_id, [])
                         if entity_id not in contacts
                     )
+            if route.missing:
+                # Without a window or a room to air it through, a contact (on
+                # a door, say) is no window to watch, finish or close: only
+                # Mark as aired counts, also while that door is open.
+                contacts = []
             tracked.update(contacts)
 
             snapshot = snapshots.get(room_id) or {}
@@ -706,10 +711,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 humidity=measured("humidity"),
                 co2=measured("co2"),
                 occupied=occupied if isinstance(occupied, bool) else None,
-                # Without a window or a room to air it through, a contact (on
-                # a door, say) or a drop in the readings (a door opened) is
-                # no airing to finish or close: only Mark as aired counts.
-                window_open=None if route.missing else window_state(self.hass, contacts),
+                window_open=window_state(self.hass, contacts),
                 outdoor=outdoor,
                 heating=heating,
                 limits=advice_limits(settings, room_id),
@@ -722,6 +724,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 plan=self._plans.get(room_id),
                 earlier_plans=self._plan_history.get(room_id),
                 sources={metric: sensors(metric) for metric in ("temperature", "humidity", "co2")},
+                # Nor is a drop in the readings (a door opened) an airing there.
                 detect=not route.missing,
             )
             self._runtime[room_id] = state

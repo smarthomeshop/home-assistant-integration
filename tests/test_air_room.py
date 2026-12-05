@@ -947,6 +947,43 @@ def test_an_airing_is_not_judged_across_a_change_of_its_sensors():
     assert room.result["co2_estimated"] is False
 
 
+@pytest.mark.parametrize("how", ["changed", "stopped"])
+def test_an_airing_noticed_from_the_readings_ends_when_none_of_them_is_left(how):
+    # No window contact: the CO2 falling shows the airing.
+    both = {"co2": ["a", "b"], "temperature": ["a", "b"], "humidity": ["a", "b"]}
+    room = Room(co2=1300.0, occupied=True, window_open=None, sources=both)
+    for _ in range(5):
+        room.step()
+    for co2 in (1250.0, 1150.0, 1050.0):
+        room.step(co2=co2)
+    assert "airing_started" in room.kinds()
+    for co2 in (1000.0, 960.0, 920.0, 890.0, 860.0, 830.0, 800.0, 780.0, 760.0):
+        room.step(co2=co2)
+    if how == "changed":
+        # One of two multi-sensors drops out: CO2, temperature and humidity
+        # all change sensors at once, so none is compared with the start.
+        one = {"co2": ["b"], "temperature": ["b"], "humidity": ["b"]}
+        assert room.step(co2=600.0, temperature=21.0, humidity=45.0, sources=one) == []
+    else:
+        # The room's only sensor goes offline.
+        none = {"co2": [], "temperature": [], "humidity": []}
+        assert room.step(co2=None, temperature=None, humidity=None, sources=none) == []
+    assert room.result["state"] == "airing"
+    # Ten minutes without a reading that can show the window shut: the
+    # airing ends, on the readings from before, not an hour later.
+    for _ in range(9):
+        assert room.step() == []
+    assert room.result["state"] == "airing"
+    room.step()
+    room.step()
+    finished = [event for event in room.events if event["type"] == "airing_finished"]
+    assert len(finished) == 1
+    assert finished[0]["counted"] is True
+    # It ended where the CO2 was last seen falling, not when it was given up.
+    assert finished[0]["aired_minutes"] <= 13
+    assert room.state["session"] is None
+
+
 def test_an_airing_noticed_from_the_readings_is_not_ended_by_a_change_of_sensors():
     # No window contact: the CO2 falling shows the airing. The temperature
     # stays level, as on a mild day.

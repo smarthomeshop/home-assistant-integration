@@ -324,7 +324,7 @@ def test_aired_enough_after_cooling_says_the_room_is_cool():
     )
     assert title == "Bedroom: check the window"
     assert message == (
-        "The temperature is not reported any more. Close the window once the room feels cool enough."
+        "The temperature is unknown now. Close the window once the room feels cool enough."
     )
     title, message = build_message(
         "enough", _room(airing={"unmeasured": True, "cooling": True, "cool_unknown": True}), "nl"

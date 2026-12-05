@@ -579,15 +579,15 @@ test('cooling whose temperature went quiet asks to check the window', () => {
   // Nothing tells any more when the room is cool enough: no "cool enough".
   const quiet = advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, open_ended: true, cool_unknown: true } });
   assert.deepEqual(airBadge(quiet, NOW), { label: 'Check the window', tone: 'warn' });
-  assert.equal(airHeadline(quiet, window)[0], 'The temperature is not reported any more. Close the window once the room feels cool enough.');
+  assert.equal(airHeadline(quiet, window)[0], 'The temperature is unknown now. Close the window once the room feels cool enough.');
   const through = { has_window: false, via_names: ['Hall'], route_windows: 2, route_doors: 1 };
-  assert.deepEqual(airHeadline(quiet, through), ['The temperature is not reported any more. Close the windows in {rooms} once this room feels cool enough.', { rooms: ['Hall'] }]);
+  assert.deepEqual(airHeadline(quiet, through), ['The temperature is unknown now. Close the windows in {rooms} once this room feels cool enough.', { rooms: ['Hall'] }]);
   // Stuffy when the window opened: the CO2 decides, and it says so.
   const fresh = advice({ state: 'airing', airing: { elapsed_minutes: 12, cooling: true, cool_unknown: true } });
-  assert.deepEqual(airHeadline(fresh, window), ['Window open for {elapsed} minutes. The temperature is not reported any more, so the CO2 decides when it is done.', { elapsed: 12 }]);
+  assert.deepEqual(airHeadline(fresh, window), ['Window open for {elapsed} minutes. The temperature is unknown now, so the CO2 decides when it is done.', { elapsed: 12 }]);
   // Held for another room: what is known here is that nothing is known.
   const held = advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, cool_unknown: true, waiting_for: ['Bathroom'] } });
-  assert.deepEqual(airHeadline(held, window), ['The temperature here is not reported any more. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
+  assert.deepEqual(airHeadline(held, window), ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
 });
 
 test('a room keeps a shared window open for the room that still needs it', () => {
@@ -922,6 +922,14 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes(`this._t('Until this room has a window or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')`));
   // A cooling airing whose temperature sensors changed says so to an administrator.
   assert.ok(source.includes("${airing.sensors_changed?.includes('temperature')"));
+  assert.ok(source.includes(`this._t('One of this room\\'s temperature sensors stopped or started reporting during this airing, so the temperature is left out until the airing ends.')`));
+  // Its contacts are not used there, so they are not listed as used.
+  assert.ok(source.includes("${contactMode === 'auto' && !(noWay && areaNames.length) ? html`"));
+  // Try again shows it is busy and keeps the focus.
+  assert.ok(source.includes('@state() private _loading = false;'));
+  assert.ok(source.includes("aria-disabled=${this._loading ? 'true' : 'false'} @click=${() => !this._loading && this._load()}>${this._loading ? html`<span class=\"spinner\" aria-hidden=\"true\"></span>` : nothing}${this._t('Try again')}"));
+  // The reminder interval says when a reminder comes sooner.
+  assert.ok(source.includes("${this._t('A reminder can come sooner when another room starts to need the same window.')}"));
   // Back to the settings button when the reload takes Check the phones away.
   assert.ok(source.includes("if (!this._dialog && this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-settings]')?.focus();"));
   assert.ok(source.includes('const routeHint = airRouteHint(advice, room.plan, admin, !nothingToChoose);'));

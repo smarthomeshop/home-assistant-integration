@@ -159,7 +159,16 @@ def airing_stopped(
         return temperature[-1][1] - coldest >= 0.3 or (
             temperature[0][1] - temperature[-1][1] < 0.1 and elapsed_minutes >= 10
         )
-    return False
+    # Neither the CO2 nor the temperature has been read for a while: the
+    # sensors stopped, or changed and are not compared with the start.
+    # Nothing can show the window shut any more, so the airing ends, on the
+    # readings from before (airing_end).
+    seen = [
+        sample["minute"]
+        for sample in samples
+        if sample.get("co2") is not None or sample.get("temperature") is not None
+    ]
+    return not seen or recent[-1]["minute"] - seen[-1] > CO2_GAP_MINUTES + 1e-6
 
 
 def airing_end(

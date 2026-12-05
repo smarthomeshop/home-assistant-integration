@@ -1059,6 +1059,11 @@ def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatc
     assert data["cellar"]["airing"] is None
     assert coordinator._runtime["cellar"]["session"] is None
     assert coordinator.hass.calls == []
+    # Its door contact is no window to wait for: Mark as aired counts, also
+    # with that door still open, as the card and its settings say.
+    assert data["cellar"]["window_entities"] == []
+    assert asyncio.run(coordinator.async_mark_aired(["cellar"])) == ["cellar"]
+    assert coordinator._runtime["cellar"]["airings_today"] == 1
 
 
 def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
