@@ -11,9 +11,11 @@ the people who are at home.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 import math
 from typing import Any
+import zlib
 
 import voluptuous as vol
 
@@ -53,6 +55,12 @@ SERVICE_RESET_LEARNING = "reset_air_learning"
 # The buttons on a notification come back as an action that names the room.
 ACTION_DONE = "SHS_AIR_DONE_"
 ACTION_SNOOZE = "SHS_AIR_SNOOZE_"
+# Between the room and the request in the action of a button: the buttons of
+# a message act for the rooms that message asked for.
+ACTION_REQUEST = "~"
+# The requests of a room whose buttons still act: a phone that missed a newer
+# message may show an older one for a while.
+REQUESTS_KEPT = 8
 
 UPDATE_INTERVAL = timedelta(seconds=60)
 # Walls follow the weather of about the last day.
@@ -377,6 +385,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         clearing = home.get("clearing")
         if not isinstance(clearing, dict):
             clearing = home["clearing"] = {}
+        for room_id in [key for key, value in clearing.items() if not isinstance(value, dict)]:
+            del clearing[room_id]
         return clearing
 
     async def async_setup(self) -> None:
@@ -691,12 +701,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         earlier update are still on their way, nothing new starts: what is
         due then goes out on the next update, so nothing is sent twice.
         """
-        if not settings["notify"]["enabled"] or not (data or self._clearing):
+        # With notifications off nothing new is sent, but what is still to
+        # take off the phones goes out (`_clear_turned_off`).
+        enabled = settings["notify"]["enabled"]
+        if not ((enabled and data) or self._clearing):
             return
         if isinstance(self._sending, asyncio.Task) and not self._sending.done():
             return
         self._sending = self.hass.async_create_task(
-            self._send_notifications(data, speakers, settings, now, self._answered(data))
+            self._send_notifications(
+                data if enabled else {},
+                speakers,
+                settings,
+                now,
+                self._answered(data) if enabled else [],
+            )
         )
 
     async def _send_notifications(
@@ -1006,6 +1025,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         outcome = await self._deliver(kind, room, settings, now, skip=set(got))
         if outcome is None:
             return False
+        if kind == "recommend":
+            self._remember_request(room["room_id"], state, room.get("asked_ids") or [])
         accepted, failed = outcome
         got.extend(accepted)
         tries = (int(missed.get("tries") or 1) if missed else 0) + 1
@@ -1016,6 +1037,25 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             {"kind": kind, "of": message_of, "to": got, "tries": tries} if retry else None,
         )
         return bool(got) or not retry
+
+    def _remember_request(self, room_id: str, state: dict[str, Any], others: list[str]) -> None:
+        """Note the rooms the buttons of this message act for, kept over a restart.
+
+        The newest `REQUESTS_KEPT` requests are kept, so a phone that missed
+        a newer message still acts for the rooms the one it shows named.
+        """
+        key = _request_key(others)
+        for target in (state, self._runtime.get(room_id)):
+            if not isinstance(target, dict):
+                continue
+            notified = target.setdefault("notified", {})
+            requests = notified.get("requests")
+            if not isinstance(requests, dict):
+                requests = notified["requests"] = {}
+            requests.pop(key, None)
+            requests[key] = [str(other) for other in others if other != room_id]
+            while len(requests) > REQUESTS_KEPT:
+                requests.pop(next(iter(requests)))
 
     @staticmethod
     def _missed(state: dict[str, Any], kind: str, message_of: str) -> dict[str, Any] | None:
@@ -1083,9 +1123,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         }
         if kind == "recommend":
             done, snooze = action_titles(language)
+            # The buttons name the request of this message: a copy a phone
+            # still shows acts for the rooms it named, not for a later request.
+            request = f"{ACTION_REQUEST}{_request_key(room.get('asked_ids') or [])}"
             details["actions"] = [
-                {"action": f"{ACTION_DONE}{room['room_id']}", "title": done},
-                {"action": f"{ACTION_SNOOZE}{room['room_id']}", "title": snooze},
+                {"action": f"{ACTION_DONE}{room['room_id']}{request}", "title": done},
+                {"action": f"{ACTION_SNOOZE}{room['room_id']}{request}", "title": snooze},
             ]
         payload = {"title": title, "message": message, "data": details}
         sent = await asyncio.gather(
@@ -1144,35 +1187,50 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         again on the next updates (`_clear_pending`).
         """
         state = self._runtime.get(room_id)
+        showing = False
         if isinstance(state, dict) and isinstance(state.get("notified"), dict):
-            state["notified"].pop("showing", None)
+            showing = bool(state["notified"].pop("showing", None))
             state["notified"].pop("withdraw", None)
-        if settings["notify"]["enabled"]:
+        # With notifications off only a message still on the phones is
+        # taken off; a clear still to send keeps going.
+        if settings["notify"]["enabled"] or showing:
             self._clearing[room_id] = {"to": None, "tries": 0, "at": dt_util.utcnow().isoformat()}
-        else:
-            self._clearing.pop(room_id, None)
 
     @callback
     def _notification_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
         if action.startswith(ACTION_DONE):
-            room_id = action[len(ACTION_DONE):]
+            room_id, request = _split_action(action[len(ACTION_DONE):])
             # An old message of a room whose advice was turned off since acts
             # for no room, as its card would not.
             if self.has_advice(room_id):
-                self.hass.async_create_task(self._mark_from_phone(room_id))
+                self.hass.async_create_task(self._mark_from_phone(room_id, request))
         elif action.startswith(ACTION_SNOOZE):
-            room_id = action[len(ACTION_SNOOZE):]
+            room_id, request = _split_action(action[len(ACTION_SNOOZE):])
             # The pause is for everything the message asked, like Aired.
             if self.has_advice(room_id):
                 self.hass.async_create_task(
-                    self.async_snooze(self._spoken_for(room_id), 1.0, pressed=room_id)
+                    self.async_snooze(self._spoken_for(room_id, request), 1.0, pressed=room_id)
                 )
 
-    def _spoken_for(self, room_id: str) -> list[str]:
-        """The room and the rooms its last request asked to keep the doors open to."""
+    def _spoken_for(self, room_id: str, request: str | None = None) -> list[str]:
+        """The room and the rooms a message of it asked to air with it.
+
+        `request` names the request of the message whose button was pressed:
+        its buttons act for the rooms that message named, also when a newer
+        request of the room names more. A request no longer remembered acts
+        for the room alone. Without one (a message sent before its buttons
+        named their request) the last request counts.
+        """
         notified = (self._runtime.get(room_id) or {}).get("notified") or {}
-        return [room_id, *(str(other) for other in notified.get("also_for") or [] if other != room_id)]
+        if request is None:
+            others = notified.get("also_for") or []
+        else:
+            requests = notified.get("requests")
+            others = requests.get(request) if isinstance(requests, dict) else None
+            if not isinstance(others, list):
+                others = []
+        return [room_id, *(str(other) for other in others if other != room_id)]
 
     def has_advice(self, room_id: str) -> bool:
         """Whether the room has air advice: switched on, at home and for the room."""
@@ -1187,11 +1245,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """
         return _action_rooms(self.data or {}, self._runtime, room_id, dt_util.utcnow())
 
-    async def _mark_from_phone(self, room_id: str) -> None:
-        # The last request of this room also asked to keep the doors to these
-        # rooms open: they were aired with it.
+    async def _mark_from_phone(self, room_id: str, request: str | None = None) -> None:
+        # The message also asked to keep the doors to these rooms open: they
+        # were aired with it.
         try:
-            await self.async_mark_aired(self._spoken_for(room_id))
+            await self.async_mark_aired(self._spoken_for(room_id, request))
         except WindowStillOpen:
             # The window is still open: say so on the phones, the airing
             # counts by itself once it closes.
@@ -1215,11 +1273,22 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
 
     def _clear_turned_off(self, settings: dict[str, Any]) -> None:
-        """Take the message of a room whose advice was turned off off the phones."""
+        """Take messages off the phones that should not stay there.
+
+        The message of a room whose advice was turned off, and with
+        notifications switched off every message still showing, so no
+        button acts on a request that is long gone.
+        """
         known = set(self._known_rooms(None))
         for room_id in sorted(getattr(self, "_advised", set()) - known):
             self._clear_notification(room_id, settings)
         self._advised = known
+        if settings["notify"]["enabled"]:
+            return
+        for room_id, state in list(self._runtime.items()):
+            notified = state.get("notified") if isinstance(state, dict) else None
+            if room_id != HOME_KEY and isinstance(notified, dict) and notified.get("showing"):
+                self._clear_notification(room_id, settings)
 
     def _known_rooms(self, room_ids: list[str] | None) -> list[str]:
         """The rooms named that have air advice: switched on, at home and for the room."""
@@ -1545,6 +1614,17 @@ def _action_rooms(
     if not shown.get("recommended") and not (shown.get("has_window") and shared.get("rooms")):
         return [room_id]
     return [room_id, *_request_rooms(data, shared, room_id)]
+
+
+def _request_key(room_ids: Iterable[str]) -> str:
+    """A short name for the rooms of a request: the same rooms, the same name."""
+    return f"{zlib.crc32(','.join(sorted({str(room_id) for room_id in room_ids})).encode()):08x}"
+
+
+def _split_action(rest: str) -> tuple[str, str | None]:
+    """The room and the request named in the action of a button."""
+    room_id, found, request = rest.rpartition(ACTION_REQUEST)
+    return (room_id, request) if found else (rest, None)
 
 
 def _request_rooms(

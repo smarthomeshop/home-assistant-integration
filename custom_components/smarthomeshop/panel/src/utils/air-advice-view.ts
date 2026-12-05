@@ -219,13 +219,23 @@ const raised = (advice: AirAdvice): boolean => {
 };
 
 /**
+ * Some readings, but none the advice can go on: only a temperature, or a
+ * humidity without the temperature it needs.
+ */
+const airTooFewReadings = (advice: AirAdvice | null): boolean =>
+  Boolean(advice && !advice.available && !advice.airing
+    && (advice.temperature != null || advice.humidity != null || advice.co2 != null));
+
+/**
  * One label and one colour per state, the same on every screen: the Live
  * Home notes use the same tones.
  */
 export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute | null = null): { label: string; tone: AirTone } => {
   // Fine itself, but the request of the rooms behind it needs its window.
   if (advice && airWindowIsNeeded(advice, route)) return { label: 'Window needed', tone: 'urgent' };
-  if (!advice || !advice.available && !advice.airing) return { label: 'No measurements', tone: 'muted' };
+  if (!advice || !advice.available && !advice.airing) {
+    return { label: airTooFewReadings(advice) ? 'Not enough readings' : 'No measurements', tone: 'muted' };
+  }
   if (airSnoozed(advice, now, route)) return { label: 'Paused', tone: 'muted' };
   switch (advice.state) {
     case 'air':
@@ -420,6 +430,13 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
+  if (advice && airTooFewReadings(advice)) {
+    // Which reading is missing, for whoever can do something about it.
+    if (!admin) return ['Not enough readings from this room right now. An administrator can check its sensors.'];
+    return advice.humidity != null && advice.temperature == null
+      ? ['Not enough readings for air advice. This room reports its humidity but no temperature, which the humidity needs. Check its SmartHomeShop sensors in Home Assistant.']
+      : ['Not enough readings for air advice. This room reports only its temperature. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.'];
+  }
   if (!advice || !advice.available && !advice.airing) {
     return admin
       ? ['No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.']

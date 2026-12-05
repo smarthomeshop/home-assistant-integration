@@ -77,6 +77,23 @@ def test_humidity_is_used_when_there_is_no_co2():
     assert model["thermal_samples"] == 0
 
 
+def test_moisture_is_compared_at_the_room_temperature():
+    # Warm outdoor air of 8 g/m3 holds 8.4 g/m3 once it has cooled to the
+    # room's 20 degrees: the room's moisture drops towards that.
+    outdoor_in_room = 8 * (273.15 + 35) / (273.15 + 20)
+    model, seen = learning.learn_from_airing(
+        learning.default_model(),
+        minutes=10,
+        modelled_time_constant=10,
+        start={"co2": None, "absolute_humidity": 12, "temperature": 20},
+        end={"co2": None, "absolute_humidity": _after(12, outdoor_in_room, 10, 10), "temperature": 20},
+        outdoor={"absolute_humidity": 8, "temperature": 35},
+    )
+    assert seen["tracer"] == "humidity"
+    assert seen["time_constant"] == pytest.approx(10, abs=0.1)
+    assert model["exchange_factor"] == pytest.approx(1.0, abs=0.01)
+
+
 def test_later_airings_shift_the_factor_step_by_step():
     model = learning.default_model()
     for _ in range(6):

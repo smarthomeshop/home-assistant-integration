@@ -339,7 +339,7 @@
       }
     },
     "pause_air_advice": {
-      "name": "Pause air advice",
+      "name": "Pause air reminders",
       "description": "Pauses the requests to air a room and their notifications for a while. Advice to close a window that is open stays active. Without a room it applies to every room.",
       "fields": {
         "device_id": {

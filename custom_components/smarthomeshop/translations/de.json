@@ -339,7 +339,7 @@
       }
     },
     "pause_air_advice": {
-      "name": "Lüftungsempfehlung pausieren",
+      "name": "Lüftungserinnerungen pausieren",
       "description": "Pausiert die Aufforderungen zum Lüften eines Raums und ihre Benachrichtigungen eine Weile. Der Hinweis, ein offenes Fenster zu schließen, bleibt aktiv. Ohne Raum gilt es für jeden Raum.",
       "fields": {
         "device_id": {

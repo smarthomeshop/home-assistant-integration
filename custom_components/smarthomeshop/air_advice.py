@@ -16,6 +16,7 @@ from typing import Any
 from .air_physics import (
     OUTDOOR_CO2_PPM,
     absolute_humidity,
+    absolute_humidity_at,
     dew_point,
     exchange_time_constant,
     fraction_replaced,
@@ -164,6 +165,9 @@ class Advice:
     time_constant: float | None = None
     absolute_humidity: float | None = None
     outdoor_absolute_humidity: float | None = None
+    # The water of the outdoor air once it has the room's temperature: what
+    # airing mixes in, so what the room is compared with. Not shown.
+    outdoor_absolute_in_room: float | None = None
     dew_point: float | None = None
     surface_humidity: float | None = None
     surface_humidity_day: float | None = None
@@ -386,14 +390,20 @@ def evaluate(
             outdoor_humidity = DEFAULT_OUTDOOR_HUMIDITY
             advice.outdoor_humidity_assumed = True
         advice.outdoor_absolute_humidity = absolute_humidity(outdoor, outdoor_humidity)
-        if advice.absolute_humidity is not None:
+        if advice.absolute_humidity is not None and temperature is not None:
+            # Outdoor air warms up or cools down to the room once it is in:
+            # warm summer air spreads its water over more space before it
+            # dries the room, if it does.
+            advice.outdoor_absolute_in_room = absolute_humidity_at(
+                advice.outdoor_absolute_humidity, outdoor, temperature
+            )
             advice.effect = airing_effect(
-                advice.absolute_humidity, advice.outdoor_absolute_humidity
+                advice.absolute_humidity, advice.outdoor_absolute_in_room
             )
             if advice.outdoor_humidity_assumed and advice.effect == "dries":
                 # Unknown outdoor humidity: only promise drying when even
                 # soaked outdoor air, as in rain, would still dry the room.
-                soaked = absolute_humidity(outdoor, 100)
+                soaked = absolute_humidity_at(absolute_humidity(outdoor, 100), outdoor, temperature)
                 if airing_effect(advice.absolute_humidity, soaked) != "dries":
                     advice.effect = "neutral"
 
@@ -517,12 +527,12 @@ def _humidity_after(advice: Advice, temperature: float | None) -> float | None:
         or advice.minutes is None
         or not advice.time_constant
         or advice.absolute_humidity is None
-        or advice.outdoor_absolute_humidity is None
+        or advice.outdoor_absolute_in_room is None
     ):
         return None
     share = fraction_replaced(advice.minutes, advice.time_constant)
     after = advice.absolute_humidity + share * (
-        advice.outdoor_absolute_humidity - advice.absolute_humidity
+        advice.outdoor_absolute_in_room - advice.absolute_humidity
     )
     return humidity_after_full_exchange(temperature, after)
 
@@ -571,12 +581,12 @@ def _duration(
         wants_drying
         and temperature is not None
         and advice.absolute_humidity is not None
-        and advice.outdoor_absolute_humidity is not None
+        and advice.outdoor_absolute_in_room is not None
     ):
         goal = _humidity_goal(conditions, settings, helped)
         if goal is not None:
             fraction = fraction_to_reach(
-                advice.absolute_humidity, goal, advice.outdoor_absolute_humidity
+                advice.absolute_humidity, goal, advice.outdoor_absolute_in_room
             )
             # Checked during the airing also when the outdoor air cannot reach
             # it: the airing then goes on while it still dries the room.
@@ -928,7 +938,8 @@ def minutes_until_needed(
             else 100.0
         )
         dries = outdoor is None or airing_effect(
-            indoor, absolute_humidity(outdoor, outdoor_humidity)
+            indoor,
+            absolute_humidity_at(absolute_humidity(outdoor, outdoor_humidity), outdoor, temperature),
         ) == "dries"
         # Where the humidity score reaches the action need.
         limit = absolute_humidity(temperature, settings.humidity_target + 8)

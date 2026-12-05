@@ -52,6 +52,19 @@ def absolute_humidity(temperature: float, humidity: float) -> float:
     )
 
 
+def absolute_humidity_at(
+    absolute: float, temperature: float, at_temperature: float
+) -> float:
+    """Return the grams of water per cubic metre once this air has another temperature.
+
+    Air keeps its vapour pressure when it warms up or cools down, but it
+    expands as it warms: the same water then fills more space. Outdoor air is
+    compared with the room this way, once it has the room's temperature,
+    which is what opening a window mixes in.
+    """
+    return absolute * (_KELVIN + temperature) / (_KELVIN + at_temperature)
+
+
 def relative_humidity_from_absolute(temperature: float, absolute: float) -> float:
     """Return the relative humidity of air holding `absolute` g/m3."""
     pressure = max(0.0, absolute) * (_KELVIN + temperature) / _VAPOUR_GRAMS_PER_HPA_K

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .air_physics import OUTDOOR_CO2_PPM, measured_time_constant
+from .air_physics import OUTDOOR_CO2_PPM, absolute_humidity_at, measured_time_constant
 
 # An airing shorter or longer than this says little about the room.
 MIN_AIRING_MINUTES = 2.0
@@ -112,8 +112,16 @@ def learn_from_airing(
     # CO2 is the cleanest tracer: nothing in the room stores or releases it.
     co2_time = _decay(start, end, {"co2": outdoor.get("co2") or OUTDOOR_CO2_PPM},
                       "co2", minutes, MIN_CO2_SPAN)
+    # Moisture mixes by its vapour pressure: every reading is taken at the
+    # room's temperature as the window opened before the drop is measured.
+    room_temperature = start.get("temperature")
     humidity_time = _decay(
-        start, end, outdoor, "absolute_humidity", minutes, MIN_HUMIDITY_SPAN
+        _moisture_at(start, room_temperature),
+        _moisture_at(end, room_temperature),
+        _moisture_at(outdoor, room_temperature),
+        "absolute_humidity",
+        minutes,
+        MIN_HUMIDITY_SPAN,
     )
     if co2_time is not None:
         air_time, seen["tracer"] = co2_time, "co2"
@@ -206,6 +214,16 @@ def _decay(
     if first - outside < min_span:
         return None
     return measured_time_constant(first, last, outside, minutes)
+
+
+def _moisture_at(
+    reading: dict[str, float | None], temperature: float | None
+) -> dict[str, float | None]:
+    """The reading with its absolute humidity as if the air had `temperature`."""
+    absolute, own = reading.get("absolute_humidity"), reading.get("temperature")
+    if absolute is None or own is None or temperature is None:
+        return reading
+    return {**reading, "absolute_humidity": absolute_humidity_at(absolute, own, temperature)}
 
 
 def _blend(previous: float, sample: float, samples: int) -> float:

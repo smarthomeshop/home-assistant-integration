@@ -32,6 +32,7 @@ from .air_physics import (
     CO2_PER_PERSON_M3_H,
     OUTDOOR_CO2_PPM,
     absolute_humidity,
+    absolute_humidity_at,
     co2_after_presence,
     fraction_replaced,
 )
@@ -618,7 +619,10 @@ def step_room(
             session.get("time_constant"),
             targets=targets,
             limited_by=session.get("limited_by"),
-            outdoor_absolute=outdoor_absolute,
+            # Compared with the room once it has the room's temperature.
+            outdoor_absolute=absolute_humidity_at(outdoor_absolute, outdoor_temperature, temperature)
+            if outdoor_absolute is not None and outdoor_temperature is not None and temperature is not None
+            else None,
             cooling=bool(session.get("cooling")),
             brief=session.get("brief"),
             co2_measured=bool(session.get("co2_measured")),

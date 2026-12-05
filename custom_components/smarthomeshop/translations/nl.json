@@ -339,7 +339,7 @@
       }
     },
     "pause_air_advice": {
-      "name": "Luchtadvies pauzeren",
+      "name": "Luchtherinneringen pauzeren",
       "description": "Pauzeert de verzoeken om een kamer te luchten en de meldingen daarvan een tijdje. Advies om een open raam dicht te doen blijft actief. Zonder kamer geldt het voor elke kamer.",
       "fields": {
         "device_id": {

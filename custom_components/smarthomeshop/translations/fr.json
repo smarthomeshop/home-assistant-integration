@@ -339,7 +339,7 @@
       }
     },
     "pause_air_advice": {
-      "name": "Mettre en pause le conseil d'aération",
+      "name": "Suspendre les rappels d'aération",
       "description": "Met en pause pendant un moment les demandes d'aérer une pièce et leurs notifications. Le conseil de fermer une fenêtre ouverte reste actif. Sans pièce, cela s'applique à toutes les pièces.",
       "fields": {
         "device_id": {

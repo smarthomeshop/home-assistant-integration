@@ -339,7 +339,7 @@
       }
     },
     "pause_air_advice": {
-      "name": "Pausar consejo de ventilación",
+      "name": "Pausar avisos de ventilación",
       "description": "Pausa durante un tiempo las peticiones de ventilar una habitación y sus notificaciones. El consejo de cerrar una ventana abierta sigue activo. Sin habitación se aplica a todas.",
       "fields": {
         "device_id": {

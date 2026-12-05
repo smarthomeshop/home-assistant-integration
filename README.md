@@ -204,15 +204,21 @@ In short, each room card shows one of these:
   help now, **Air when cooler outside** as a hint without an outdoor
   temperature, and **Warming up after airing** after an airing that had to
   stop early.
-- **Paused** while you paused its reminders, and **No measurements** while
-  its sensors have nothing to go on.
+- **Paused** while you paused its reminders, **No measurements** while its
+  sensors report nothing, and **Not enough readings** while they report only
+  a temperature, or a humidity without the temperature it needs. The card
+  says which reading is missing.
 
 The details:
 
 - **Does airing help?** The advice compares how much water the air holds
-  inside and outside. Cold winter air is dry even when it rains, so airing
+  inside and outside, taking the outdoor air at the room's temperature, as it
+  is once it comes in. Cold winter air is dry even when it rains, so airing
   dries the room. On a muggy summer day the air outside holds more water than
   the air inside, and the advice tells you that opening a window does not help.
+  Hot air that holds a little less water per cubic metre than a cooler room
+  takes less space once it has cooled down inside, so it does not count as
+  drying either.
 - **Mould risk.** From the temperature inside and outside it estimates how
   damp the air gets against the coldest spot of an outer wall. Mould grows
   where that stays above about 80% for a long time, so the risk, and the
@@ -238,30 +244,33 @@ The details:
   unless you switch it off.
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
-  up. When the air is still stale it asks you to keep the window open a little
-  longer, within the limits under **How long an airing lasts**. When a sensor
-  stops reporting during an airing, or the outdoor humidity is unknown so
-  nothing shows the room got drier, the room says the planned time is over
-  instead of calling the air fresh. An airing to cool the room ends when the
-  room is cool enough, not on CO2, and says so. When its temperature is not
-  reported for more than ten minutes during such an airing, nothing can tell
-  when the room is cool enough. A room that was stuffy when the window opened
-  then waits until its CO2 is fresh; after that, or right away, the card shows
-  **Check the window** and asks you to close it once the room feels cool
-  enough, instead of keeping the airing open without an end. Administrators
-  also see a line to check that the room's SmartHomeShop sensor is online.
-  A drying airing aims 5 points below the highest comfortable humidity you
-  set, or lower when the coldest wall needs it against mould. When the air
-  outside is too humid to get there, an airing dries the room as far as it
-  can: once the room is about as humid as the air outside, longer would not
-  help and the room asks you to close the window. A room that shares that
-  window and still needs fresh air keeps it open, and the drier room waits
-  for it: it says it cannot get any drier now, without a message to close.
-  A room asks to be aired from about 8 points above that comfortable
-  humidity; the settings show the exact level. When the advice is to air only
-  briefly (the air outside is more humid, or warmer on a hot day), the room
-  asks you to close the window when those minutes are up and says why, even
-  when the CO2 is not down yet.
+  up.
+  - **Still stale.** The room asks you to keep the window open a little
+    longer, within the limits under **How long an airing lasts**.
+  - **A sensor goes quiet.** When a sensor stops reporting during an airing,
+    or the outdoor humidity is unknown so nothing shows the room got drier,
+    the room says the planned time is over instead of calling the air fresh.
+  - **Cooling down.** An airing to cool the room ends when the room is cool
+    enough, not on CO2, and says so. When its temperature is not reported for
+    more than ten minutes, nothing can tell when the room is cool enough. A
+    room that was stuffy when the window opened then waits until its CO2 is
+    fresh; after that, or right away, the card shows **Check the window** and
+    asks you to close it once the room feels cool enough, instead of keeping
+    the airing open without an end. Administrators also see a line to check
+    the room's SmartHomeShop sensors in Home Assistant.
+  - **Drying.** A drying airing aims 5 points below the highest comfortable
+    humidity you set, or lower when the coldest wall needs it against mould.
+    A room asks to be aired from about 8 points above that comfortable
+    humidity; the settings show the exact level. When the air outside is too
+    humid to get there, an airing dries the room as far as it can: once the
+    room is about as humid as the air outside, longer would not help and the
+    room asks you to close the window. A room that shares that window and
+    still needs fresh air keeps it open, and the drier room waits for it: it
+    says it cannot get any drier now, without a message to close.
+  - **Brief airings.** When the advice is to air only briefly (the air
+    outside is more humid, or warmer on a hot day), the room asks you to
+    close the window when those minutes are up and says why, even when the
+    CO2 is not down yet.
 - **How long an airing lasts.** The advice plans at most 30 minutes. When the
   air is not fresh yet at the end of the planned time:
   - While you heat, an airing planned at those 30 minutes, or kept short so
@@ -335,8 +344,8 @@ The details:
   humidity, and heat until the room is no more than 1 degree above where
   cooling starts. Only the reasons it asked for are held this way: a request
   for fresh air in a room that is a little warm stays an airing for fresh air,
-  with its own time. The hint to air
-  once it is cooler outside stays put the same way.
+  with its own time. The hint to air once it is cooler outside stays put the
+  same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
 from your own outdoor temperature and humidity sensors. The advice also keeps
@@ -393,9 +402,14 @@ whether the phone shows it is up to the phone and the app. A phone whose
 service did not take it is tried again on the next two updates, as long as
 the message still applies. After the third try the message counts as sent,
 so a phone that is switched off does not get a new try every minute, and the
-phones that got it are not sent it twice. When the advice of a room is turned
-off, its message is taken off the phones, and the buttons of a copy that is
-left do nothing. A message is also taken off the phones once it is answered:
+phones that got it are not sent it twice. The buttons of a message act for
+the rooms that message named: when a phone missed a newer message that names
+more rooms, **Aired** or **Pause** on the older one leaves those rooms alone.
+When the advice of a room is turned off, its message is taken off the
+phones, and the buttons of a copy that is left do nothing. When you switch
+**Send notifications** off, the messages still on the phones are taken off
+as well, and no new ones are sent. A message is also taken off the phones
+once it is answered:
 when the airing starts or ends, when it is marked as aired or paused, and
 for a message to air once no room it asked for still asks, for example when
 the air got better without an airing being recognised; the time before the
@@ -491,8 +505,8 @@ stopped reporting, **Air when cooler outside** for the hint without an
 outdoor temperature, **Wait before airing** for a room without a window
 while a room it is aired through warms up (its `warm_up_rooms` attribute
 names them), and **Window needed** for a room that does not ask itself
-while a request needs its window for the
-rooms aired through it (**Airing recommended** stays off there, as the room
+while a request needs its window for the rooms aired through it
+(**Airing recommended** stays off there, as the room
 itself does not ask; a room that asks but whose own reminders are paused
 shows it too). Like the card, it shows **Time to close** when the window
 closes as planned (the planned time or limit is reached, or the outdoor air no
@@ -517,7 +531,8 @@ removed when the room is deleted.
 Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
 aired (a room whose window contact reports the window open is left out, and
 the action fails when that leaves nothing), `smarthomeshop.pause_air_advice`
-pauses the advice of the rooms you name or of every room, and
+(**Pause air reminders**) pauses the reminders to air the rooms you name or
+every room, and
 `smarthomeshop.reset_air_learning` makes the rooms you name, or every room,
 start learning again. Resetting is for administrators and automations. The
 first two leave out the rooms without air advice (switched off for the home

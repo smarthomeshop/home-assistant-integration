@@ -416,6 +416,8 @@ export class AirAdviceSection extends LitElement {
     /* High contrast drops background images: the browser's own arrow then. */
     @media (forced-colors: active) {
       .field select { appearance: auto; -webkit-appearance: auto; background-image: none; padding-right: 16px; }
+      .progress { border: 1px solid CanvasText; }
+      .progress > span { forced-color-adjust: none; background: Highlight; }
     }
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
@@ -1099,6 +1101,9 @@ export class AirAdviceSection extends LitElement {
     if (this._forgetting) return;
     this._forgetting = roomId;
     this._forgetError = '';
+    // The pressed Forget stays usable to the keyboard while it waits, so
+    // focus stays in the dialog, and a screen reader hears what happens.
+    this._dialogStatus = this._t('Forgetting what {room} learned. Wait a moment.', { room: this._roomName(roomId) });
     let done = false;
     try {
       await this.hass.callWS({ type: 'smarthomeshop/air/reset_learning', room_id: roomId });
@@ -1117,6 +1122,7 @@ export class AirAdviceSection extends LitElement {
     } finally {
       this._forgetting = '';
       this._confirmReset = '';
+      this._dialogStatus = '';
       // The pressed button is gone: to the line that says it worked, which is
       // read out then, or back to the button to try again.
       const room = `details[data-room="${CSS.escape(roomId)}"]`;
@@ -1337,7 +1343,7 @@ export class AirAdviceSection extends LitElement {
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
-        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('Check that the SmartHomeShop sensor in this room is online.')}</span></p>` : nothing}
+        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>` : nothing}
         ${assumed ? html`<p class="hint"><ha-icon icon="mdi:floor-plan"></ha-icon><span>${admin
           ? this._t('The floor plan shows no window here, so the advice assumes one. Change this in the settings if the room has none.')
           : this._t('The floor plan shows no window here, so the advice assumes one.')}</span></p>` : nothing}
@@ -1354,7 +1360,7 @@ export class AirAdviceSection extends LitElement {
         ` : nothing}
         ${limit && !snoozed ? html`<p class="hint"><ha-icon icon=${airLimitIcon(limitPhrase)}></ha-icon><span>${limit}</span></p>` : nothing}
         ${mouldNote ? html`<p class="hint"><ha-icon icon="mdi:wall"></ha-icon><span>${mouldNote}</span></p>` : nothing}
-        ${advice?.available ? html`
+        ${advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`
           <div class="chips">
             ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('CO2')} </span>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
             ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('Temperature')} </span>${this._number(advice.temperature, 1)} °C</span>` : nothing}
@@ -1527,6 +1533,8 @@ export class AirAdviceSection extends LitElement {
     // Chosen phones, but none of them ticked: every message would go nowhere.
     const noPhone = home.notify.targets === 'services' && options.notify_services.length > 0
       && !home.notify.services.some(service => options.notify_services.includes(service));
+    // No kind of message ticked: none would be sent at all.
+    const noKind = !home.notify.recommend && !home.notify.enough && !home.notify.close;
     const detected = options.weather_entities.find(entity => entity.entity_id === options.detected_weather_entity);
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
@@ -1720,14 +1728,15 @@ export class AirAdviceSection extends LitElement {
                   </div>
                   ${noPhone ? html`<small class="phones-help" id="air-phones-help">${this._t('Tick at least one phone, or no messages are sent.')}</small>` : nothing}
                 ` : nothing}
-                <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby="air-notify-kinds-help">
+                <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby=${noKind ? 'air-notify-kinds-help air-notify-kinds-none' : 'air-notify-kinds-help'}>
                   <span class="label" id="air-notify-kinds">${this._t('Send a message for')}</span>
                   <div class="checks">
                     <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
                   </div>
-                  <small class="help" id="air-notify-kinds-help">${this._t('Aired enough also covers Cool enough, Airing time is over and Check the window. Close the window also covers Time to close the window.')}</small>
+                  ${noKind ? html`<small class="phones-help" id="air-notify-kinds-none">${this._t('Tick at least one, or no messages are sent.')}</small>` : nothing}
+                  <small class="help" id="air-notify-kinds-help">${this._t('"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".')}</small>
                 </div>
                 <div class="field">
                   <label for="air-quiet-start">${this._t('Quiet from')}</label>
@@ -1736,7 +1745,7 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
                   <input id="air-quiet-end" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
-                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. Aired enough and Close the window wait until they end, unless the window was opened less than an hour ago.')}</small>
+                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>
@@ -1929,7 +1938,7 @@ export class AirAdviceSection extends LitElement {
               ? this._t('Nothing learned for this room yet.')
               : this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
               <span class="muted" id="air-forget-${id}">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
-              <button class="btn danger" type="button" aria-describedby="air-forget-${id}${elsewhere ? ` air-forget-busy-${id}` : ''}" ?disabled=${Boolean(this._forgetting)} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
+              <button class="btn danger" type="button" aria-describedby="air-forget-${id}${elsewhere ? ` air-forget-busy-${id}` : ''}" aria-disabled=${this._forgetting === id ? 'true' : 'false'} ?disabled=${elsewhere} @click=${() => this._forget(id)}>${this._forgetting === id ? html`<span class="spinner" aria-hidden="true"></span>${this._t('Forgetting...')}` : this._t('Forget')}</button>
               <button class="btn forget-cancel" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._cancelReset(id)}>${this._t('Cancel')}</button>
             ` : html`
               <button class="btn forget-start" type="button" aria-describedby=${elsewhere ? `air-forget-busy-${id}` : nothing} ?disabled=${Boolean(this._forgetting)} @click=${() => this._startReset(id)}>${this._t('Forget what this room learned')}</button>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -657,9 +658,11 @@ def test_a_recommendation_is_sent_once_per_cooldown(monkeypatch):
     assert payload["title"] == "Bedroom: time to air"
     assert payload["message"].startswith("CO2 is at 1500 ppm. Open a window for")
     assert payload["data"]["tag"] == "shs-air-bedroom"
+    # The buttons name the room and the request of this message.
+    request = air_runtime._request_key([])
     assert payload["data"]["actions"] == [
-        {"action": f"{ACTION_DONE}bedroom", "title": "Aired"},
-        {"action": f"{ACTION_SNOOZE}bedroom", "title": "Pause 1 hour"},
+        {"action": f"{ACTION_DONE}bedroom~{request}", "title": "Aired"},
+        {"action": f"{ACTION_SNOOZE}bedroom~{request}", "title": "Pause 1 hour"},
     ]
     assert coordinator.store.saved[-1][1] is True
 
@@ -2072,10 +2075,16 @@ def test_a_phone_that_keeps_missing_a_clear_is_tried_three_times(monkeypatch):
     coordinator._send_began = datetime.now(UTC) + timedelta(seconds=1)
     coordinator._remember("bedroom", None, "showing", "recommend")
     assert "bedroom" not in coordinator._clearing
-    # With notifications off nothing is queued.
+    # With notifications off a clear is queued only for a message still showing.
     off = {**coordinator.store.get_air_settings(), "notify": {"enabled": False}}
     coordinator._clear_notification("bedroom", off)
+    assert "bedroom" in coordinator._clearing
+    coordinator._clearing.clear()
+    coordinator._clear_notification("bedroom", off)
     assert coordinator._clearing == {}
+    # Something in the saved queue that is not a clear is left out.
+    coordinator._runtime[HOME_KEY]["clearing"] = {"bedroom": "broken", "bathroom": {"to": None}}
+    assert coordinator._clearing == {"bathroom": {"to": None}}
 
 
 def test_a_clear_asked_while_a_message_was_on_its_way_still_goes(monkeypatch):
@@ -2121,6 +2130,87 @@ def test_turning_the_advice_off_takes_its_messages_off_the_phones(monkeypatch):
     assert coordinator._clearing == {}
     _update(coordinator)
     assert cleared().count("shs-air-bedroom") == 1
+
+
+def test_switching_notifications_off_takes_their_messages_off_the_phones(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bedroom: time to air"]
+
+    def cleared():
+        return sorted(
+            call[2]["data"]["tag"]
+            for call in coordinator.hass.calls
+            if call[2].get("message") == "clear_notification"
+        )
+
+    coordinator.hass.calls.clear()
+    coordinator.hass.failing = {"mobile_app_phone"}
+    coordinator.store.settings = {**coordinator.store.settings, "notify": {**_NOTIFY, "enabled": False}}
+    _update(coordinator)
+    assert cleared() == []
+    assert coordinator._clearing["bedroom"]["tries"] == 1
+    # The phone is back: the message is taken off, once, and nothing new goes out.
+    coordinator.hass.failing = set()
+    _update(coordinator)
+    _update(coordinator)
+    assert cleared() == ["shs-air-bedroom"]
+    assert [call for call in coordinator.hass.calls if call[2].get("title")] == []
+    # Nothing shows any more: an airing that starts asks nothing of the phones.
+    coordinator._clear_notification("bedroom", coordinator.store.get_air_settings())
+    assert coordinator._clearing == {}
+
+
+def test_an_older_copy_of_a_message_acts_for_the_rooms_it_named(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY},
+        snapshots={
+            "bathroom": _snapshot(co2=600.0, occupied=True),
+            "bedroom": _snapshot(co2=1500.0, occupied=True),
+        },
+        services=["mobile_app_phone", "mobile_app_tablet"],
+    )
+    _update(coordinator)
+
+    def buttons(service):
+        sent = [
+            data for _domain, name, data in coordinator.hass.calls
+            if name == service and "actions" in data.get("data", {})
+        ]
+        return [button["action"] for button in sent[-1]["data"]["actions"]]
+
+    old_done, old_pause = buttons("mobile_app_tablet")
+    # The bathroom behind the window starts to ask: the new message names it.
+    # The phone takes it; the tablet is off and still shows the first one.
+    coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bathroom"] = _snapshot(co2=1500.0, occupied=True)
+    coordinator.hass.failing = {"mobile_app_tablet"}
+    _update(coordinator)
+    new_done, new_pause = buttons("mobile_app_phone")
+    assert new_pause != old_pause and new_done != old_done
+    # Home Assistant restarts: what the buttons act for was saved.
+    coordinator._runtime = json.loads(json.dumps(coordinator.store.saved[-1][0]))
+    tasks: list = []
+    coordinator.hass.async_create_task = tasks.append
+    # Pause on the old copy pauses the bedroom it asked for, not the bathroom.
+    coordinator._notification_action(SimpleNamespace(data={"action": old_pause}))
+    asyncio.run(tasks.pop())
+    assert coordinator._runtime["bedroom"]["snoozed_until"] is not None
+    assert coordinator._runtime["bathroom"]["snoozed_until"] is None
+    # Pause on the new message pauses both rooms it named.
+    coordinator._notification_action(SimpleNamespace(data={"action": new_pause}))
+    asyncio.run(tasks.pop())
+    assert coordinator._runtime["bathroom"]["snoozed_until"] is not None
+    for task in tasks:
+        if inspect.iscoroutine(task):
+            task.close()
+    # A request no longer remembered acts for the room alone, a button from
+    # before buttons named their request for the last request.
+    assert coordinator._spoken_for("bedroom", "00000000") == ["bedroom"]
+    assert coordinator._spoken_for("bedroom") == ["bedroom", "bathroom"]
+    assert air_runtime._split_action("bedroom~1a2b3c4d") == ("bedroom", "1a2b3c4d")
+    assert air_runtime._split_action("bedroom") == ("bedroom", None)
 
 
 def test_a_request_pause_pressed_on_the_window_room_keeps_its_longer_own_pause(monkeypatch):

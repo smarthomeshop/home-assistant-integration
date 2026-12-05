@@ -73,7 +73,9 @@ test('the badge follows the state and how urgent it is', () => {
   assert.equal(airBadge(advice({ state: 'aired_enough' }), NOW).label, 'Aired enough');
   assert.equal(airBadge(advice({ state: 'close_window' }), NOW).label, 'Close the window');
   assert.equal(airBadge(null, NOW).label, 'No measurements');
-  assert.equal(airBadge(advice({ state: 'unknown', available: false }), NOW).label, 'No measurements');
+  assert.equal(airBadge(advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null }), NOW).label, 'No measurements');
+  // Some readings, but none the advice can go on.
+  assert.equal(airBadge(advice({ state: 'unknown', available: false, humidity: null, co2: null }), NOW).label, 'Not enough readings');
 });
 
 test('a paused room says so until the pause is over', () => {
@@ -108,7 +110,7 @@ test('the headline tells what to do', () => {
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'heat' }), window)[0], 'It is warmer outside than inside now. Close the window to keep the heat out.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), window)[0], 'The heating is on and the window has been open for a long time. Close it to keep the warmth in.');
   assert.equal(airHeadline(null, null)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
-  assert.equal(airHeadline(advice({ state: 'unknown', available: false }), window)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
+  assert.equal(airHeadline(advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null }), window)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
 });
 
 test('the headline asks for every window the time counts on and names the doors', () => {
@@ -673,11 +675,44 @@ test('the mould reason says how many hours it is based on until a day is known',
 });
 
 test('a room without measurements asks only an administrator to check its sensors', () => {
-  const missing = advice({ state: 'unknown', available: false });
+  const missing = advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null });
   // Only the room's own SmartHomeShop sensors give it readings.
   assert.equal(airHeadline(missing, window, true)[0], 'No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
   // The same word for that person as everywhere else on the page.
   assert.equal(airHeadline(missing, window, false)[0], 'No measurements from this room right now. An administrator can check its sensors.');
+});
+
+test('a room with too few readings says which one is missing', () => {
+  // Only a temperature: nothing to judge the air by.
+  const warmth = advice({ state: 'unknown', available: false, humidity: null, co2: null });
+  assert.equal(airHeadline(warmth, window, true)[0],
+    'Not enough readings for air advice. This room reports only its temperature. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.');
+  // A humidity without the temperature it needs.
+  const damp = advice({ state: 'unknown', available: false, temperature: null, co2: null });
+  assert.equal(airHeadline(damp, window, true)[0],
+    'Not enough readings for air advice. This room reports its humidity but no temperature, which the humidity needs. Check its SmartHomeShop sensors in Home Assistant.');
+  assert.equal(airHeadline(damp, window, false)[0], 'Not enough readings from this room right now. An administrator can check its sensors.');
+  // The card still shows the readings it has.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`'));
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const text of ['Not enough readings', 'Not enough readings from this room right now. An administrator can check its sensors.']) {
+      assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
+    }
+  }
+});
+
+test('the help lines quote the message labels they name', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes(`'"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".'`));
+  assert.ok(source.includes(`'No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago.'`));
+  // Every language quotes them too, with straight quotes.
+  const help = '"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".';
+  for (const text of [help, ...['nl', 'de', 'fr', 'es'].map(language => PANEL_TRANSLATIONS[language][help])]) {
+    assert.equal((text.match(/"/g) || []).length, 12, text);
+  }
+  // Unticking every kind says that nothing is sent, as unticking every phone does.
+  assert.ok(source.includes("this._t('Tick at least one, or no messages are sent.')"));
 });
 
 test('an airing ended by the clock never claims the room is dry', () => {

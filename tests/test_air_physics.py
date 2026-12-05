@@ -25,6 +25,18 @@ def test_dew_point_matches_known_values():
     assert physics.dew_point(20, 0) is None
 
 
+def test_outdoor_air_keeps_its_vapour_pressure_at_the_room_temperature():
+    outdoor = physics.absolute_humidity(40, 26)
+    indoors = physics.absolute_humidity_at(outdoor, 40, 20)
+    # Cooled down it takes less space, so a cubic metre holds more water.
+    assert indoors == pytest.approx(outdoor * (273.15 + 40) / (273.15 + 20))
+    # Its relative humidity in the room follows from the same vapour pressure.
+    assert physics.relative_humidity_from_absolute(20, indoors) == pytest.approx(
+        100 * physics.vapour_pressure(40, 26) / physics.saturation_vapour_pressure(20)
+    )
+    assert physics.absolute_humidity_at(outdoor, 40, 40) == pytest.approx(outdoor)
+
+
 def test_cold_outdoor_air_is_dry_once_it_warms_up():
     outdoor = physics.absolute_humidity(5, 90)
     assert physics.humidity_after_full_exchange(20, outdoor) == pytest.approx(35, abs=1)

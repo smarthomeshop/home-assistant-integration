@@ -98,6 +98,29 @@ def test_airing_does_not_help_when_it_is_more_humid_outside():
     assert advice.need >= 60
 
 
+def test_hot_air_that_holds_less_water_per_cubic_metre_does_not_dry_a_cool_room():
+    advice = evaluate(
+        Conditions(
+            temperature=20, humidity=80,
+            outdoor_temperature=40, outdoor_humidity=26,
+        ),
+        BEDROOM,
+    )
+    # Outside a cubic metre holds less water (13.25 against 13.8 g/m3) ...
+    assert advice.outdoor_absolute_humidity == pytest.approx(13.25, abs=0.05)
+    assert advice.absolute_humidity == pytest.approx(13.8, abs=0.1)
+    # ... but cooled down to the room it is about 82 percent: no drying.
+    assert advice.outdoor_absolute_in_room == pytest.approx(14.1, abs=0.1)
+    assert advice.effect == "neutral"
+    assert "humidity" in advice.blocked
+    assert advice.recommended is False
+    # What is shown is the outdoor air as it is.
+    assert advice.as_dict()["outdoor_absolute_humidity"] == pytest.approx(
+        advice.outdoor_absolute_humidity, abs=0.06
+    )
+    assert "outdoor_absolute_in_room" not in advice.as_dict()
+
+
 def test_nearly_equal_humidity_counts_as_no_help_either():
     advice = evaluate(
         Conditions(
