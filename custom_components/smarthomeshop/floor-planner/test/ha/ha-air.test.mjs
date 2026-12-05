@@ -264,6 +264,8 @@ test('room names join in the language of the note around them', () => {
 
 test('room names on the plan are joined as the language does', () => {
     assert.equal(airList(['Kitchen', 'Hall'], 'en'), 'Kitchen and Hall');
+    // British English, as the panel and the phone messages: no comma before "and".
+    assert.equal(airList(['Utility room', 'Guest toilet', 'Guest room'], 'en'), 'Utility room, Guest toilet and Guest room');
     assert.equal(airList(['Keuken', 'Hal', 'Zolder'], 'nl-NL'), 'Keuken, Hal en Zolder');
     assert.equal(airList(['Bad'], 'de'), 'Bad');
 });

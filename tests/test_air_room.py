@@ -71,6 +71,20 @@ def test_a_fresh_room_needs_nothing():
     assert room.result["airing"] is None
 
 
+def test_a_temperature_alone_gives_advice_only_to_cool_down():
+    # Warm, but nothing says how the air itself is: no advice, not "fine".
+    room = Room(co2=None, humidity=None, occupied=None, temperature=25.0)
+    room.step()
+    assert room.result["state"] == "ok"
+    assert room.result["scores"] == {"cooling": room.result["scores"]["cooling"]}
+    assert room.result["available"] is False
+    # Hot, and cooler outside: that a temperature can say.
+    room.step(temperature=27.0, outdoor={**COLD, "temperature": 18.0, "mean_temperature": 18.0})
+    assert room.result["state"] == "air"
+    assert room.result["reason"] == "cooling"
+    assert room.result["available"] is True
+
+
 def test_rising_co2_recommends_an_airing_once():
     room = Room(co2=1100.0, occupied=True)
     assert room.step() == []

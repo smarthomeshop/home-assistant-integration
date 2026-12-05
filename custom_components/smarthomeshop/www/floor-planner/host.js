@@ -2566,7 +2566,8 @@ var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[k
 var airList = (names, language) => {
   if (names.length < 2 || typeof Intl.ListFormat !== "function") return names.join(", ");
   try {
-    return new Intl.ListFormat(String(language || "en"), { type: "conjunction" }).format(names);
+    const locale = String(language || "en");
+    return new Intl.ListFormat(/^en(-|$)/i.test(locale) ? "en-GB" : locale, { type: "conjunction" }).format(names);
   } catch {
     return names.join(", ");
   }

@@ -5,6 +5,7 @@ import type { HomeAssistant } from '../types';
 import { panelLanguage, panelText } from '../utils/panel-translations';
 import {
   airBadge,
+  airDiagnosis,
   airEffect,
   airMouldNote,
   airHeadline,
@@ -21,6 +22,9 @@ import {
   airWindowOwn,
   airSnoozed,
   airUrgency,
+  AIR_MAX_CONTACTS,
+  AIR_MAX_PHONES,
+  AIR_MAX_VIA_ROOMS,
   HUMIDITY_REQUEST_POINTS,
   type AirAdvice,
   type AirPhrase,
@@ -418,6 +422,9 @@ export class AirAdviceSection extends LitElement {
       .field select { appearance: auto; -webkit-appearance: auto; background-image: none; padding-right: 16px; }
       .progress { border: 1px solid CanvasText; }
       .progress > span { forced-color-adjust: none; background: Highlight; }
+      /* Badges, chips and notices keep their outline; the mould chip looks like a button. */
+      .badge, .chip, .status { border: 1px solid CanvasText; }
+      .chip-toggle { border: 1px solid ButtonText; }
     }
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
@@ -433,6 +440,9 @@ export class AirAdviceSection extends LitElement {
     .check input { width: 18px; height: 18px; flex: 0 0 auto; }
     .check input { accent-color: var(--shs-primary); margin: 0; }
     .check span { min-width: 0; overflow-wrap: anywhere; }
+    .check input:disabled { cursor: not-allowed; }
+    .check input:disabled + span { color: var(--secondary-text-color); }
+    .limit { display: block; margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
     .sub { margin: 12px 0 0; font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
     .muted { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); }
     details.room-settings { margin-top: 8px; border: 1px solid var(--divider-color); border-radius: 10px; }
@@ -990,6 +1000,17 @@ export class AirAdviceSection extends LitElement {
     this._setRoom(room.room_id, own ? { window_mode: mode, via_room_ids: [] } : { window_mode: mode });
   }
 
+  /** The floor plan, where rooms are drawn and sensors linked to them. */
+  private _openPlan(): void {
+    this.dispatchEvent(new CustomEvent('navigate', { detail: { page: 'zones' }, bubbles: true, composed: true }));
+  }
+
+  /** How many boxes of a group can be ticked, and what to do once they are. */
+  private _limitText(max: number, full: boolean): string {
+    const most = this._t('You can tick up to {max}.', { max });
+    return full ? `${most} ${this._t('Untick one to tick another.')}` : most;
+  }
+
   private async _save(): Promise<void> {
     if (!this._home || this._saving) return;
     this._saving = true;
@@ -1022,9 +1043,12 @@ export class AirAdviceSection extends LitElement {
       // A room turned on again here no longer needs that line.
       this._gone = null;
       this._restoreFocus();
-    } catch {
+    } catch (error) {
       this._dialogStatus = '';
-      this._dialogError = this._t('Could not save the air advice settings.');
+      // More ticked than is kept: nothing is saved, so nothing is dropped.
+      this._dialogError = (error as { code?: string } | null)?.code === 'too_many'
+        ? this._t('More rooms, contacts or phones are ticked than can be kept. Untick some and save again.')
+        : this._t('Could not save the air advice settings.');
       // Keep the keyboard on Save, to try again.
       void this.updateComplete.then(() => {
         if (this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.dialog-foot .btn.primary')?.focus();
@@ -1215,7 +1239,7 @@ export class AirAdviceSection extends LitElement {
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
             ${admin ? html`
               <span>${this._t('Draw your rooms in the floor plan and link a SmartHomeShop sensor to get air advice for every room.')}</span>
-              <button class="btn" type="button" @click=${() => this.dispatchEvent(new CustomEvent('navigate', { detail: { page: 'zones' }, bubbles: true, composed: true }))}>${this._t('Open floor plan')}</button>
+              <button class="btn" type="button" @click=${() => this._openPlan()}>${this._t('Open floor plan')}</button>
             ` : html`<span>${this._t('Air advice starts once an administrator draws the rooms in the floor plan and links a SmartHomeShop sensor.')}</span>`}
           </div>
         ` : !rooms.length ? html`
@@ -1330,6 +1354,11 @@ export class AirAdviceSection extends LitElement {
     const actingText = WAITING_FOR[actingFor ? this._pending[actingFor]?.kind ?? '' : ''] ?? 'Waiting for the card of {room}...';
     // A window contact that stopped reporting cannot say the window closed.
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
+    // No advice: what is missing, and who can see to it.
+    const diagnosis = airDiagnosis(advice, room.plan, admin);
+    const unmeasured = !advice || !advice.available && !advice.airing;
+    // CO2 alone gives advice, but the humidity is not judged without a temperature.
+    const noWarmth = Boolean(admin && !unmeasured && advice?.humidity != null && advice.temperature == null);
     return html`
       <article class="room" aria-labelledby="air-room-${room.room_id}" data-room-card=${room.room_id}>
         <div class="room-head">
@@ -1339,11 +1368,13 @@ export class AirAdviceSection extends LitElement {
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
           : this._p(airHeadline(advice, room.plan, admin))}</p>
+        ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
-        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>` : nothing}
+        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
+          : noWarmth ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room, so its humidity is not judged. Check them in Home Assistant.')}</span></p>` : nothing}
         ${assumed ? html`<p class="hint"><ha-icon icon="mdi:floor-plan"></ha-icon><span>${admin
           ? this._t('The floor plan shows no window here, so the advice assumes one. Change this in the settings if the room has none.')
           : this._t('The floor plan shows no window here, so the advice assumes one.')}</span></p>` : nothing}
@@ -1383,9 +1414,9 @@ export class AirAdviceSection extends LitElement {
             ? this._t(advice.airings_today === 1 ? 'Aired once today, {minutes} min' : 'Aired {count} times today, {minutes} min', { count: advice.airings_today, minutes: advice.minutes_today })
             : this._t(advice.airings_today === 1 ? 'Aired once today' : 'Aired {count} times today', { count: advice.airings_today })}</span>` : nothing}
           ${through ? html`<span>${this._t('Aired through')}${this._colon()}<span data-i18n-ignore>${through}</span></span>` : nothing}
-          <span>${advice?.learned
-            ? samples === 1 ? this._t('Learned from 1 airing') : this._t('Learned from {count} airings', { count: samples })
-            : this._t('Still learning this room')}</span>
+          ${advice?.learned
+            ? html`<span>${samples === 1 ? this._t('Learned from 1 airing') : this._t('Learned from {count} airings', { count: samples })}</span>`
+            : unmeasured ? nothing : html`<span>${this._t('Still learning this room')}</span>`}
         </div>
         ${actingName ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${this._t(actingText, { room: actingName })}</span></p>` : nothing}
         <div role="status" aria-live="polite">${pending
@@ -1456,9 +1487,11 @@ export class AirAdviceSection extends LitElement {
     const mark = !ending && !advice.airing && (needed || Boolean(advice.paused_request && paused)
       || advice.available && !['wait', 'keep_closed', 'warming_up'].includes(advice.state));
     const choose = Boolean(admin && room.plan.route_missing && !advice.airing);
+    // No advice: the sensors of a room are linked in the floor plan.
+    const plan = admin && !advice.available && !advice.airing && !needed;
     const pause = !paused && (advice.recommended || needed) && !room.plan.route_missing;
     const scoped = [mark ? 'Mark as aired' : '', paused ? 'Resume' : '', pause ? 'Pause reminders' : ''].filter(Boolean);
-    const count = (ending ? (detected ? 2 : 1) : 0) + (choose ? 1 : 0) + scoped.length;
+    const count = (ending ? (detected ? 2 : 1) : 0) + (choose ? 1 : 0) + (plan ? 1 : 0) + scoped.length;
     const told = others.length > 0 && scoped.length > 0;
     // Said for every button of the row, or naming the buttons it is for.
     const named = scoped.map(label => `"${this._t(label)}"`);
@@ -1499,6 +1532,13 @@ export class AirAdviceSection extends LitElement {
         </button>
       `);
     }
+    if (plan) {
+      buttons.push(html`
+        <button class="btn" type="button" data-open-plan aria-describedby=${heading} @click=${() => this._openPlan()}>
+          <ha-icon icon="mdi:floor-plan"></ha-icon>${this._t('Open floor plan')}
+        </button>
+      `);
+    }
     if (paused) {
       buttons.push(html`
         <button class="btn" type="button" data-resume=${id} aria-describedby=${described} aria-disabled=${wait} @click=${() => !busy && this._pause(id, 0)}>
@@ -1531,6 +1571,9 @@ export class AirAdviceSection extends LitElement {
         ? this._t('No phone is linked to a person in Home Assistant yet, so every phone gets the messages for now.')
         : '';
     // Chosen phones, but none of them ticked: every message would go nowhere.
+    // More phones than are kept: said, and the rest cannot be ticked once full.
+    const phonesCapped = options.notify_services.length > AIR_MAX_PHONES;
+    const phonesFull = home.notify.services.length >= AIR_MAX_PHONES;
     const noPhone = home.notify.targets === 'services' && options.notify_services.length > 0
       && !home.notify.services.some(service => options.notify_services.includes(service));
     // No kind of message ticked: none would be sent at all.
@@ -1718,17 +1761,18 @@ export class AirAdviceSection extends LitElement {
                   ${sendHelp ? html`<small class="help" id="air-send-to-help">${sendHelp}</small>` : nothing}
                 </div>
                 ${home.notify.targets === 'services' ? html`
-                  <div class="checks" role="group" aria-label=${this._t('Chosen phones')} aria-describedby=${noPhone ? 'air-phones-help' : nothing}>
+                  <div class="checks" role="group" aria-label=${this._t('Chosen phones')} aria-describedby=${[noPhone ? 'air-phones-help' : '', phonesCapped ? 'air-phones-limit' : ''].filter(Boolean).join(' ') || nothing}>
                     ${options.notify_services.map(service => html`
                       <label class="check">
-                        <input type="checkbox" .checked=${home.notify.services.includes(service)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, services: checked(event) ? [...home.notify.services, service] : home.notify.services.filter(item => item !== service) } })}>
+                        <input type="checkbox" .checked=${home.notify.services.includes(service)} ?disabled=${phonesFull && !home.notify.services.includes(service)} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, services: checked(event) ? [...home.notify.services, service] : home.notify.services.filter(item => item !== service) } })}>
                         <span data-i18n-ignore>${this._phone(service)}</span>
                       </label>
                     `)}
                   </div>
+                  ${phonesCapped ? html`<small class="limit" id="air-phones-limit">${this._limitText(AIR_MAX_PHONES, phonesFull)}</small>` : nothing}
                   ${noPhone ? html`<small class="phones-help" id="air-phones-help">${this._t('Tick at least one phone, or no messages are sent.')}</small>` : nothing}
                 ` : nothing}
-                <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby=${noKind ? 'air-notify-kinds-help air-notify-kinds-none' : 'air-notify-kinds-help'}>
+                <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby=${noKind ? 'air-notify-kinds-none air-notify-kinds-help' : 'air-notify-kinds-help'}>
                   <span class="label" id="air-notify-kinds">${this._t('Send a message for')}</span>
                   <div class="checks">
                     <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
@@ -1816,11 +1860,17 @@ export class AirAdviceSection extends LitElement {
     const showAll = this._allVia.includes(id) || !near.length;
     const others = showAll ? candidates : near;
     const hidden = candidates.length - others.length;
+    // More rooms than are kept: said, and the rest cannot be ticked once full.
+    const viaCapped = candidates.length > AIR_MAX_VIA_ROOMS;
+    const viaFull = settings.via_room_ids.length >= AIR_MAX_VIA_ROOMS;
     // The contacts in the room's own area come first.
     const own = new Set(room.plan.area_contacts);
     const contacts = [...overview.options.contacts].sort((left, right) =>
       Number(own.has(right.entity_id)) - Number(own.has(left.entity_id)));
     const windowless = !this._opens(room);
+    // More contacts than are kept: said, and the rest cannot be ticked once full.
+    const contactsCapped = contacts.length > AIR_MAX_CONTACTS;
+    const contactsFull = settings.window_entities.length >= AIR_MAX_CONTACTS;
     const contactMode = settings.contact_mode ?? (settings.window_entities.length ? 'chosen' : 'auto');
     const names = new Map(overview.options.contacts.map(contact => [contact.entity_id, contact.name]));
     const areaNames = room.plan.area_contacts.map(entityId => names.get(entityId) || entityId);
@@ -1871,7 +1921,7 @@ export class AirAdviceSection extends LitElement {
             <small class="help" id="air-window-${id}-help">${this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
           </div>
           ${windowless && others.length ? html`
-            <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help">
+            <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${viaCapped ? ` air-via-${id}-limit` : ''}">
               <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
               <small class="help" id="air-via-${id}-help">${room.plan.route_missing && !settings.via_room_ids.length
                 ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
@@ -1881,11 +1931,12 @@ export class AirAdviceSection extends LitElement {
               <div class="checks">
                 ${others.map(other => html`
                   <label class="check">
-                    <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
+                    <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} ?disabled=${viaFull && !settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
                     <span><span data-i18n-ignore>${other.room_name}</span>${current.has(other.room_id) && !settings.via_room_ids.length ? html`<span class="route-now">${this._t('used now')}</span>` : nothing}</span>
                   </label>
                 `)}
               </div>
+              ${viaCapped ? html`<small class="limit" id="air-via-${id}-limit">${this._limitText(AIR_MAX_VIA_ROOMS, viaFull)}</small>` : nothing}
               ${hidden > 0 ? html`
                 <button class="link via-more" type="button" @click=${() => { this._allVia = [...this._allVia, id]; }}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
               ` : nothing}
@@ -1911,14 +1962,15 @@ export class AirAdviceSection extends LitElement {
             </small>
           </div>
           ${contactMode === 'chosen' && contacts.length ? html`
-            <div class="checks">
+            <div class="checks" role="group" aria-label=${this._t('Window contacts')} aria-describedby=${contactsCapped ? `air-contacts-${id}-limit` : nothing}>
               ${contacts.map(contact => html`
                 <label class="check">
-                  <input type="checkbox" .checked=${settings.window_entities.includes(contact.entity_id)} @change=${(event: Event) => this._setRoom(id, { window_entities: toggle(settings.window_entities, contact.entity_id, checked(event)) })}>
+                  <input type="checkbox" .checked=${settings.window_entities.includes(contact.entity_id)} ?disabled=${contactsFull && !settings.window_entities.includes(contact.entity_id)} @change=${(event: Event) => this._setRoom(id, { window_entities: toggle(settings.window_entities, contact.entity_id, checked(event)) })}>
                   <span data-i18n-ignore>${contact.name}</span>
                 </label>
               `)}
             </div>
+            ${contactsCapped ? html`<small class="limit" id="air-contacts-${id}-limit">${this._limitText(AIR_MAX_CONTACTS, contactsFull)}</small>` : nothing}
           ` : nothing}
           <div class="field">
             <label for="air-room-target-${id}">${this._t('Highest comfortable humidity (%)')}</label>

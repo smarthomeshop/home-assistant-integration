@@ -2159,6 +2159,10 @@ def test_switching_notifications_off_takes_their_messages_off_the_phones(monkeyp
     # Nothing shows any more: an airing that starts asks nothing of the phones.
     coordinator._clear_notification("bedroom", coordinator.store.get_air_settings())
     assert coordinator._clearing == {}
+    # A message taken off is not resent to a phone that missed it either.
+    coordinator._runtime["bedroom"]["notified"]["partly"] = {"kind": "recommend", "missed": ["mobile_app_phone"]}
+    coordinator._clear_notification("bedroom", coordinator.store.get_air_settings())
+    assert "partly" not in coordinator._runtime["bedroom"]["notified"]
 
 
 def test_an_older_copy_of_a_message_acts_for_the_rooms_it_named(monkeypatch):
@@ -2205,10 +2209,18 @@ def test_an_older_copy_of_a_message_acts_for_the_rooms_it_named(monkeypatch):
     for task in tasks:
         if inspect.iscoroutine(task):
             task.close()
-    # A request no longer remembered acts for the room alone, a button from
-    # before buttons named their request for the last request.
-    assert coordinator._spoken_for("bedroom", "00000000") == ["bedroom"]
+    # A request never sent, or no longer remembered, acts for the room alone;
+    # a button from before buttons named their request for the last request.
+    assert coordinator._spoken_for("bedroom", air_runtime._request_key(["attic"])) == ["bedroom"]
     assert coordinator._spoken_for("bedroom") == ["bedroom", "bathroom"]
+    # The newest eight requests are kept: a ninth drops the oldest.
+    oldest = air_runtime._request_key(["bedroom", "room0"])
+    for number in range(air_runtime.REQUESTS_KEPT + 1):
+        coordinator._remember_request("bedroom", {}, ["bedroom", f"room{number}"])
+    requests = coordinator._runtime["bedroom"]["notified"]["requests"]
+    assert len(requests) == air_runtime.REQUESTS_KEPT
+    assert coordinator._spoken_for("bedroom", oldest) == ["bedroom"]
+    assert coordinator._spoken_for("bedroom", air_runtime._request_key(["bedroom", "room1"])) == ["bedroom", "room1"]
     assert air_runtime._split_action("bedroom~1a2b3c4d") == ("bedroom", "1a2b3c4d")
     assert air_runtime._split_action("bedroom") == ("bedroom", None)
 

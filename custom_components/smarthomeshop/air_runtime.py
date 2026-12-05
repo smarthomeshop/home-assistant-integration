@@ -1191,6 +1191,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if isinstance(state, dict) and isinstance(state.get("notified"), dict):
             showing = bool(state["notified"].pop("showing", None))
             state["notified"].pop("withdraw", None)
+            # Nor is it resent to the phones that missed it.
+            state["notified"].pop("partly", None)
         # With notifications off only a message still on the phones is
         # taken off; a clear still to send keeps going.
         if settings["notify"]["enabled"] or showing:

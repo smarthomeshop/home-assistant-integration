@@ -454,6 +454,38 @@ def test_two_dialogs_saved_one_after_the_other_both_keep_their_changes(hass):
     assert store.settings["insulation"] == "good"
 
 
+def test_a_save_with_more_than_can_be_kept_is_refused_whole(hass):
+    store = hass.data[DOMAIN]["store"]
+    for settings, rooms in (
+        ({"humidity_target": 52}, {"bathroom": {"window_mode": "none", "via_room_ids": [f"room{n}" for n in range(7)]}}),
+        ({"humidity_target": 52}, {"bathroom": {"contact_mode": "chosen", "window_entities": [f"binary_sensor.window_{n}" for n in range(13)]}}),
+        ({"notify": {"enabled": True, "targets": "services", "services": [f"mobile_app_{n}" for n in range(13)]}}, {}),
+    ):
+        connection = _call(air_websocket.ws_set_air_settings, hass, _Connection(), settings=settings, rooms=rooms)
+        assert connection.error is not None and connection.error[0] == "too_many"
+        assert connection.result is None
+        assert store.settings == {}
+    connection = _call(
+        air_websocket.ws_set_air_room, hass, _Connection(), room_id="bathroom",
+        settings={"via_room_ids": [f"room{n}" for n in range(7)]},
+    )
+    assert connection.error is not None and connection.error[0] == "too_many"
+    assert store.settings == {}
+    # As many as are kept: every one of them is saved.
+    via = [f"room{n}" for n in range(6)]
+    contacts = [f"binary_sensor.window_{n}" for n in range(12)]
+    phones = [f"mobile_app_{n}" for n in range(12)]
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(),
+        settings={"notify": {"enabled": True, "targets": "services", "services": phones}},
+        rooms={"bathroom": {"window_mode": "none", "via_room_ids": via, "contact_mode": "chosen", "window_entities": contacts}},
+    )
+    assert connection.error is None
+    assert store.settings["notify"]["services"] == phones
+    assert store.settings["rooms"]["bathroom"]["via_room_ids"] == via
+    assert store.settings["rooms"]["bathroom"]["window_entities"] == contacts
+
+
 def test_a_save_with_an_unknown_room_keeps_everything_as_it_was(hass):
     connection = _call(
         air_websocket.ws_set_air_settings,

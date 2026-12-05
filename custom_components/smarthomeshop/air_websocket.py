@@ -34,6 +34,7 @@ from .air_settings import (
     default_room_air_settings,
     normalise_air_settings,
     normalise_room_air_settings,
+    too_many,
 )
 from .const import DOMAIN, LOGGER, SIGNAL_AIR_CHANGED
 
@@ -179,6 +180,9 @@ def _merged(current: Any, new: Any, base: Any) -> Any:
     return current if new == base else new
 
 
+_TOO_MANY = "More rooms, contacts or phones were chosen than can be kept."
+
+
 async def _save_settings(
     store, connection, msg: dict[str, Any], change: Callable[[dict[str, Any]], dict[str, Any]]
 ) -> bool:
@@ -223,6 +227,9 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
     changed = msg.get("rooms") or {}
     if any(store.get_room(room_id) is None for room_id in changed):
         connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    if too_many(msg["settings"], changed):
+        connection.send_error(msg["id"], "too_many", _TOO_MANY)
         return
 
     base = msg.get("base")
@@ -269,6 +276,9 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     store = hass.data[DOMAIN]["store"]
     if store.get_room(msg["room_id"]) is None:
         connection.send_error(msg["id"], "not_found", "Room not found")
+        return
+    if too_many(rooms={msg["room_id"]: msg["settings"]}):
+        connection.send_error(msg["id"], "too_many", _TOO_MANY)
         return
 
     def change(current: dict[str, Any]) -> dict[str, Any]:

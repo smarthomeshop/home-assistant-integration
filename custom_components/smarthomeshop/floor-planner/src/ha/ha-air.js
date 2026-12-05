@@ -141,7 +141,9 @@ const fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values
 export const airList = (names, language) => {
     if (names.length < 2 || typeof Intl.ListFormat !== 'function') return names.join(', ');
     try {
-        return new Intl.ListFormat(String(language || 'en'), { type: 'conjunction' }).format(names);
+        // British English, as the rest of the wording: "A, B and C".
+        const locale = String(language || 'en');
+        return new Intl.ListFormat(/^en(-|$)/i.test(locale) ? 'en-GB' : locale, { type: 'conjunction' }).format(names);
     } catch {
         return names.join(', ');
     }

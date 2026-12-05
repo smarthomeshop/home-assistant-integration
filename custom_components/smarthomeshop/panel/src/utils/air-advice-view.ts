@@ -138,6 +138,10 @@ export type AirTone = 'good' | 'warn' | 'urgent' | 'info' | 'active' | 'muted';
  * percentage points: the humidity score reaches the action need there.
  */
 export const HUMIDITY_REQUEST_POINTS = 8;
+/** The most rooms, contacts and phones a save keeps, as the integration does. */
+export const AIR_MAX_VIA_ROOMS = 6;
+export const AIR_MAX_CONTACTS = 12;
+export const AIR_MAX_PHONES = 12;
 /** A source text and its variables; a list of room names is joined in the language shown. */
 export type AirPhrase = [source: string, variables?: Record<string, string | number | string[]>];
 
@@ -148,7 +152,8 @@ export const airList = (names: string[], language = 'en'): string => {
   }).ListFormat;
   if (!format || names.length < 2) return names.join(', ');
   try {
-    return new format(language, { type: 'conjunction' }).format(names);
+    // British English, as the rest of the wording: "A, B and C".
+    return new format(/^en(-|$)/i.test(language) ? 'en-GB' : language, { type: 'conjunction' }).format(names);
   } catch {
     return names.join(', ');
   }
@@ -222,7 +227,7 @@ const raised = (advice: AirAdvice): boolean => {
  * Some readings, but none the advice can go on: only a temperature, or a
  * humidity without the temperature it needs.
  */
-const airTooFewReadings = (advice: AirAdvice | null): boolean =>
+export const airTooFewReadings = (advice: AirAdvice | null): boolean =>
   Boolean(advice && !advice.available && !advice.airing
     && (advice.temperature != null || advice.humidity != null || advice.co2 != null));
 
@@ -234,7 +239,7 @@ export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute 
   // Fine itself, but the request of the rooms behind it needs its window.
   if (advice && airWindowIsNeeded(advice, route)) return { label: 'Window needed', tone: 'urgent' };
   if (!advice || !advice.available && !advice.airing) {
-    return { label: airTooFewReadings(advice) ? 'Not enough readings' : 'No measurements', tone: 'muted' };
+    return { label: airTooFewReadings(advice) ? 'Not enough measurements' : 'No measurements', tone: 'muted' };
   }
   if (airSnoozed(advice, now, route)) return { label: 'Paused', tone: 'muted' };
   switch (advice.state) {
@@ -423,6 +428,30 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
 };
 
 /**
+ * Under the headline of a room without advice: what is missing, and who can
+ * see to it. Nothing while its window is needed for other rooms, as the
+ * headline then asks for that.
+ */
+export const airDiagnosis = (
+  advice: AirAdvice | null,
+  route: AirRoute | null,
+  admin = true,
+): { icon: string; text: AirPhrase } | null => {
+  if (advice && (advice.available || advice.airing)) return null;
+  if (airWindowIsNeeded(advice, route)) return null;
+  const damp = Boolean(advice && advice.humidity != null && advice.temperature == null);
+  const icon = damp ? 'mdi:thermometer-off' : 'mdi:access-point-network-off';
+  if (!admin) return { icon, text: ['An administrator can check its sensors.'] };
+  if (damp) {
+    return { icon, text: ['The humidity can only be judged together with the temperature. Check the SmartHomeShop sensors of this room in Home Assistant.'] };
+  }
+  if (airTooFewReadings(advice)) {
+    return { icon, text: ['Air advice also needs CO2 or humidity. Check that a SmartHomeShop sensor that measures one of them is linked to this room and online.'] };
+  }
+  return { icon, text: ['Check that a SmartHomeShop sensor with CO2 or humidity is linked to this room and online.'] };
+};
+
+/**
  * The one sentence that says what to do. `admin` is false for somebody who
  * cannot open the settings, who is then pointed to somebody who can.
  */
@@ -430,18 +459,14 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
+  // What the room reports. What is missing, and who can see to it, follows
+  // under it (airDiagnosis).
   if (advice && airTooFewReadings(advice)) {
-    // Which reading is missing, for whoever can do something about it.
-    if (!admin) return ['Not enough readings from this room right now. An administrator can check its sensors.'];
     return advice.humidity != null && advice.temperature == null
-      ? ['Not enough readings for air advice. This room reports its humidity but no temperature, which the humidity needs. Check its SmartHomeShop sensors in Home Assistant.']
-      : ['Not enough readings for air advice. This room reports only its temperature. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.'];
+      ? ['This room reports its humidity but not its temperature.']
+      : ['This room reports only its temperature.'];
   }
-  if (!advice || !advice.available && !advice.airing) {
-    return admin
-      ? ['No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.']
-      : ['No measurements from this room right now. An administrator can check its sensors.'];
-  }
+  if (!advice || !advice.available && !advice.airing) return ['No measurements from this room right now.'];
   const via = route && !route.has_window && route.via_names.length ? route.via_names : [];
   // The advised time counts on every window that opens, so ask for all of them.
   const windows = (route?.route_windows ?? 1) > 1 ? 'many' : 'one';
@@ -513,7 +538,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'ok':
       return ['No need to air right now.'];
     default:
-      return ['No measurements from this room. Check that a SmartHomeShop sensor with CO2 or humidity is linked to it and online.'];
+      return ['No measurements from this room right now.'];
   }
 };
 

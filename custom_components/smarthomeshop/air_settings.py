@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from typing import Any
 
@@ -20,6 +21,11 @@ NOTIFY_TARGETS = ("home", "all", "services")
 WINDOW_MODES = ("auto", "window", "none")
 # Window contacts: from the Home Assistant area, chosen by hand, or none at all.
 CONTACT_MODES = ("auto", "chosen", "none")
+# The most that is kept of each list. A save with more is refused
+# (`too_many`) rather than cut short; the panel stops there as well.
+MAX_VIA_ROOMS = 6
+MAX_CONTACTS = 12
+MAX_SERVICES = 12
 
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
@@ -78,7 +84,7 @@ def _entity(value: Any) -> str | None:
     return value if isinstance(value, str) and _ENTITY.match(value) else None
 
 
-def _entities(value: Any, limit: int = 12) -> list[str]:
+def _entities(value: Any, limit: int = MAX_CONTACTS) -> list[str]:
     if not isinstance(value, list):
         return []
     found: list[str] = []
@@ -94,6 +100,30 @@ def _time(value: Any, fallback: str) -> str:
 
 def _choice(value: Any, options: tuple[str, ...] | dict[str, Any], fallback: str) -> str:
     return value if isinstance(value, str) and value in options else fallback
+
+
+def _count(value: Any, valid: Callable[[Any], bool]) -> int:
+    return len({item for item in value if valid(item)}) if isinstance(value, list) else 0
+
+
+def too_many(home: Any = None, rooms: Any = None) -> bool:
+    """Whether a save holds more rooms, contacts or phones than are kept.
+
+    Such a save is refused as a whole, so nothing that was ticked is dropped
+    without a word.
+    """
+    notify = home.get("notify") if isinstance(home, dict) else None
+    services = notify.get("services") if isinstance(notify, dict) else None
+    if _count(services, lambda item: isinstance(item, str) and bool(_SERVICE.match(item))) > MAX_SERVICES:
+        return True
+    for room in rooms.values() if isinstance(rooms, dict) else ():
+        if not isinstance(room, dict):
+            continue
+        if _count(room.get("via_room_ids"), lambda item: isinstance(item, str) and bool(item)) > MAX_VIA_ROOMS:
+            return True
+        if _count(room.get("window_entities"), lambda item: _entity(item) is not None) > MAX_CONTACTS:
+            return True
+    return False
 
 
 def normalise_room_air_settings(raw: Any) -> dict[str, Any]:
@@ -113,7 +143,9 @@ def normalise_room_air_settings(raw: Any) -> dict[str, Any]:
     room["window_mode"] = _choice(raw.get("window_mode"), WINDOW_MODES, "auto")
     via = raw.get("via_room_ids")
     room["via_room_ids"] = (
-        [str(item) for item in via if isinstance(item, str) and item][:6]
+        list(dict.fromkeys(item for item in via if isinstance(item, str) and item))[
+            :MAX_VIA_ROOMS
+        ]
         if isinstance(via, list)
         else []
     )
@@ -150,11 +182,13 @@ def normalise_air_settings(raw: Any) -> dict[str, Any]:
     settings["notify"] = {
         "enabled": notify.get("enabled") is True,
         "targets": _choice(notify.get("targets"), NOTIFY_TARGETS, "home"),
-        "services": [
-            item
-            for item in (services if isinstance(services, list) else [])
-            if isinstance(item, str) and _SERVICE.match(item)
-        ][:12],
+        "services": list(
+            dict.fromkeys(
+                item
+                for item in (services if isinstance(services, list) else [])
+                if isinstance(item, str) and _SERVICE.match(item)
+            )
+        )[:MAX_SERVICES],
         "quiet_start": _time(notify.get("quiet_start"), "22:00"),
         "quiet_end": _time(notify.get("quiet_end"), "07:00"),
         "cooldown_minutes": int(_number(notify.get("cooldown_minutes"), 15, 720, 120)),

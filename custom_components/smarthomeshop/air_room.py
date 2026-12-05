@@ -747,12 +747,19 @@ def step_room(
                     second=0, microsecond=0
                 )
 
+    # A temperature alone says nothing about the air itself: with nothing
+    # else measured, the room has advice only while it asks to cool down or
+    # to keep the windows closed, or while it is being aired.
+    cooling_only = set(advice.scores) == {"cooling"}
+    available = bool(advice.scores) and not (
+        cooling_only and advice.state in ("ok", "unknown") and airing is None
+    )
     result = advice.as_dict()
     result.update(
         {
             "state": shown_state,
             "recommended": recommended and not snoozed,
-            "available": bool(advice.scores),
+            "available": available,
             "temperature": temperature,
             "humidity": humidity,
             "co2": None if effective_co2 is None else round(effective_co2),
