@@ -660,10 +660,11 @@ def _ceiling(
     time_constant: float,
 ) -> tuple[float, str]:
     """Return the longest this room may be aired, and what sets it."""
-    temperature = conditions.temperature
+    # Without a room temperature it is taken as 20 °C, as for the airflow.
+    temperature = conditions.temperature if conditions.temperature is not None else 20.0
     outdoor = conditions.outdoor_temperature
     longest, reason = float(settings.max_minutes), "maximum"
-    if conditions.heating and temperature is not None and outdoor is not None:
+    if conditions.heating and outdoor is not None:
         limit = minutes_until_drop(
             temperature,
             outdoor,

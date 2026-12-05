@@ -2430,7 +2430,7 @@ def test_a_room_behind_says_aired_enough_itself_when_its_window_room_cannot(monk
     asyncio.run(coordinator._send_notifications(data, {"bathroom": ["bedroom"]}, settings, now))
     messages = {call[2]["title"]: call[2]["message"] for call in coordinator.hass.calls}
     # The bedroom has nothing to say yet, so the bathroom says it, naming the window.
-    assert messages == {"Bathroom: aired enough": "The air is fresh again. You can close the window in Bedroom."}
+    assert messages == {"Bathroom: aired enough": "The air is refreshed. You can close the window in Bedroom."}
     # When the bedroom says the same, it speaks for the window, once.
     coordinator.hass.calls.clear()
     coordinator._runtime = {room_id: {} for room_id in data}

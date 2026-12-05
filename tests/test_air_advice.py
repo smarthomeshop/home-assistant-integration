@@ -230,6 +230,19 @@ def test_heating_season_limits_how_far_the_room_cools():
     assert 1 <= frost.minutes < 3
 
 
+def test_the_warmth_limit_takes_20_degrees_without_a_room_temperature():
+    base = {
+        "humidity": None, "co2": 1700, "heating": True,
+        "outdoor_temperature": 3, "outdoor_humidity": 80,
+    }
+    unmeasured = evaluate(Conditions(temperature=None, **base), BEDROOM)
+    measured = evaluate(Conditions(temperature=20, **base), BEDROOM)
+    assert unmeasured.limited_by == "temperature"
+    assert unmeasured.minutes == measured.minutes
+    assert unmeasured.limit_minutes == measured.limit_minutes
+    assert unmeasured.limit_reason == "temperature"
+
+
 @pytest.mark.parametrize(
     ("needed", "ceiling", "minutes", "limited_by"),
     [

@@ -208,12 +208,13 @@ In short, each room card shows one of these:
 - **No measurements** while its sensors report nothing, and **Not enough
   measurements** while they report only a temperature, or a humidity without
   the temperature it needs. The card says what the room reports and, under
-  that, what to check. An administrator also gets **Open floor plan** there,
-  where sensors are linked to rooms. A temperature alone only gives advice to
-  cool down (**Air now** or **Keep windows closed** in a hot room); otherwise
-  the room shows **Not enough measurements**, never **Air is fine**. A room
-  with CO2 and a humidity but no temperature still gets advice for its CO2,
-  and its card tells an administrator that its humidity is not judged.
+  that, what to check. When nothing or only a temperature comes in, an
+  administrator also gets **Open floor plan** there, where sensors are linked
+  to rooms. A temperature alone only gives advice to cool down (**Air now**,
+  **Air when cooler outside** or **Keep windows closed** in a hot room);
+  otherwise the room shows **Not enough measurements**, never **Air is
+  fine**. A room with CO2 and a humidity but no temperature still gets advice
+  for its CO2, and its card says that its humidity is not judged.
 
 The details:
 
@@ -330,13 +331,14 @@ The details:
   leave open. When no such room can be found, the advice asks you to choose
   one in the settings; the rooms a door leads to are listed first, and up to
   six can be ticked. Where there is more to choose from than that, the
-  settings say how many can be ticked, and a save with more is refused
-  instead of cut short. Rooms aired through the same window agree on it: one
-  room does not say close while the other still needs fresh air, and a
-  reason to close that is about the window itself (the room got too cold or
-  too warm, or the window has been open long enough while you heat) counts
-  for both, naming the room it is about. A hallway aired through two rooms
-  closes both windows together.
+  settings say how many can be ticked, and a save with more is refused instead
+  of cut short. A room, contact or phone you ticked that has since gone stays
+  listed, marked **No longer available**, until you untick it. Rooms aired
+  through the same window agree on it: one room does not say close while the
+  other still needs fresh air, and a reason to close that is about the window
+  itself (the room got too cold or too warm, or the window has been open long
+  enough in the heating season) counts for both, naming the room it is about.
+  A hallway aired through two rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. Without an outdoor
@@ -391,7 +393,7 @@ phone through the Home Assistant app:
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
 - **Close the window**, when the room cools down too far, when the window
-  has been open too long while the heating is on, or when it gets warmer
+  has been open too long in the heating season, or when it gets warmer
   outside than inside (a short airing for fresh air on a hot day first gets
   its minutes).
 

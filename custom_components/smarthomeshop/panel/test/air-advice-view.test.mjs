@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   airBadge,
   airDiagnosis,
+  airGone,
   airEffect,
   airHeadline,
   airLimit, airLimitIcon,
@@ -109,7 +110,7 @@ test('the headline tells what to do', () => {
   );
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'cooled' }), window)[0], 'The room has cooled down. Close the window to keep the warmth in.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'heat' }), window)[0], 'It is warmer outside than inside now. Close the window to keep the heat out.');
-  assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), window)[0], 'The heating is on and the window has been open for a long time. Close it to keep the warmth in.');
+  assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), window)[0], 'The window has been open for a long time. Close it to keep the warmth in.');
   assert.equal(airHeadline(null, null)[0], 'No measurements from this room right now.');
   assert.equal(airHeadline(advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null }), window)[0], 'No measurements from this room right now.');
 });
@@ -172,7 +173,7 @@ test('closing names the room whose window is open', () => {
   assert.equal(airHeadline(advice({ state: 'aired_enough', airing: { elapsed_minutes: 6 } }), { ...window, route_windows: 2 })[0],
     'The air is refreshed. You can close the windows.');
   assert.equal(airHeadline(advice({ state: 'close_window', close_reason: 'long' }), { ...via, route_windows: 2 })[0],
-    'The heating is on and the windows in {rooms} have been open for a long time. Close them to keep the warmth in.');
+    'The windows in {rooms} have been open for a long time. Close them to keep the warmth in.');
   // Without the readings to judge by, the planned time is all that is known.
   assert.equal(airHeadline(advice({ state: 'aired_enough', airing: { elapsed_minutes: 6, unmeasured: true } }), window)[0],
     'The planned airing time is over. You can close the window.');
@@ -730,11 +731,15 @@ test('a room with too few readings says which one is missing', () => {
   assert.ok(source.includes('${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}'));
   // Nothing is being learned without readings.
   assert.ok(source.includes("unmeasured ? nothing : html`<span>${this._t('Still learning this room')}</span>`"));
-  // An administrator gets a way to where sensors are linked.
-  assert.ok(source.includes("const plan = admin && !advice.available && !advice.airing && !needed;"));
+  // An administrator gets a way to where sensors are linked, unless only a
+  // temperature is missing next to a humidity: that sensor is to check.
+  assert.ok(source.includes("const plan = admin && !advice.available && !advice.airing && !needed && advice.humidity == null;"));
   assert.ok(source.includes("<ha-icon icon=\"mdi:floor-plan\"></ha-icon>${this._t('Open floor plan')}"));
-  // CO2 with a humidity but no temperature: the humidity is not judged, said.
+  // CO2 with a humidity but no temperature: the humidity is not judged, said
+  // to everyone.
+  assert.ok(source.includes("const noWarmth = Boolean(!unmeasured && advice?.humidity != null && advice.temperature == null);"));
   assert.ok(source.includes("this._t('No temperature comes from the SmartHomeShop sensors of this room, so its humidity is not judged. Check them in Home Assistant.')"));
+  assert.ok(source.includes("this._t('Its humidity is not judged without a temperature. An administrator can check its sensors.')"));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of [
       'Not enough measurements',
@@ -778,8 +783,31 @@ test('the settings say how many rooms, contacts and phones can be ticked', () =>
   // With no kind of message ticked, the warning is read first.
   assert.ok(source.includes("noKind ? 'air-notify-kinds-none air-notify-kinds-help' : 'air-notify-kinds-help'"));
   // In forced colours badges, chips and notices keep an outline.
-  assert.ok(source.includes('.badge, .chip, .status { border: 1px solid CanvasText; }'));
+  assert.ok(source.includes('.badge, .chip, .status, .tag { border: 1px solid CanvasText; }'));
   assert.ok(source.includes('.chip-toggle { border: 1px solid ButtonText; }'));
+});
+
+test('ticked rooms, contacts and phones that are gone stay listed to untick', () => {
+  // Saved before or ticked now, each once, and only those no longer offered.
+  assert.deepEqual(airGone(['a', 'gone', 'b'], ['b', 'gone', 'new'], ['a', 'b']), ['gone', 'new']);
+  assert.deepEqual(airGone(undefined, ['a'], new Set(['a'])), []);
+  // Unticked, a gone one stays listed until the dialog closes.
+  assert.deepEqual(airGone(['gone'], [], []), ['gone']);
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('${[...options.notify_services, ...gonePhones].map(service => html`'));
+  assert.ok(source.includes('${goneVia.map(other => html`'));
+  assert.ok(source.includes('${goneContacts.map(entity => html`'));
+  // They count toward the limit; the line says so once a group is full and is
+  // a live region, so filling a group is announced.
+  assert.ok(source.includes('const phonesCapped = options.notify_services.length + gonePhones.length > AIR_MAX_PHONES;'));
+  assert.ok(source.includes('const viaCapped = candidates.length + goneVia.length > AIR_MAX_VIA_ROOMS;'));
+  assert.ok(source.includes('const contactsCapped = contacts.length + goneContacts.length > AIR_MAX_CONTACTS;'));
+  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, full) : nothing}</small>'));
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const text of ['No longer available', 'Removed room', 'Chosen contacts', 'Its humidity is not judged without a temperature. An administrator can check its sensors.']) {
+      assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
+    }
+  }
 });
 
 test('the help lines quote the message labels they name', () => {

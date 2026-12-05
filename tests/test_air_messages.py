@@ -168,7 +168,7 @@ def test_the_time_counts_on_every_window_so_all_of_them_open():
 def test_closing_at_the_planned_limit_has_its_own_message():
     _title, text = build_message("close", _room(state="close_window", close_reason="limit"), "en")
     assert text == (
-        "Close the window now so the room does not cool down too far. Air again a little later."
+        "Close the window now so the room stays warm. Air again a little later."
     )
 
 
@@ -211,9 +211,9 @@ def test_aired_enough_names_the_co2_that_was_the_reason():
     _title, estimated = build_message(
         "enough", _room(co2=640.0, co2_estimated=True, airing_reason="co2"), "en"
     )
-    assert estimated == "The air is fresh again. You can close the window."
+    assert estimated == "The air is refreshed. You can close the window."
     _title, humidity = build_message("enough", _room(airing_reason="humidity"), "en")
-    assert humidity == "The air is fresh again. You can close the window."
+    assert humidity == "The air is refreshed. You can close the window."
 
 
 def test_closing_the_window_says_what_happened():
@@ -230,7 +230,7 @@ def test_closing_the_window_says_what_happened():
     title, _text = build_message("close", _room(close_reason="humid", airing=airing), "nl")
     assert title == "Bedroom: tijd om het raam dicht te doen"
     _title, long = build_message("close", _room(close_reason="long", airing=airing), "en")
-    assert long == "Aired for 26 minutes while the heating is on. Close the window to keep the warmth in."
+    assert long == "Aired for 26 minutes. Close the window to keep the warmth in."
     _title, heat = build_message("close", _room(close_reason="heat", airing=airing), "en")
     assert heat.startswith("It is warmer outside than inside now.")
 
@@ -354,7 +354,7 @@ def test_a_shared_window_closing_for_another_room_names_that_room():
         "nl",
     )
     assert limit == (
-        "Doe het raam nu dicht, zodat Bathroom niet te ver afkoelt. Lucht straks nog een keer."
+        "Doe het raam nu dicht, zodat Bathroom warm blijft. Lucht straks nog een keer."
     )
     # Heat is about outside, not about the other room.
     _title, heat = build_message(

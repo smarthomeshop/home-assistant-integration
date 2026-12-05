@@ -440,6 +440,40 @@ def test_after_i_did_not_air_the_same_fall_starts_no_new_airing():
     assert room.state["detect_after"] is None
 
 
+def test_i_did_not_air_takes_back_the_fall_of_the_estimated_co2():
+    # No CO2 sensor: the CO2 is estimated from presence. Somebody is in, so
+    # it builds up; then the room cools and dries, which is taken for an airing.
+    room = Room(co2=None, window_open=None, occupied=True, temperature=21.0, humidity=50.0)
+    for _ in range(60):
+        room.step(10)
+    for _ in range(4):
+        room.step()
+    before = room.result["co2"]
+    assert before > 1200
+    assert room.result["state"] == "air"
+    falling = [(20.7, 48.5), (20.4, 47.5), (20.1, 46.5), (19.9, 45.8), (19.7, 45.2),
+               (19.5, 44.6), (19.4, 44.2), (19.3, 43.8), (19.2, 43.4), (19.1, 43.0), (19.0, 42.7)]
+    for temperature, humidity in falling:
+        room.step(temperature=temperature, humidity=humidity)
+    assert room.result["airing"]["source"] == "detected"
+    # While it counts as an airing the estimate falls ...
+    assert room.result["co2"] < before
+    # ... and what the closed room reaches is kept with it.
+    closed = room.state["session"]["closed_co2"]
+    assert closed > before
+
+    room.state, events = end_airing(room.state, room.now, latest=room.samples[-1], aired=False)
+    assert events[-1]["counted"] is False
+    assert room.state["estimated_co2"] == pytest.approx(closed)
+    room.step(temperature=19.0, humidity=42.7)
+    # No airing recorded, and the room asks what it asked before.
+    assert room.result["airing"] is None
+    assert room.result["airings_today"] == 0
+    assert room.result["co2"] >= before
+    assert room.result["state"] == "air"
+    assert room.result["recommended"] is True
+
+
 def test_a_reading_that_drops_out_is_said_on_the_airing():
     room = Room(co2=1500.0, occupied=True)
     room.step()

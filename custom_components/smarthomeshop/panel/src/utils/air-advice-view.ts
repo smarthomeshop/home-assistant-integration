@@ -142,6 +142,19 @@ export const HUMIDITY_REQUEST_POINTS = 8;
 export const AIR_MAX_VIA_ROOMS = 6;
 export const AIR_MAX_CONTACTS = 12;
 export const AIR_MAX_PHONES = 12;
+
+/**
+ * Ticked items that are no longer offered (a contact, phone or room that is
+ * gone), each once: listed after the others, so they can be unticked.
+ */
+export const airGone = (
+  saved: readonly string[] | undefined,
+  ticked: readonly string[],
+  offered: Iterable<string>,
+): string[] => {
+  const present = new Set(offered);
+  return [...new Set([...(saved ?? []), ...ticked])].filter(item => !present.has(item));
+};
 /** A source text and its variables; a list of room names is joined in the language shown. */
 export type AirPhrase = [source: string, variables?: Record<string, string | number | string[]>];
 
@@ -360,8 +373,8 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     many: ['The room is now about as humid as the air outside, so airing longer does not dry it. Close the windows.', 'The room is now about as humid as the air outside, so airing longer does not dry it. Close the windows in {rooms}.'],
   },
   long: {
-    one: ['The heating is on and the window has been open for a long time. Close it to keep the warmth in.', 'The heating is on and the window in {rooms} has been open for a long time. Close it to keep the warmth in.'],
-    many: ['The heating is on and the windows have been open for a long time. Close them to keep the warmth in.', 'The heating is on and the windows in {rooms} have been open for a long time. Close them to keep the warmth in.'],
+    one: ['The window has been open for a long time. Close it to keep the warmth in.', 'The window in {rooms} has been open for a long time. Close it to keep the warmth in.'],
+    many: ['The windows have been open for a long time. Close them to keep the warmth in.', 'The windows in {rooms} have been open for a long time. Close them to keep the warmth in.'],
   },
 };
 

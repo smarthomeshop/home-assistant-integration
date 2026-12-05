@@ -208,6 +208,10 @@ def end_airing(
         return state, []
     events: list[dict[str, Any]] = []
     if not aired:
+        # No window was open: the estimated CO2 of a room without a sensor
+        # goes back to what the closed room reached meanwhile.
+        if state["estimated_co2"] is not None and _is_number(session.get("closed_co2")):
+            state["estimated_co2"] = float(session["closed_co2"])
         state["session"] = None
         state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
         events.append(
@@ -378,7 +382,24 @@ def step_room(
     else:
         # Gone quiet: carry on from what it last measured, not from fresh air.
         estimate = state["estimated_co2"] or held or OUTDOOR_CO2_PPM
+        # An airing recognised from the readings can still turn out to be
+        # none ("I did not air"): what the closed room would have reached
+        # meanwhile is kept with it, to go back to.
+        provisional = session is not None and session.get("source") == "detected"
+        if provisional and not _is_number(session.get("closed_co2")):
+            session["closed_co2"] = round(estimate, 1)
         if step > 0:
+            if provisional:
+                session["closed_co2"] = round(
+                    co2_after_presence(
+                        float(session["closed_co2"]),
+                        1.0 if occupied else 0.0,
+                        volume,
+                        step,
+                        CLOSED_AIR_CHANGES_PER_HOUR,
+                    ),
+                    1,
+                )
             if session is not None and session.get("time_constant"):
                 estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
                     -step / session["time_constant"]
