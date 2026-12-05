@@ -627,9 +627,28 @@ class SmartHomeShopStore:
         return normalise_air_settings(self._data.get("air_advice"))
 
     async def async_set_air_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
-        """Save the air advice settings."""
-        self._data["air_advice"] = normalise_air_settings(settings)
-        await self.async_save()
+        """Save the air advice settings and confirm Home Assistant wrote them.
+
+        A write that fails, also one Home Assistant only logs, puts the previous
+        settings back, so the advice never runs on settings a restart would lose.
+        """
+        had = "air_advice" in self._data
+        previous = self._data.get("air_advice")
+        expected = normalise_air_settings(settings)
+        self._data["air_advice"] = copy.deepcopy(expected)
+        try:
+            await self.async_save()
+            store = getattr(self, "_store", None)
+            if store is not None and hasattr(store, "async_load"):
+                persisted = await store.async_load()
+                if not isinstance(persisted, dict) or persisted.get("air_advice") != expected:
+                    raise OSError("Air advice settings storage write was not confirmed")
+        except Exception:
+            if had:
+                self._data["air_advice"] = previous
+            else:
+                self._data.pop("air_advice", None)
+            raise
         return self.get_air_settings()
 
     def get_air_runtime(self) -> dict[str, Any]:

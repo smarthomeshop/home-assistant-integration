@@ -110,7 +110,7 @@ def _coordinator(rooms=("bathroom", "bedroom")):
     coordinator.calls = []
 
     def answer(name, known):
-        async def call(room_ids, *args):
+        async def call(room_ids, *args, **_options):
             coordinator.calls.append((name, room_ids, *args))
             chosen = list(rooms) if room_ids is None else room_ids
             return [room_id for room_id in chosen if room_id in known]

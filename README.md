@@ -246,9 +246,9 @@ The details:
   - While you heat, an airing planned at those 30 minutes, or kept short so
     the room does not cool down too much, ends then. The message says so and
     asks you to air again a little later.
-  - While you heat, any other airing may go on to twice its planned time, and
-    to at least 10 minutes. It ends earlier when the room has cooled down by
-    the most you allow.
+  - While you heat, any other airing may go on for up to twice its planned
+    time, and at least 10 minutes in all. It ends earlier when the room has
+    cooled down by the most you allow.
   - Without heating, the room asks you to keep the window open until the air
     is fresh.
   - An airing advised only briefly ends at its planned time, as above.
@@ -312,8 +312,14 @@ The details:
   again. The hint to air once it is cooler outside stays put the same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
-from your own outdoor temperature and humidity sensors. Open the settings with
-the cog next to **Air advice** on the Dashboard (administrators only).
+from your own outdoor temperature and humidity sensors. The advice also keeps
+an average outdoor temperature over about a day, for the heating season and
+the mould risk. Through a gap in the outdoor readings it keeps that average
+for up to 12 hours; after that it counts as unknown until the readings come
+back, and then it starts again from them. Open the settings with
+the cog next to **Air advice** on the Dashboard (administrators only). A save
+is only kept once Home Assistant has written it; when that fails, the
+settings dialog says so and the advice keeps the settings it had.
 
 ### Notifications
 
@@ -342,10 +348,15 @@ the messages, and the settings say so. Quiet hours keep the night silent: an
 when they end, if it still applies. Only when the window was opened less than
 an hour ago it comes right away, so a window you just opened is not forgotten.
 A room does not ask again within the time you set, and a room without a way
-to air it gets no message to open a window. A message counts as sent once a
-phone has it. A phone that did not accept it is tried again on the next two
-updates, as long as the message still applies; the phones that got it are not
-sent it twice.
+to air it gets no message to open a window. A message counts as sent to a
+phone once Home Assistant has handed it to that phone's notify service;
+whether the phone shows it is up to the phone and the app. A phone whose
+service did not take it is tried again on the next two updates, as long as
+the message still applies. After the third try the message counts as sent,
+so a phone that is switched off does not get a new try every minute, and the
+phones that got it are not sent it twice. When the advice of a room is turned
+off, its message is taken off the phones, and the buttons of a copy that is
+left do nothing.
 
 Rooms aired through the same window get one request. Rooms without a window
 that are aired through the same room, and a hallway aired through two rooms,
@@ -382,16 +393,20 @@ join the same request too:
   as aired** button entity of such a room, count for every room in it: the
   rooms that ask and the room whose window they need. The card says which
   rooms, and a message names the rooms its buttons count for that it does not
-  name already. While one of them is busy, every card of the request waits
-  for it and says what is being done, for example "Recording the airing for
-  Bijkeuken, Gastentoilet, and Gastenkamer...". After a tap the card says
+  name already, also the room whose window it needs. While one of them is
+  busy, the card you pressed says what is being done, for example "Recording
+  the airing for Bijkeuken, Gastentoilet, and Gastenkamer...", and the other
+  cards of the request wait. After a tap the card says
   which rooms were recorded or paused, and which of them still need fresh air
   when their sensors still ask. When the advice of the room was turned off in
   the meantime, it says "Air advice was turned off for this room." Rooms
   paused together resume together, and the room whose window they need shows
   **Paused** with them. A room with a window that was paused on its own still
   shows **Window needed** when a room behind it asks, also when it asks for
-  air itself, as that room's request is not paused.
+  air itself, as that room's request is not paused, and says until when its
+  own reminders are paused. A pause of the request does not shorten a longer
+  pause that room had on its own: it keeps that pause, and Resume on the
+  request does not end it.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on

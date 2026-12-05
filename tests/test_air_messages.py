@@ -393,3 +393,12 @@ def test_a_message_says_which_other_rooms_its_buttons_count_for():
     assert build_message("recommend", room, "de")[1].endswith(
         'Die Schaltflächen "Gelüftet" und "1 Stunde pausieren" gelten auch für Living room und Hall.'
     )
+    assert build_message("recommend", room, "nl")[1].endswith(
+        'De knoppen "Gelucht" en "1 uur pauzeren" gelden ook voor Living room en Hall.'
+    )
+    assert build_message("recommend", room, "fr")[1].endswith(
+        'Les boutons "Aéré" et "Pause d\'une heure" valent aussi pour Living room et Hall.'
+    )
+    assert build_message("recommend", room, "es")[1].endswith(
+        'Los botones "Ventilado" y "Pausar 1 hora" también cuentan para Living room y Hall.'
+    )

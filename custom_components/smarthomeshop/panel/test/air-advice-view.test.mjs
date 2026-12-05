@@ -723,7 +723,7 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.equal(airSnoozed(askingAlone, NOW, window), false);
   assert.deepEqual(airBadge(askingAlone, NOW, window), { label: 'Window needed', tone: 'urgent' });
   assert.deepEqual(airHeadline(askingAlone, window, true)[0], 'Open the window here for about {minutes} minutes to air {rooms}.');
-  assert.deepEqual(airWindowOwn(askingAlone, window), ['This room needs fresh air too; only its own reminders are paused.']);
+  assert.deepEqual(airWindowOwn(askingAlone, window), ['This room needs fresh air too. Its own reminders are paused until {time}.', { time: askingAlone.snoozed_until }]);
   // Not paused, it asks itself and opens the window anyway.
   assert.equal(airWindowIsNeeded(advice({ ...askingAlone, recommended: true, snoozed_until: null }), window), false);
   // Paused together with that request: nobody asks, so nothing is shared;

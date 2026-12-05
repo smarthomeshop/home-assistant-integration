@@ -154,8 +154,10 @@ export class AirAdviceSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @state() private _overview: AirOverview | null = null;
   @state() private _error = '';
-  /** Said above the cards when the card of a room went away with its advice. */
-  /** A room whose advice was turned off while an action on its card ran. */
+  /**
+   * A room whose advice was turned off while an action on its card ran:
+   * said above the cards while its card is gone.
+   */
   @state() private _gone: { id: string; name: string } | null = null;
   /** What an action that runs is doing, on the card it was pressed on. */
   @state() private _pending: Record<string, { kind: string; text: string }> = {};
@@ -467,7 +469,10 @@ export class AirAdviceSection extends LitElement {
     if (!phrase) return '';
     const [source, variables = {}] = phrase;
     const filled: Record<string, string | number> = {};
-    for (const [key, item] of Object.entries(variables)) filled[key] = Array.isArray(item) ? this._list(item) : item;
+    // Names become a list; {time} is a moment, shown as a clock time.
+    for (const [key, item] of Object.entries(variables)) {
+      filled[key] = Array.isArray(item) ? this._list(item) : key === 'time' ? this._time(String(item)) : item;
+    }
     return this._t(source, filled);
   }
 
@@ -598,6 +603,7 @@ export class AirAdviceSection extends LitElement {
         ? { kind: 'pause', text: say('Pausing reminders...', 'Pausing reminders for {rooms}...') }
         : { kind: 'resume', text: say('Turning reminders on again...', 'Turning reminders on again for {rooms}...') };
     }
+    if (message.type === 'smarthomeshop/air/end_airing') return { kind: 'end', text: this._t('Ending the airing...') };
     return { kind: 'other', text: this._t('Saving...') };
   }
 
@@ -729,13 +735,18 @@ export class AirAdviceSection extends LitElement {
     void this._act(`aired:${roomId}`, { type: 'smarthomeshop/air/mark_aired', room_id: roomId }, overview => {
       const room = overview.rooms.find(item => item.room_id === roomId);
       const asks = (item: AirRoom | undefined) => item?.advice?.state === 'air' || item?.advice?.state === 'air_briefly';
-      // Still asked: by this room, or by the rooms behind its window.
-      const asking = asks(room) || Boolean(room?.advice && airWindowIsNeeded(room.advice, room.plan));
       // Only the rooms that were recorded: one with its window open is not.
       const rooms = this._roomsDone(overview, roomId, asked);
-      // Which of them still ask, when not all of them do: named, so a room
-      // that is fine itself does not seem to be told it is not.
-      const still = rooms.filter(name => asks(overview.rooms.find(item => item.room_name === name)));
+      // Which of them still ask, by room: named when not all of them do, so
+      // a room that is fine itself does not seem to be told it is not.
+      const done = overview.changed ?? [roomId, ...asked];
+      const still = done
+        .map(id => overview.rooms.find(item => item.room_id === id))
+        .filter(item => asks(item))
+        .map(item => item!.room_name);
+      // Still asked: by any room recorded, by this room, or by the rooms
+      // behind its window.
+      const asking = still.length > 0 || asks(room) || Boolean(room?.advice && airWindowIsNeeded(room.advice, room.plan));
       const text = !rooms.length
         ? this._t(asking ? 'Airing recorded, but the sensors still ask for fresh air.' : 'Airing recorded.')
         : !asking
@@ -1235,12 +1246,10 @@ export class AirAdviceSection extends LitElement {
     const notice = said && (said.state === undefined || said.state === this._shown(room)) ? said : undefined;
     // An action runs from this card: said while it runs.
     const pending = this._pending[room.room_id];
-    // It waits while an action runs for it or a room its buttons count for.
-    const waiting = [room.room_id, ...(advice?.action_room_ids ?? [])].some(id => this._busy[id]);
     // A window contact that stopped reporting cannot say the window closed.
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
     return html`
-      <article class="room" aria-labelledby="air-room-${room.room_id}" aria-busy=${waiting ? 'true' : 'false'} data-room-card=${room.room_id}>
+      <article class="room" aria-labelledby="air-room-${room.room_id}" data-room-card=${room.room_id}>
         <div class="room-head">
           <h3 class="room-name" id="air-room-${room.room_id}" data-room-heading=${room.room_id} tabindex="-1" title=${room.room_name} data-i18n-ignore>${room.room_name}</h3>
           <span class="badge ${badge.tone}">${this._t(badge.label)}</span>
@@ -1314,6 +1323,9 @@ export class AirAdviceSection extends LitElement {
     // Waits while an action runs for this room or for a room its buttons also
     // count for, as that action may record or pause it already.
     const busy = [id, ...(advice.action_room_ids ?? [])].some(item => this._busy[item]);
+    // Not disabled: the keyboard stays on a button while it waits, and a
+    // press does nothing until the answer is in.
+    const wait = busy ? 'true' : 'false';
     // Mark as aired, Pause and Resume also count for the other rooms of the
     // request, or for the rooms paused with this one: said with the buttons.
     const others = advice.action_rooms ?? [];
@@ -1333,9 +1345,9 @@ export class AirAdviceSection extends LitElement {
             <button class="link" type="button" @click=${() => this._closeSnooze(id)}>${this._t('Cancel')}</button>
           </div>
           ${others.length ? line('These buttons also count for {rooms}.', { rooms }) : nothing}
-          <div class="snooze-choices">
+          <div class="snooze-choices" aria-busy=${busy ? 'true' : 'false'}>
             ${SNOOZE_HOURS.map(hours => html`
-              <button class="btn" type="button" ?disabled=${busy} @click=${() => this._pause(id, hours)}>${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
+              <button class="btn" type="button" aria-disabled=${wait} @click=${() => !busy && this._pause(id, hours)}>${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
             `)}
           </div>
         </div>
@@ -1370,13 +1382,13 @@ export class AirAdviceSection extends LitElement {
     const buttons: TemplateResult[] = [];
     if (ending) {
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._endAiring(id, true)}>
+        <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true)}>
           <ha-icon icon="mdi:window-closed-variant"></ha-icon>${this._t('Window is closed')}
         </button>
       `);
       if (detected) {
         buttons.push(html`
-          <button class="btn" type="button" aria-describedby=${heading} ?disabled=${busy} @click=${() => this._endAiring(id, false)}>
+          <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, false)}>
             <ha-icon icon="mdi:close"></ha-icon>${this._t('I did not air')}
           </button>
         `);
@@ -1386,7 +1398,7 @@ export class AirAdviceSection extends LitElement {
       // and a room that should stay closed or warm up first is not asked to
       // air, unless the rooms behind it need its window.
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${described} ?disabled=${busy} @click=${() => this._markAired(id)}>
+        <button class="btn" type="button" aria-describedby=${described} aria-disabled=${wait} @click=${() => !busy && this._markAired(id)}>
           ${this._pending[id]?.kind === 'aired' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:check"></ha-icon>`}${this._t('Mark as aired')}
         </button>
       `);
@@ -1400,14 +1412,14 @@ export class AirAdviceSection extends LitElement {
     }
     if (paused) {
       buttons.push(html`
-        <button class="btn" type="button" data-resume=${id} aria-describedby=${described} ?disabled=${busy} @click=${() => this._pause(id, 0)}>
+        <button class="btn" type="button" data-resume=${id} aria-describedby=${described} aria-disabled=${wait} @click=${() => !busy && this._pause(id, 0)}>
           ${this._pending[id]?.kind === 'resume' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:play"></ha-icon>`}${this._t('Resume')}
         </button>
       `);
     } else if (pause) {
       // A room with no way to air it gets no reminders to pause.
       buttons.push(html`
-        <button class="btn" type="button" data-pause=${id} aria-describedby=${described} ?disabled=${busy} @click=${() => this._openSnooze(id)}>
+        <button class="btn" type="button" data-pause=${id} aria-describedby=${described} aria-disabled=${wait} @click=${() => !busy && this._openSnooze(id)}>
           <ha-icon icon="mdi:bell-sleep-outline"></ha-icon>${this._t('Pause reminders')}
         </button>
       `);
@@ -1415,7 +1427,7 @@ export class AirAdviceSection extends LitElement {
     if (!buttons.length) return nothing;
     return html`
       ${scopeLine}
-      <div class="actions">${buttons}</div>
+      <div class="actions" aria-busy=${busy ? 'true' : 'false'}>${buttons}</div>
     `;
   }
 

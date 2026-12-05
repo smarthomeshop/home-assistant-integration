@@ -1,5 +1,7 @@
 """Tests for the stored settings of the room air advice."""
 
+import asyncio
+
 import pytest
 
 from custom_components.smarthomeshop.air_settings import (
@@ -11,6 +13,7 @@ from custom_components.smarthomeshop.air_settings import (
     normalise_air_settings,
     normalise_room_air_settings,
 )
+from custom_components.smarthomeshop.storage import SmartHomeShopStore
 
 
 def test_a_new_home_starts_with_the_defaults():
@@ -197,3 +200,36 @@ def test_quiet_hours_within_one_day():
 def test_equal_times_mean_no_quiet_hours():
     assert in_quiet_hours(0, "00:00", "00:00") is False
     assert in_quiet_hours(9 * 60, "09:00", "09:00") is False
+
+
+def _store(saved=None, fail=False):
+    """A store whose Home Assistant write fails, or is only logged as failed."""
+    store = SmartHomeShopStore.__new__(SmartHomeShopStore)
+    store._data = {"air_advice": normalise_air_settings({"humidity_target": 55})}
+
+    class Writer:
+        async def async_save(self, _data):
+            if fail:
+                raise OSError("disk full")
+
+        async def async_load(self):
+            return {"air_advice": saved}
+
+    store._store = Writer()
+    return store
+
+
+@pytest.mark.parametrize("fail", [True, False])
+def test_air_settings_that_were_not_written_are_not_kept(fail):
+    # Home Assistant raised, or only logged the failure: either way the
+    # settings that run stay the ones a restart would load.
+    store = _store(saved=normalise_air_settings({"humidity_target": 55}), fail=fail)
+    with pytest.raises(OSError):
+        asyncio.run(store.async_set_air_settings({"humidity_target": 65}))
+    assert store.get_air_settings()["humidity_target"] == 55.0
+
+
+def test_air_settings_that_were_written_are_kept():
+    store = _store(saved=normalise_air_settings({"humidity_target": 65}))
+    assert asyncio.run(store.async_set_air_settings({"humidity_target": 65}))["humidity_target"] == 65.0
+    assert store.get_air_settings()["humidity_target"] == 65.0

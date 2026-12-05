@@ -34,7 +34,7 @@ from .air_settings import (
     normalise_air_settings,
     normalise_room_air_settings,
 )
-from .const import DOMAIN, SIGNAL_AIR_CHANGED
+from .const import DOMAIN, LOGGER, SIGNAL_AIR_CHANGED
 
 # Contacts a user may pick by hand for a room: a balcony door airs as well.
 _PICKABLE_CONTACTS = ("window", "door", "opening", "garage_door")
@@ -161,6 +161,17 @@ def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
+async def _save_settings(store, connection, msg: dict[str, Any], settings: dict[str, Any]) -> bool:
+    """Store the settings, or answer save_failed and keep the settings that run."""
+    try:
+        await store.async_set_air_settings(settings)
+    except Exception:
+        LOGGER.exception("Failed to save the air advice settings")
+        connection.send_error(msg["id"], "save_failed", "The air advice settings could not be saved.")
+        return False
+    return True
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "smarthomeshop/air/settings",
@@ -186,7 +197,8 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
     rooms = dict(store.get_air_settings()["rooms"])
     for room_id, room_settings in changed.items():
         rooms[room_id] = normalise_room_air_settings(room_settings)
-    await store.async_set_air_settings({**msg["settings"], "rooms": rooms})
+    if not await _save_settings(store, connection, msg, {**msg["settings"], "rooms": rooms}):
+        return
     await _apply(hass)
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
@@ -210,7 +222,8 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         return
     settings = store.get_air_settings()
     settings["rooms"][msg["room_id"]] = normalise_room_air_settings(msg["settings"])
-    await store.async_set_air_settings(settings)
+    if not await _save_settings(store, connection, msg, settings):
+        return
     await _apply(hass)
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
@@ -294,7 +307,7 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     # A pause is for every room the request asked to air with it.
     room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
-    done = await coordinator.async_snooze(room_ids, msg["hours"])
+    done = await coordinator.async_snooze(room_ids, msg["hours"], pressed=msg.get("room_id"))
     if not done:
         connection.send_error(msg["id"], "not_found", "No room with air advice to pause")
         return

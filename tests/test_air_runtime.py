@@ -1691,7 +1691,15 @@ def test_a_window_room_in_the_plan_of_a_hallway_says_the_time_of_that_plan(monke
     # The hall's own message names no other door: no other room is aired
     # through its windows.
     assert data["hall"]["shared"]["rooms"] == []
-    assert messages["Bedroom: time to air"].endswith("Keep the door to Hall open too, so it is aired as well.")
+    # The buttons count for the kitchen too, whose window the hall needs, and
+    # the message says so: it does not name the kitchen otherwise.
+    assert messages["Bedroom: time to air"].endswith(
+        "Keep the door to Hall open too, so it is aired as well. "
+        'The buttons "Aired" and "Pause 1 hour" also count for Hall and Kitchen.'
+    )
+    assert messages["Hall: time to air"].endswith(
+        'The buttons "Aired" and "Pause 1 hour" also count for Bedroom and Kitchen.'
+    )
     # One request: the buttons count for both rooms that ask, wherever pressed.
     for room_id in data:
         assert data[room_id]["shared"]["asked"] == ["bedroom", "hall"]
@@ -1868,6 +1876,62 @@ def test_every_card_and_message_of_a_request_counts_for_the_window_it_needs(monk
     assert data["bedroom"]["paused_request"] is True
     assert data["bathroom"]["paused_request"] is True
     assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+
+
+def test_the_outdoor_day_average_expires_after_a_long_gap_in_the_readings():
+    coordinator = object.__new__(air_runtime.AirAdviceCoordinator)
+    coordinator._runtime = {}
+    start = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    assert coordinator._outdoor_mean(10.0, start) == 10.0
+    # A short gap: the average holds.
+    assert coordinator._outdoor_mean(None, start + timedelta(hours=11)) == 10.0
+    # A long one: unknown, as without outdoor readings at all.
+    assert coordinator._outdoor_mean(None, start + timedelta(hours=13)) is None
+    # Readings back: it starts again from them, not from the old weather.
+    assert coordinator._outdoor_mean(2.0, start + timedelta(hours=40)) == 2.0
+
+
+def test_a_request_pause_keeps_a_longer_own_pause_of_the_window_room(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 600.0, 1500.0)
+    _update(coordinator)
+    asyncio.run(coordinator.async_snooze(["bedroom"], 8.0))
+    own = coordinator._runtime["bedroom"]["snoozed_until"]
+    coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bathroom"] = _snapshot(co2=1500.0, occupied=True)
+    _update(coordinator)
+    assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+    # Pause 1 hour on the bathroom, on its card or its message: the bedroom
+    # keeps its own 8 hours and stays out of the request's group, so the
+    # bathroom's Resume does not end it either.
+    asyncio.run(coordinator.async_snooze(coordinator.asked_with("bathroom"), 1.0, pressed="bathroom"))
+    assert coordinator._runtime["bedroom"]["snoozed_until"] == own
+    assert coordinator._runtime["bedroom"]["paused_with"] == []
+    assert coordinator._runtime["bathroom"]["paused_with"] == []
+    asyncio.run(coordinator.async_snooze(["bathroom"], 0.0, pressed="bathroom"))
+    assert coordinator._runtime["bedroom"]["snoozed_until"] == own
+    # A shorter pause of its own is made as long as the request's.
+    asyncio.run(coordinator.async_snooze(["bedroom"], 0.5))
+    asyncio.run(coordinator.async_snooze(["bathroom", "bedroom"], 1.0, pressed="bathroom"))
+    assert coordinator._runtime["bedroom"]["snoozed_until"] == coordinator._runtime["bathroom"]["snoozed_until"]
+    assert coordinator._runtime["bedroom"]["paused_with"] == ["bathroom"]
+
+
+def test_a_message_of_a_room_whose_advice_was_turned_off_acts_for_no_room(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    assert coordinator._spoken_for("bedroom") == ["bedroom", "bathroom"]
+    coordinator.hass.calls.clear()
+    # The bedroom's advice is turned off: its message is taken off the phone.
+    coordinator.store.settings = {**coordinator.store.settings, "rooms": {"bedroom": {"enabled": False}}}
+    _update(coordinator)
+    cleared = [call[2]["data"]["tag"] for call in coordinator.hass.calls if call[2].get("message") == "clear_notification"]
+    assert cleared == ["shs-air-bedroom"]
+    # Its buttons, pressed on an old copy, do nothing, also not for the bathroom.
+    tasks: list = []
+    coordinator.hass.async_create_task = tasks.append
+    coordinator._notification_action(SimpleNamespace(data={"action": f"{ACTION_SNOOZE}bedroom"}))
+    coordinator._notification_action(SimpleNamespace(data={"action": f"{ACTION_DONE}bedroom"}))
+    assert tasks == []
+    assert coordinator._runtime["bathroom"]["snoozed_until"] is None
 
 
 def test_a_window_room_that_asks_itself_and_was_paused_alone_is_still_needed(monkeypatch):

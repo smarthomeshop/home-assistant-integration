@@ -628,8 +628,11 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
       return ['The air in this room itself is fine.'];
     case 'air':
     case 'air_briefly':
-      // Paused on its own: the request of the rooms behind it is on.
-      return ['This room needs fresh air too; only its own reminders are paused.'];
+      // Paused on its own: the request of the rooms behind it is on. Until
+      // when, as the facts line of a paused card would say.
+      return advice.snoozed_until
+        ? ['This room needs fresh air too. Its own reminders are paused until {time}.', { time: advice.snoozed_until }]
+        : ['This room needs fresh air too.'];
     case 'keep_closed':
       // Why, as its own headline would say: warmer outside, or cooler but
       // not by enough to help.

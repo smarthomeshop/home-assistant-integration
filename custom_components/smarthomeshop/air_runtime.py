@@ -57,6 +57,8 @@ ACTION_SNOOZE = "SHS_AIR_SNOOZE_"
 UPDATE_INTERVAL = timedelta(seconds=60)
 # Walls follow the weather of about the last day.
 OUTDOOR_MEAN_MINUTES = 24 * 60
+# How long the day average holds without outdoor readings.
+OUTDOOR_MEAN_MAX_GAP_MINUTES = 12 * 60
 # Where the runtime keeps what belongs to the home instead of one room.
 HOME_KEY = "_home"
 # A phone that does not answer within this long counts as not reached.
@@ -432,13 +434,17 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if not isinstance(home, dict):
             home = self._runtime[HOME_KEY] = {}
         mean = _number(home.get("outdoor_mean"))
-        if temperature is None:
-            return mean
         try:
             previous = datetime.fromisoformat(str(home.get("outdoor_mean_at")))
         except ValueError:
             previous = None
-        if mean is None or previous is None:
+        # Through a short gap in the readings the day average holds; after a
+        # long one it no longer says what the weather is like, so it is unknown
+        # until readings come back, and then it starts again from them.
+        stale = previous is None or now - previous > timedelta(minutes=OUTDOOR_MEAN_MAX_GAP_MINUTES)
+        if temperature is None:
+            return None if stale else mean
+        if mean is None or stale:
             mean = temperature
         else:
             minutes = max(0.0, (now - previous).total_seconds() / 60)
@@ -453,6 +459,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         settings = self.store.get_air_settings()
         rooms = [room for room in self.store.get_rooms() if room.get("id")]
         if not settings["enabled"] or not rooms:
+            self._clear_turned_off(settings)
             self._refresh_listener(set())
             self.outdoor = {}
             # Nothing is planned while it is off.
@@ -460,6 +467,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self._plan_history = {}
             return {}
 
+        self._clear_turned_off(settings)
         now = dt_util.utcnow()
         local_date = dt_util.as_local(now).date().isoformat()
         outdoor = read_outdoor(self.hass, settings["outdoor"])
@@ -670,10 +678,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if plan is None:
                 return {**room, "also_for": []}
             others = also_for.get(room_id, [])
-            # Aired and Pause on this message count for these rooms as well.
-            # Said when the message does not name every one of them already.
-            with_it = [other for other in plan["asked"] if other != room_id]
-            unnamed = set(with_it) - set(others)
+            # Aired and Pause on this message count for these rooms as well:
+            # the rooms that ask and the windows the request needs, the same
+            # list the buttons act on. Said when the message does not name
+            # every one of them already: a room that asks is named when the
+            # message asks to keep its door open, a window room also when the
+            # message asks to open a window there.
+            with_it = _request_rooms(data, plan, room_id)
+            asking = [other for other in plan["asked"] if other != room_id]
+            named = set(others) | set(room.get("via") or [])
+            unnamed = (set(asking) - set(others)) | (set(with_it) - set(asking) - named)
             own, minutes = room.get("minutes"), plan["minutes"]
             if minutes is None and not plan["cooling"]:
                 # No room in the request has a time: this room keeps its own.
@@ -1001,12 +1015,18 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     def _notification_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
         if action.startswith(ACTION_DONE):
-            self.hass.async_create_task(self._mark_from_phone(action[len(ACTION_DONE):]))
+            room_id = action[len(ACTION_DONE):]
+            # An old message of a room whose advice was turned off since acts
+            # for no room, as its card would not.
+            if self.has_advice(room_id):
+                self.hass.async_create_task(self._mark_from_phone(room_id))
         elif action.startswith(ACTION_SNOOZE):
+            room_id = action[len(ACTION_SNOOZE):]
             # The pause is for everything the message asked, like Aired.
-            self.hass.async_create_task(
-                self.async_snooze(self._spoken_for(action[len(ACTION_SNOOZE):]), 1.0)
-            )
+            if self.has_advice(room_id):
+                self.hass.async_create_task(
+                    self.async_snooze(self._spoken_for(room_id), 1.0, pressed=room_id)
+                )
 
     def _spoken_for(self, room_id: str) -> list[str]:
         """The room and the rooms its last request asked to keep the doors open to."""
@@ -1052,6 +1072,13 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     for service in notify_targets(self.hass, settings["notify"])
                 )
             )
+
+    def _clear_turned_off(self, settings: dict[str, Any]) -> None:
+        """Take the message of a room whose advice was turned off off the phones."""
+        known = set(self._known_rooms(None))
+        for room_id in sorted(getattr(self, "_advised", set()) - known):
+            self._clear_notification(room_id, settings)
+        self._advised = known
 
     def _known_rooms(self, room_ids: list[str] | None) -> list[str]:
         """The rooms named that have air advice: switched on, at home and for the room."""
@@ -1182,18 +1209,35 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
         return True
 
-    async def async_snooze(self, room_ids: list[str] | None, hours: float) -> list[str]:
-        """Keep the advice of rooms quiet for a while; zero hours ends that."""
-        until = (
-            (dt_util.utcnow() + timedelta(hours=hours)).isoformat() if hours > 0 else None
-        )
+    async def async_snooze(
+        self, room_ids: list[str] | None, hours: float, *, pressed: str | None = None
+    ) -> list[str]:
+        """Keep the advice of rooms quiet for a while; zero hours ends that.
+
+        With ``pressed``, the pause of that room's request: another room of it
+        that was already paused on its own for longer keeps that pause, and
+        stays out of the group, so the request's Resume does not end it.
+        """
+        now = dt_util.utcnow()
+        until = (now + timedelta(hours=hours)).isoformat() if hours > 0 else None
         done = self._known_rooms(room_ids)
         settings = self.store.get_air_settings()
+        longer: set[str] = set()
+        if until is not None and pressed is not None:
+            end = now + timedelta(hours=hours)
+            for room_id in done:
+                own = dt_util.parse_datetime(
+                    str((self._runtime.get(room_id) or {}).get("snoozed_until") or "")
+                )
+                if room_id != pressed and own is not None and own > end:
+                    longer.add(room_id)
+        group = [room_id for room_id in done if room_id not in longer]
         for room_id in done:
             state = normalise_room_state(self._runtime.get(room_id))
-            state["snoozed_until"] = until
-            # Paused together: Resume on any of them ends it for all.
-            state["paused_with"] = [other for other in done if other != room_id] if until else []
+            if room_id not in longer:
+                state["snoozed_until"] = until
+                # Paused together: Resume on any of them ends it for all.
+                state["paused_with"] = [other for other in group if other != room_id] if until else []
             self._runtime[room_id] = state
             self._clear_notification(room_id, settings)
         if done:
