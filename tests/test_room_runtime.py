@@ -1120,7 +1120,12 @@ def test_a_reading_no_room_can_have_is_left_out_before_the_average(monkeypatch) 
 
 
 def test_a_product_saying_0_ppm_during_an_airing_does_not_end_it(monkeypatch) -> None:
-    """From two products' readings to the advice: no Aired enough on a fault."""
+    """From two products' readings to the advice: no Aired enough on a fault.
+
+    2000 and 600 ppm make 1300. During the airing the first one says 0 ppm,
+    then nothing, then comes back: the room is not judged on the second one
+    alone, nor on the average with it back.
+    """
     from custom_components.smarthomeshop.air_advice import AirSettings
     from custom_components.smarthomeshop.air_geometry import Opening
     from custom_components.smarthomeshop.air_room import default_room_state, step_room
@@ -1131,7 +1136,14 @@ def test_a_product_saying_0_ppm_during_an_airing_does_not_end_it(monkeypatch) ->
     events: list[str] = []
     result: dict[str, object] = {}
     for minute, (co2_a, co2_b, window_open) in enumerate(
-        [("1200", "1200", False), ("1200", "1200", True), ("0", "1200", True), ("0", "1180", True)]
+        [
+            ("2000", "600", False),
+            ("2000", "600", True),
+            ("1900", "600", True),
+            ("0", "600", True),
+            ("unavailable", "590", True),
+            ("1800", "580", True),
+        ]
     ):
         room = _two_products_in_one_room(
             monkeypatch,
@@ -1156,12 +1168,17 @@ def test_a_product_saying_0_ppm_during_an_airing_does_not_end_it(monkeypatch) ->
             samples=samples,
             volume=41.6,
             opening=Opening(area_m2=1.2, height_m=1.2, count=1),
+            # As the air advice passes them: the sensors behind each reading.
+            sources={metric: climate[metric]["source_ids"] for metric in ("temperature", "humidity", "co2")},
         )
         events.extend(event["type"] for event in happened)
-    # Averaged with the 0 ppm, the room would read 600 and be aired enough.
+    # On the second product alone the room would read about 600 ppm and be
+    # aired enough; the last reading of both stands in instead.
     assert events == ["airing_recommended", "airing_started"]
     assert result["state"] == "airing"
-    assert result["co2"] == 1180
+    assert result["co2"] == 1250
+    assert result["co2_held"] is True
+    assert state["session"]["mixed"] == ["co2"]
 
 
 def test_invalid_aggregation_settings_are_normalized_safely() -> None:

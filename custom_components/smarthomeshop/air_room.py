@@ -67,6 +67,10 @@ WARM_UP_MARGIN = 0.5
 WARM_UP_SHORTEST_MINUTES = 10.0
 # How long a room's cooling still counts against the next airing.
 WARM_UP_MEMORY_MINUTES = 180.0
+# The temperatures the advice judges a room at: its humidity formulas hold
+# from -30 to 60 °C. A room sensor can report more (room_config); outside
+# this the room counts as not measured.
+ADVICE_TEMPERATURE = (-30.0, 60.0)
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
 # Readings further apart than this count as a gap: the time in between is not
@@ -91,6 +95,8 @@ def default_room_state() -> dict[str, Any]:
         "co2_seen": None,
         # The last temperature and humidity, standing in for a missed reading.
         "held": {},
+        # The sensors each reading came from at the last step.
+        "sources": {},
         "today": None,
         "airings_today": 0,
         "minutes_today": 0.0,
@@ -156,6 +162,8 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["co2_seen"] = None
     if not isinstance(state["held"], dict):
         state["held"] = {}
+    if not isinstance(state["sources"], dict):
+        state["sources"] = {}
     if not isinstance(state["paused_with"], list):
         state["paused_with"] = []
     if "recommended_sent" not in raw:
@@ -264,6 +272,8 @@ def step_room(
     wait_until: datetime | None = None,
     plan: dict[str, Any] | None = None,
     earlier_plans: list[tuple[datetime, dict[str, Any] | None]] | None = None,
+    sources: dict[str, list[str]] | None = None,
+    detect: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
@@ -283,6 +293,11 @@ def step_room(
 
     `volume` is the room itself, `airing_volume` everything the open windows
     have to refresh (larger for a room aired through its neighbours).
+
+    `sources` names the sensors each reading is the average of. When they
+    change, a reading is not compared with one from other sensors. `detect`
+    False is for a room without a way to air it: its readings do not start an
+    airing, as there is no window to have opened.
     """
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
@@ -292,8 +307,34 @@ def step_room(
     # Each sensor's readings are checked before the room averages them
     # (room_runtime); this catches whatever reaches the room another way.
     temperature = plausible_climate("temperature", temperature)
+    if temperature is not None and not ADVICE_TEMPERATURE[0] <= temperature <= ADVICE_TEMPERATURE[1]:
+        temperature = None
     humidity = plausible_climate("humidity", humidity)
     co2 = plausible_climate("co2", co2)
+    # A room measured by more than one sensor: when one stops or comes back,
+    # the average jumps without the air changing. Readings from before are
+    # not compared with it, so the jump does not start an airing, and during
+    # an airing such a reading counts as missed until it ends: the last
+    # comparable reading stands in, then the estimate, as for a sensor gone
+    # quiet, and that part of the airing is not learned from.
+    changed = _sources_changed(state, sources)
+    running = state["session"]
+    if isinstance(running, dict) and changed:
+        running["mixed"] = sorted(set(running.get("mixed") or []) | changed)
+    mixed = set(running.get("mixed") or []) if isinstance(running, dict) else set()
+    if "temperature" in mixed:
+        temperature = None
+    if "humidity" in mixed:
+        humidity = None
+    if "co2" in mixed:
+        co2 = None
+    for metric in changed:
+        for sample in samples:
+            sample[metric] = None
+            if metric in ("temperature", "humidity"):
+                sample["absolute_humidity"] = None
+    if "co2" in changed:
+        state["build_up"] = None
     # Noticing an airing looks at what was measured, gaps included: a held
     # reading would look like a room that stopped cooling.
     measured_temperature, measured_humidity = temperature, humidity
@@ -581,7 +622,7 @@ def step_room(
     if session is None:
         if window_open is True:
             start_session("window", now, current)
-        elif window_open is None and not _detection_paused(state, now):
+        elif window_open is None and detect and not _detection_paused(state, now):
             first = airing_started(samples, outdoor_temperature)
             if first is not None:
                 started = now - timedelta(minutes=minute - first["minute"])
@@ -890,6 +931,17 @@ def _finish(
     if start.get("co2_held"):
         # The CO2 at the start was a held reading: learn from the rest.
         start = {**start, "co2": None}
+    mixed = set(session.get("mixed") or [])
+    if mixed:
+        # Other sensors at the end than at the start: those readings are not
+        # compared, the rest is learned from.
+        drop = {"co2"} & mixed
+        if "temperature" in mixed:
+            drop |= {"temperature", "absolute_humidity"}
+        if "humidity" in mixed:
+            drop.add("absolute_humidity")
+        start = {**start, **{key: None for key in drop}}
+        learn_end = {**learn_end, **{key: None for key in drop}}
     if learn:
         state["model"], seen = learn_from_airing(
             state["model"],
@@ -1058,6 +1110,28 @@ def _hold_reading(
         if at is not None and 0 <= (now - at).total_seconds() <= CO2_HOLD_MINUTES * 60:
             return float(seen["value"])
     return None
+
+
+def _sources_changed(
+    state: dict[str, Any], sources: dict[str, list[str]] | None
+) -> set[str]:
+    """Return the readings that come from other sensors than at the last step.
+
+    A reading without sensors (missed) changes nothing: the same sensors
+    coming back are no change.
+    """
+    if not sources:
+        return set()
+    known = state["sources"]
+    changed: set[str] = set()
+    for metric, ids in sources.items():
+        current = sorted({str(item) for item in ids or []})
+        if not current:
+            continue
+        if known.get(metric) and known[metric] != current:
+            changed.add(metric)
+        known[metric] = current
+    return changed
 
 
 def _detection_paused(state: dict[str, Any], now: datetime) -> bool:

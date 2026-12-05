@@ -115,6 +115,23 @@ def test_the_weather_entity_with_humidity_is_preferred():
     assert find_weather_entity(hass) == "weather.complete"
     assert find_weather_entity(_hass([State("weather.dry", "sunny", {"temperature": 9})])) == "weather.dry"
     assert find_weather_entity(_hass()) is None
+    # One with a fault is passed over for one that works.
+    hass = _hass(
+        [
+            State("weather.broken", "cloudy", {"temperature": -300, "humidity": 150}),
+            State("weather.fine", "cloudy", {"temperature": 7, "humidity": 80}),
+        ]
+    )
+    assert find_weather_entity(hass) == "weather.fine"
+    # A usable temperature with a faulty humidity only when nothing better is there.
+    hass = _hass(
+        [
+            State("weather.wet", "cloudy", {"temperature": 7, "humidity": 150}),
+            State("weather.dry", "cloudy", {"temperature": 8, "humidity": 70}),
+        ]
+    )
+    assert find_weather_entity(hass) == "weather.dry"
+    assert find_weather_entity(_hass([State("weather.wet", "cloudy", {"temperature": 7, "humidity": 150})])) == "weather.wet"
 
 
 def test_the_outdoor_values_come_from_the_weather_entity():
@@ -177,9 +194,16 @@ def test_an_outdoor_reading_the_air_cannot_have_is_no_reading():
     outdoor = read_outdoor(hass, sensors)
     assert outdoor["temperature"] == 6.0
     assert outdoor["humidity"] == 82
-    # A weather service with a fault: no value, not one made to fit.
+    # A weather service with a fault: no value, not one made to fit. Found
+    # automatically it is not used at all; chosen, it is, without values.
     hass = _hass([_weather(temperature=-300, humidity=150, wind_speed=900, wind_speed_unit="m/s")])
     assert read_outdoor(hass, {}) == {
+        "temperature": None,
+        "humidity": None,
+        "wind_speed": None,
+        "weather_entity": None,
+    }
+    assert read_outdoor(hass, {"weather_entity": "weather.home"}) == {
         "temperature": None,
         "humidity": None,
         "wind_speed": None,
@@ -336,13 +360,12 @@ def test_the_phones_a_message_could_not_be_sent_to_are_named_until_one_is(monkey
     # Kept with the home, so over a restart; a phone that is gone is not named.
     assert coordinator._runtime["_home"]["failed_phones"] == {"mobile_app_tablet": day.isoformat()}
     assert coordinator.failed_phones(["mobile_app_phone"], notify) == []
-    # Unticked under Chosen phones, or with the messages off, no message goes
-    # to it, so it is not named; ticked again, it is.
-    chosen = {**notify, "targets": "services", "services": ["mobile_app_phone"]}
-    assert coordinator.failed_phones(phones, chosen) == []
-    chosen["services"] = phones
-    assert coordinator.failed_phones(phones, chosen) == ["mobile_app_tablet"]
+    # With the messages off no message goes to it, so it is not named. An
+    # unticked phone is left out by the panel, as the dialog stands, so
+    # ticking it again there names it again before saving.
     assert coordinator.failed_phones(phones, {**notify, "enabled": False}) == []
+    chosen = {**notify, "targets": "services", "services": ["mobile_app_phone"]}
+    assert coordinator.failed_phones(phones, chosen) == ["mobile_app_tablet"]
     # Once a message reaches it, a test message too, it is no longer named.
     coordinator.hass.failing = set()
     asyncio.run(coordinator.async_test_notification({"targets": "all"}))
@@ -1005,6 +1028,28 @@ def test_a_room_without_a_way_to_air_it_gets_no_request_to_open_a_window(monkeyp
     data = _update(coordinator)
     assert data["cellar"]["route_missing"] is True
     assert data["cellar"]["recommended"] is True
+    assert coordinator.hass.calls == []
+
+
+def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatch):
+    """A door opened in a stuffy room without a window: no airing, no message."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    snapshots = {"cellar": _snapshot(co2=1600.0, occupied=True), "living": _snapshot()}
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("cellar"), _room("living", 9000, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"cellar": {"window_mode": "none"}}},
+        snapshots=snapshots,
+        services=["mobile_app_phone"],
+    )
+    for co2 in (1600.0, 1600.0, 1600.0, 1350.0, 1100.0, 900.0, 700.0, 600.0, 600.0):
+        snapshots["cellar"] = _snapshot(co2=co2, occupied=True)
+        clock[0] += timedelta(minutes=1)
+        data = _update(coordinator)
+    assert data["cellar"]["route_missing"] is True
+    assert data["cellar"]["airing"] is None
     assert coordinator.hass.calls == []
 
 

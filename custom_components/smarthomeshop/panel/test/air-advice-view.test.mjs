@@ -7,6 +7,7 @@ import {
   airGone,
   airEffect,
   airHeadline,
+  airRouteHint,
   airLimit, airLimitIcon,
   airList,
   airMoment,
@@ -128,14 +129,23 @@ test('the headline asks for every window the time counts on and names the doors'
     'Open the windows in {rooms} for about {minutes} minutes and keep the door open.');
   assert.equal(airHeadline(advice(), { has_window: false, via_names: ['Hall', 'Kitchen'], route_windows: 2, route_doors: 1 })[0],
     'Open the windows in {rooms} for about {minutes} minutes and keep the doors open.');
-  // A room without a window and without a room to air through asks for a way instead.
-  assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true })[0],
-    'This room needs fresh air but has no window. Leave its door open, or choose in the settings which room it is aired through.');
+  // A room without a window and without a room to air through: a short
+  // headline, and how to air it under it.
+  const missing = { has_window: false, via_names: [], route_missing: true };
+  assert.deepEqual(airHeadline(advice(), missing), ['This room needs fresh air but has no window.']);
+  assert.deepEqual(airRouteHint(advice(), missing), ['Leave its door open, or choose in the settings which room it is aired through.']);
   // No other room has a window that opens: nothing to choose, so the floor plan.
-  assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true }, true, false)[0],
-    'This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.');
-  assert.equal(airHeadline(advice(), { has_window: false, via_names: [], route_missing: true }, false, false)[0],
-    'This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.');
+  assert.deepEqual(airRouteHint(advice(), missing, true, false), ['Leave its door open, or draw a window in the floor plan, here or in a room next to it.']);
+  assert.deepEqual(airRouteHint(advice(), missing, false), ['Leave its door open, or ask an administrator to choose which room it is aired through.']);
+  assert.deepEqual(airRouteHint(advice(), missing, false, false), ['Leave its door open, or ask an administrator to add a window in the floor plan.']);
+  // Not asking: an administrator is told why Choose a room or Open floor plan is there.
+  const fine = advice({ state: 'ok', recommended: false });
+  assert.deepEqual(airRouteHint(fine, missing), ['This room has no window and no room to air it through yet. Choose one in the settings.']);
+  assert.deepEqual(airRouteHint(fine, missing, true, false), ['This room has no window and no room to air it through yet. Draw a window in the floor plan, here or in a room next to it.']);
+  assert.equal(airRouteHint(fine, missing, false), null);
+  // With a way to air it, or while airing, nothing.
+  assert.equal(airRouteHint(advice(), window), null);
+  assert.equal(airRouteHint(advice({ airing: { elapsed_minutes: 2, planned_minutes: 6 } }), missing), null);
 });
 
 test('the headline follows an airing past its planned time and a planned stop', () => {
@@ -191,8 +201,7 @@ test('closing names the room whose window is open', () => {
 
 test('somebody who cannot open the settings is pointed to who can', () => {
   const missing = { has_window: false, via_names: [], route_missing: true };
-  assert.equal(airHeadline(advice(), missing, false)[0],
-    'This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.');
+  assert.deepEqual(airRouteHint(advice(), missing, false), ['Leave its door open, or ask an administrator to choose which room it is aired through.']);
   // A room without a way to air it has no airing to speak of.
   assert.equal(airEffect(advice(), missing), null);
   assert.equal(airEffect(advice({ effect: 'moistens' }), missing), null);
@@ -297,6 +306,12 @@ test('every sentence is translated in every language', () => {
       collect(airHeadline(advice({ state, outdoor_temperature: 30 }), route));
       collect(airHeadline(advice({ state, minutes: 1 }), route));
       collect(airHeadline(advice({ state }), route, false));
+      for (const admin of [true, false]) {
+        for (const choosable of [true, false]) {
+          const hint = airRouteHint(advice({ state }), route, admin, choosable);
+          if (hint) collect(hint);
+        }
+      }
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: 5 } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: 1 } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 0.2, planned_minutes: null } }), route));
@@ -857,13 +872,19 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // A gone weather source says what is used, the phones a message missed are
   // named, and a disabled contact by the name it still has.
   assert.ok(source.includes('weatherHelp,'));
-  assert.ok(source.includes('overview.failed_phones ?? []'));
+  assert.ok(source.includes('return (failed ?? [])'));
   // Only the phones messages still go to, as the dialog stands, and on the
   // dashboard for an administrator, with a way to that line.
-  assert.ok(source.includes(".filter(service => home.notify.targets !== 'services' || home.notify.services.includes(service))"));
-  assert.ok(source.includes("${admin && overview.settings.enabled && rooms.length && overview.failed_phones?.length ? html`"));
+  assert.ok(source.includes(".filter(service => notify.targets !== 'services' || notify.services.includes(service))"));
+  assert.ok(source.includes('const failedPhones = this._failedPhones(overview.failed_phones, overview.settings.notify);'));
+  assert.ok(source.includes('const failedPhones = this._failedPhones(overview.failed_phones, home.notify);'));
+  // Heard when it appears, and amber in both places.
+  assert.ok(source.includes('${admin ? html`<div role="status">${overview.settings.enabled && rooms.length && failedPhones.length ? html`'));
+  // Back to the settings button when the reload takes Check the phones away.
+  assert.ok(source.includes("if (!this._dialog && this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-settings]')?.focus();"));
+  assert.ok(source.includes('const routeHint = airRouteHint(advice, room.plan, admin, !nothingToChoose);'));
   assert.ok(source.includes("@click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>"));
-  assert.ok(source.includes('<p class="status error failed-phones" tabindex="-1">'));
+  assert.ok(source.includes('<p class="status warn failed-phones" tabindex="-1">'));
   assert.ok(source.includes('advice?.missing_contact_names?.[entity]'));
   // The warning colour and "untick one" only when a box cannot be ticked.
   assert.ok(source.includes('const blocked = capped && full;'));
@@ -886,7 +907,8 @@ test('what keeps a window from counting as closed, or a room from being aired, i
       'No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.',
       'This room itself reports only its temperature, so its air is not judged.',
       'This room itself reports its humidity but not its temperature, so its air is not judged.',
-      'This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.',
+      'This room needs fresh air but has no window.',
+      'A room asks for fresh air from 1200 ppm CO2, and an airing aims for about 650 ppm.',
       'Open the room settings',
       'An administrator can untick it in the settings.',
       'An administrator can untick them in the settings.',

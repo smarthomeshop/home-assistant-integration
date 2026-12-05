@@ -475,6 +475,30 @@ export const airDiagnosis = (
  * The one sentence that says what to do. `admin` is false for somebody who
  * cannot open the settings, who is then pointed to somebody who can.
  */
+/**
+ * Under the headline of a room without a window or a room to air it
+ * through. Asking: how to air it now. Not asking: for an administrator, why
+ * Choose a room or Open floor plan is on its card. `choosable` is false when
+ * no other room has a window that opens, so there is nothing to choose yet.
+ */
+export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase | null => {
+  if (!advice || !route?.route_missing || advice.airing) return null;
+  if (advice.state === 'air' || advice.state === 'air_briefly') {
+    if (admin) {
+      return [choosable
+        ? 'Leave its door open, or choose in the settings which room it is aired through.'
+        : 'Leave its door open, or draw a window in the floor plan, here or in a room next to it.'];
+    }
+    return [choosable
+      ? 'Leave its door open, or ask an administrator to choose which room it is aired through.'
+      : 'Leave its door open, or ask an administrator to add a window in the floor plan.'];
+  }
+  if (!admin || !advice.available) return null;
+  return [choosable
+    ? 'This room has no window and no room to air it through yet. Choose one in the settings.'
+    : 'This room has no window and no room to air it through yet. Draw a window in the floor plan, here or in a room next to it.'];
+};
+
 export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase => {
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
@@ -494,15 +518,8 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
   switch (advice.state) {
     case 'air':
     case 'air_briefly':
-      if (route?.route_missing) {
-        // No other room has a window that opens: nothing to choose yet.
-        if (admin && !choosable) {
-          return ['This room needs fresh air but has no window. Leave its door open, or draw a window in the floor plan, here or in a room next to it.'];
-        }
-        return admin
-          ? ['This room needs fresh air but has no window. Leave its door open, or choose in the settings which room it is aired through.']
-          : ['This room needs fresh air but has no window. Leave its door open, or ask an administrator to choose which room it is aired through.'];
-      }
+      // How it can be aired follows under it (airRouteHint).
+      if (route?.route_missing) return ['This room needs fresh air but has no window.'];
       {
         // Rooms that share a window say the time of its one request.
         const minutes = airPlannedMinutes(advice);
@@ -709,7 +726,6 @@ export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null
   return [many ? 'Open the windows here for about {minutes} minutes to air {rooms}.' : 'Open the window here for about {minutes} minutes to air {rooms}.', { rooms, minutes }];
 };
 
-/** What that room says about itself, under the headline. */
 /** What a room whose window is needed lacks to judge its own air, as its own headline says it. */
 const airOwnTooFew = (advice: AirAdvice): AirPhrase => {
   if (advice.humidity != null && advice.temperature == null) {
@@ -721,6 +737,7 @@ const airOwnTooFew = (advice: AirAdvice): AirPhrase => {
   return ['This room itself has too few measurements to judge its air.'];
 };
 
+/** What that room says about itself, under the headline. */
 export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
   if (!advice || !airWindowIsNeeded(advice, route)) return null;
   const many = (route?.route_windows ?? 1) > 1;

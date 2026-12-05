@@ -880,12 +880,82 @@ def test_a_reading_no_room_can_have_counts_as_missed():
     assert room.result["state"] == "airing"
     assert room.result["co2"] == 1300
     assert room.result["co2_held"] is True
-    # The same for a humidity of 0% and a temperature no room has.
+    # The same for a humidity of 0% and a temperature no room has, or one
+    # above what the advice judges a room at.
     room.step(co2=1280.0, humidity=0.0, temperature=-80.0)
+    assert room.result["temperature"] == 20.0
+    room.step(co2=1280.0, humidity=0.0, temperature=65.0)
     assert room.result["state"] == "airing"
     assert room.result["humidity"] == 50.0
     assert room.result["temperature"] == 20.0
     assert all(sample.get("co2") != 0.0 for sample in room.samples)
+
+
+def test_a_sensor_stopping_in_a_room_with_two_does_not_start_an_airing():
+    # Two sensors, 2000 and 600 ppm: the room reads 1300.
+    both = {"co2": ["a", "b"]}
+    room = Room(co2=1300.0, occupied=True, window_open=None, sources=both)
+    for _ in range(5):
+        room.step()
+    # The first one stops: the room reads the second one's 600 ppm.
+    assert room.step(co2=600.0, sources={"co2": ["b"]}) == []
+    assert room.result["airing"] is None
+    assert room.state["sources"]["co2"] == ["b"]
+    # The same drop from the same sensors is an airing.
+    same = Room(co2=1300.0, occupied=True, window_open=None, sources=both)
+    for _ in range(5):
+        same.step()
+    assert "airing_started" in same.step(co2=600.0)
+
+
+def test_an_airing_is_not_judged_across_a_change_of_its_sensors():
+    both = {"co2": ["a", "b"]}
+    room = Room(co2=1300.0, humidity=None, temperature=None, occupied=True, sources=both)
+    room.step()
+    assert room.step(window_open=True) == ["airing_started"]
+    room.step(co2=1250.0)
+    # The first sensor stops: 600 ppm from the second alone, the air unchanged.
+    # Not Aired enough: the last comparable reading stands in.
+    assert room.step(co2=600.0, sources={"co2": ["b"]}) == []
+    assert room.result["state"] == "airing"
+    assert room.result["co2"] == 1250
+    assert room.result["co2_held"] is True
+    assert room.state["session"]["mixed"] == ["co2"]
+    # A reading no room can have, or none at all: the same.
+    assert room.step(co2=0.0) == []
+    assert room.step(co2=None, sources={"co2": []}) == []
+    # It comes back: still not compared with the start of this airing.
+    assert room.step(co2=1150.0, sources=both) == []
+    assert room.result["co2"] == 1250
+    assert room.state["session"]["mixed"] == ["co2"]
+    # After the hold the estimate carries on, on the time the window is open.
+    for _ in range(8):
+        room.step()
+    assert room.result["co2_held"] is False
+    assert room.result["co2_estimated"] is True
+    # Closed: it counts, and the CO2 of this airing is not learned from.
+    model = dict(room.state["model"])
+    room.step(window_open=False)
+    finished = [event for event in room.events if event["type"] == "airing_finished"][-1]
+    assert finished["counted"] is True
+    assert "tracer" not in finished["learned"]
+    assert room.state["model"]["exchange_factor"] == model["exchange_factor"]
+    # The next readings are compared again, from the sensors there are now.
+    assert room.state["session"] is None
+    room.step(co2=1100.0)
+    assert room.result["co2"] == 1100
+    assert room.result["co2_estimated"] is False
+
+
+def test_a_room_without_a_way_to_air_it_does_not_start_an_airing_from_its_readings():
+    # A door opened: the CO2 drops, but there is no window to close afterwards.
+    room = Room(co2=1500.0, occupied=True, window_open=None, detect=False)
+    for _ in range(5):
+        room.step()
+    for co2 in (1300.0, 1100.0, 900.0, 700.0, 600.0):
+        room.step(co2=co2)
+    assert "airing_started" not in room.kinds()
+    assert room.result["airing"] is None
 
 
 def test_the_day_humidity_is_a_plain_mean_until_a_day_is_known():

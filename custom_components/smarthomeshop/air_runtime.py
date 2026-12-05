@@ -160,9 +160,15 @@ def find_weather_entity(hass: HomeAssistant) -> str | None:
     for state in hass.states.async_all("weather"):
         if str(state.state).lower() in _INVALID:
             continue
-        if _number(state.attributes.get("temperature")) is None:
+        # Checked as they would be used: one with a fault is passed over.
+        attributes = state.attributes
+        temperature = plausible_outdoor(
+            "temperature",
+            _celsius(_number(attributes.get("temperature")), attributes.get("temperature_unit")),
+        )
+        if temperature is None:
             continue
-        if _number(state.attributes.get("humidity")) is not None:
+        if plausible_outdoor("humidity", _number(attributes.get("humidity"))) is not None:
             return state.entity_id
         fallback = fallback or state.entity_id
     return fallback
@@ -481,18 +487,17 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             record[service] = now.isoformat()
 
     def failed_phones(self, existing: Iterable[str], notify: dict[str, Any]) -> list[str]:
-        """Return the phones that missed their last message and still get them.
+        """Return the phones that missed their last message, of those that exist.
 
         The dashboard and the settings name them, so a phone that keeps
-        failing is noticed. A phone that is gone or no longer chosen, or any
-        phone while the messages are off, is not named: no message, a test
-        message neither, would go to it to show it works again.
+        failing is noticed. None while the messages are off: no message, a
+        test message neither, would show it works again. With chosen phones
+        the panel leaves out the unticked ones as the settings stand, so a
+        phone ticked again in the dialog is named again before saving.
         """
         if not notify.get("enabled"):
             return []
         present = set(existing)
-        if notify.get("targets") == "services":
-            present &= set(notify.get("services") or [])
         return sorted(service for service in self._failed_phones if service in present)
 
     async def async_setup(self) -> None:
@@ -675,6 +680,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 entry = climate.get(metric) or {}
                 return _number(entry.get("value")) if entry.get("available") else None
 
+            def sensors(metric: str) -> list[str]:
+                """The sensors the room's reading is the average of."""
+                entry = climate.get(metric) or {}
+                ids = entry.get("source_ids")
+                return [str(item) for item in ids] if entry.get("available") and isinstance(ids, list) else []
+
             occupied = (snapshot.get("presence") or {}).get("occupied")
             airing_volume, opening, slowdown = airing_capacity(room_id, by_id, route)
             # The rooms this room is aired through that are still warming up.
@@ -707,6 +718,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 wait_until=max(waits.values()) if waits else None,
                 plan=self._plans.get(room_id),
                 earlier_plans=self._plan_history.get(room_id),
+                sources={metric: sensors(metric) for metric in ("temperature", "humidity", "co2")},
+                # Without a window or a room to air it through, a drop in the
+                # readings (a door opened) is no airing to finish or close.
+                detect=not route.missing,
             )
             self._runtime[room_id] = state
             result.update(

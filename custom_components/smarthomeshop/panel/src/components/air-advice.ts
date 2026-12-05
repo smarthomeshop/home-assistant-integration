@@ -10,6 +10,7 @@ import {
   airGone,
   airMouldNote,
   airHeadline,
+  airRouteHint,
   airLimit,
   airLimitIcon,
   airList,
@@ -302,6 +303,8 @@ export class AirAdviceSection extends LitElement {
     .status.error { background: color-mix(in srgb, var(--error-color, #ef4444) 10%, transparent); }
     .status.error ha-icon { color: var(--error-color, #ef4444); }
     .status.info { background: color-mix(in srgb, #0ea5e9 10%, transparent); }
+    .status.warn { background: color-mix(in srgb, #f59e0b 12%, transparent); }
+    .status.warn ha-icon { color: #d97706; }
     .status.info ha-icon { color: #0284c7; }
     .status.pending { color: var(--secondary-text-color); background: color-mix(in srgb, var(--secondary-text-color) 8%, transparent); }
     .status .spinner { margin-top: 2px; }
@@ -941,8 +944,12 @@ export class AirAdviceSection extends LitElement {
     this._confirmDiscard = false;
     this._discardFrom = null;
     this._expandRoom = '';
-    void this._load();
     this._restoreFocus();
+    // The reload can take the button the keyboard went back to (Check the
+    // phones, once the phone works again): then to the settings button.
+    void this._load().then(() => this.updateComplete).then(() => {
+      if (!this._dialog && this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-settings]')?.focus();
+    });
   }
 
   /** Back to the settings: the keyboard returns to where it was, or else to Cancel. */
@@ -1182,8 +1189,8 @@ export class AirAdviceSection extends LitElement {
     try {
       const notify = targets ? { ...this._home.notify, targets } : this._home.notify;
       const result = await this.hass.callWS<AirTestResult>({ type: 'smarthomeshop/air/test_notify', notify });
-      const sent = result.sent.map(phone).join(', ');
-      const failed = result.failed.map(phone).join(', ');
+      const sent = result.sent.length ? this._list(result.sent.map(phone)) : '';
+      const failed = result.failed.length ? this._list(result.failed.map(phone)) : '';
       if (result.reason === 'nobody_home') {
         this._testResult = { text: this._t('Nobody is at home right now, so no phone gets a message.'), info: true, everyPhone: true };
       } else if (result.reason === 'no_phones') {
@@ -1283,6 +1290,16 @@ export class AirAdviceSection extends LitElement {
       && !overview.rooms.some(other => other.room_id !== room.room_id && this._opens(other, other.settings.window_mode));
   }
 
+  /**
+   * The names of the phones the last message could not be sent to. A phone
+   * unticked under Chosen phones gets no message, a test neither: not named.
+   */
+  private _failedPhones(failed: string[] | undefined, notify: AirHomeSettings['notify']): string[] {
+    return (failed ?? [])
+      .filter(service => notify.targets !== 'services' || notify.services.includes(service))
+      .map(service => this._phone(service));
+  }
+
   /** Whether the room is aired through a window of its own, as the settings stand now. */
   private _ownWindow(room: AirRoom): boolean {
     const saved = room.settings.window_mode;
@@ -1325,6 +1342,9 @@ export class AirAdviceSection extends LitElement {
     }
     const admin = Boolean(this.hass.user?.is_admin);
     const rooms = overview.rooms.filter(room => room.settings.enabled);
+    // Phones the last message could not be sent to, said where everybody
+    // looks first; in a live region, so it is also heard when it appears.
+    const failedPhones = this._failedPhones(overview.failed_phones, overview.settings.notify);
     // Said while that room is still off, wherever it was turned on again.
     const off = this._gone;
     const gone = off && !rooms.some(room => room.room_id === off.id) ? off : null;
@@ -1349,13 +1369,13 @@ export class AirAdviceSection extends LitElement {
             <span>${this._t('The air advice could not be updated just now. What you see may be out of date.')}</span>
           </div>
         ` : nothing}
-        ${admin && overview.settings.enabled && rooms.length && overview.failed_phones?.length ? html`
+        ${admin ? html`<div role="status">${overview.settings.enabled && rooms.length && failedPhones.length ? html`
           <div class="note stale failed-note" data-failed-note>
             <ha-icon icon="mdi:cellphone-off"></ha-icon>
-            <span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(overview.failed_phones.map(service => this._phone(service))) })}</span>
+            <span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })}</span>
             <button class="btn" type="button" @click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>
           </div>
-        ` : nothing}
+        ` : nothing}</div>` : nothing}
         ${!overview.settings.enabled ? html`
           <div class="note">
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
@@ -1493,6 +1513,9 @@ export class AirAdviceSection extends LitElement {
     // CO2 alone gives advice, but the humidity is not judged without a temperature.
     const noWarmth = Boolean(!unmeasured && advice?.humidity != null && advice.temperature == null);
     const nothingToChoose = this._nothingToChoose(room, overview);
+    // Without a way to air it: how, or for an administrator why the button
+    // under it is there.
+    const routeHint = airRouteHint(advice, room.plan, admin, !nothingToChoose);
     return html`
       <article class="room" aria-labelledby="air-room-${room.room_id}" data-room-card=${room.room_id}>
         <div class="room-head">
@@ -1503,6 +1526,7 @@ export class AirAdviceSection extends LitElement {
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
           : this._p(airHeadline(advice, room.plan, admin, !nothingToChoose))}</p>
         ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
+        ${routeHint ? html`<p class="hint" data-route-hint><ha-icon icon="mdi:door-open"></ha-icon><span>${this._p(routeHint)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
@@ -1736,11 +1760,9 @@ export class AirAdviceSection extends LitElement {
       : usedName && usedWeather !== home.outdoor.weather_entity
         ? this._t('This weather source is no longer available. Until you choose another, {name} is used.', { name: usedName })
         : this._t('This weather source is no longer available. Choose another so the advice knows the outdoor air.');
-    // Phones the last message could not be sent to; a test says more. A
-    // phone unticked here gets no message, a test neither: not named.
-    const failedPhones = (overview.failed_phones ?? [])
-      .filter(service => home.notify.targets !== 'services' || home.notify.services.includes(service))
-      .map(service => this._phone(service));
+    // Phones the last message could not be sent to, as the dialog stands; a
+    // test says more.
+    const failedPhones = this._failedPhones(overview.failed_phones, home.notify);
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
     // A blank or unreadable field keeps the value it had; a value out of
@@ -1884,6 +1906,7 @@ export class AirAdviceSection extends LitElement {
 
             <div class="group">
               <h3>${this._t('Comfort')}</h3>
+              <p>${this._t('A room asks for fresh air from 1200 ppm CO2, and an airing aims for about 650 ppm.')}</p>
               <div class="field">
                 <label for="air-humidity-target">${this._t('Highest comfortable humidity (%)')}</label>
                 <input id="air-humidity-target" type="number" min="40" max="75" step="1" aria-describedby="air-humidity-target-help" .value=${String(home.humidity_target)} @change=${(event: Event) => this._setHome({ humidity_target: number(event, home.humidity_target) })}>
@@ -1960,7 +1983,7 @@ export class AirAdviceSection extends LitElement {
                   <small class="help" id="air-cooldown-help">${this._t('From {min} to {max}.', { min: 15, max: 720 })}</small>
                 </div>
                 ${failedPhones.length && !this._testResult ? html`
-                  <p class="status error failed-phones" tabindex="-1"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })} ${this._t('Send a test message to check.')}${home.notify.targets === 'services' ? html` ${this._t('If a phone keeps failing, untick it under Chosen phones.')}` : nothing}</span></p>
+                  <p class="status warn failed-phones" tabindex="-1"><ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })} ${this._t('Send a test message to check.')}${home.notify.targets === 'services' ? html` ${this._t('If a phone keeps failing, untick it under Chosen phones.')}` : nothing}</span></p>
                 ` : nothing}
                 <div class="test-row">
                   <button class="btn test-send" type="button" ?disabled=${this._testing} @click=${() => this._sendTest()}>
