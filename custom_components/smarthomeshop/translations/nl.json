@@ -230,7 +230,7 @@
         "name": "Dauwpunt"
       },
       "air_surface_humidity": {
-        "name": "Luchtvochtigheid bij de muur"
+        "name": "Geschatte luchtvochtigheid bij de muur"
       },
       "air_mould_risk": {
         "name": "Schimmelrisico",

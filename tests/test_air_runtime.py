@@ -1977,6 +1977,55 @@ def test_a_message_to_air_is_taken_off_the_phone_once_no_room_it_asked_for_asks(
     assert cleared().count("shs-air-bedroom") == 1
 
 
+def test_a_phone_that_misses_the_withdrawal_is_tried_again(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+
+    def cleared():
+        return [
+            call[2]["data"]["tag"]
+            for call in coordinator.hass.calls
+            if call[2].get("message") == "clear_notification"
+        ]
+
+    snapshots["bedroom"] = _snapshot(co2=600.0, occupied=True)
+    snapshots["bathroom"] = _snapshot(co2=600.0, occupied=True)
+    coordinator.hass.failing = {"mobile_app_phone"}
+    _update(coordinator)
+    notified = coordinator._runtime["bedroom"]["notified"]
+    # The phone did not take it: still to be withdrawn.
+    assert cleared() == []
+    assert notified["showing"] == "recommend"
+    assert notified["withdraw"]["to"] == ["mobile_app_phone"]
+    # The phone is back on the next update.
+    coordinator.hass.failing = set()
+    _update(coordinator)
+    assert cleared() == ["shs-air-bedroom"]
+    notified = coordinator._runtime["bedroom"]["notified"]
+    assert "showing" not in notified
+    assert "withdraw" not in notified
+    _update(coordinator)
+    assert cleared() == ["shs-air-bedroom"]
+
+
+def test_a_phone_that_keeps_missing_the_withdrawal_is_tried_three_times(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+    snapshots["bedroom"] = _snapshot(co2=600.0, occupied=True)
+    snapshots["bathroom"] = _snapshot(co2=600.0, occupied=True)
+    coordinator.hass.failing = {"mobile_app_phone"}
+    for tries in (1, 2):
+        _update(coordinator)
+        assert coordinator._runtime["bedroom"]["notified"]["withdraw"]["tries"] == tries
+    # The third try is the last: nothing is left to withdraw after it.
+    _update(coordinator)
+    notified = coordinator._runtime["bedroom"]["notified"]
+    assert "withdraw" not in notified
+    assert "showing" not in notified
+
+
 def test_a_request_pause_pressed_on_the_window_room_keeps_its_longer_own_pause(monkeypatch):
     coordinator = _behind_the_bedroom(monkeypatch, 600.0, 1500.0)
     _update(coordinator)

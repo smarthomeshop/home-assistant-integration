@@ -102,6 +102,9 @@ def default_room_state() -> dict[str, Any]:
         "recommended_sent": False,
         # The last advice was the hint to air once it is cooler outside.
         "cool_hint": False,
+        # The reasons this request asked for; None for a request stored
+        # before this was kept, which holds every reason.
+        "asked_reasons": None,
         "detect_after": None,
         "warm_up": None,
         "day_humidity": None,
@@ -155,6 +158,10 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["recommended_sent"] = state["recommended_since"] is not None
     state["recommended_sent"] = bool(state["recommended_sent"])
     state["cool_hint"] = bool(state["cool_hint"])
+    asked = state["asked_reasons"]
+    state["asked_reasons"] = (
+        [reason for reason in asked if isinstance(reason, str)] if isinstance(asked, list) else None
+    )
     estimate = raw.get("estimated_co2")
     state["estimated_co2"] = (
         float(estimate) if _is_number(estimate) and estimate >= 300 else None
@@ -407,6 +414,7 @@ def step_room(
         limits,
         was_recommended=state["recommended_since"] is not None,
         was_hinting=state["cool_hint"],
+        held=state["asked_reasons"],
     )
     state["cool_hint"] = (
         advice.state == "air" and advice.reason == "cooling" and not advice.recommended
@@ -453,6 +461,7 @@ def step_room(
                 # The same steady threshold as the advice itself, so a
                 # cooling request stays a cooling airing.
                 was_recommended=state["recommended_since"] is not None,
+                held=state["asked_reasons"],
             )
         # Aired to cool the room: done once it is cool, not on fresh air.
         # A room that already asked keeps asking a little below the action
@@ -689,6 +698,9 @@ def step_room(
     if recommended:
         if state["recommended_since"] is None:
             state["recommended_since"] = now.isoformat()
+            state["asked_reasons"] = []
+        # A reason that asks during the request keeps asking with it.
+        state["asked_reasons"] = sorted({*(state["asked_reasons"] or []), *advice.asking})
         if not snoozed and not state["recommended_sent"]:
             # Not during a pause: the event comes when the pause ends and
             # the room still asks.
@@ -697,6 +709,7 @@ def step_room(
     else:
         state["recommended_since"] = None
         state["recommended_sent"] = False
+        state["asked_reasons"] = None
 
     _learn_build_up(state, now, step, co2, indoor_absolute, occupied, session)
 

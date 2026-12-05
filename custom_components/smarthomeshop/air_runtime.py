@@ -675,9 +675,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return
         if isinstance(self._sending, asyncio.Task) and not self._sending.done():
             return
-        self._withdraw_answered(data, settings)
         self._sending = self.hass.async_create_task(
-            self._send_notifications(data, speakers, settings, now)
+            self._send_notifications(data, speakers, settings, now, self._answered(data))
         )
 
     async def _send_notifications(
@@ -686,7 +685,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         speakers: dict[str, list[str]],
         settings: dict[str, Any],
         now: datetime,
+        answered: list[str] | None = None,
     ) -> None:
+        withdrawn = await self._withdraw(answered or [])
         covered, also_for, plans = _window_requests(data, now)
 
         def with_also(room_id: str, room: dict[str, Any]) -> dict[str, Any]:
@@ -774,26 +775,58 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return True
 
         results = await asyncio.gather(*(one(room_id, room) for room_id, room in data.items()))
-        if any(results):
+        if any(results) or withdrawn:
             await self.store.async_set_air_runtime(self._runtime, immediate=True)
 
-    def _withdraw_answered(
-        self, data: dict[str, dict[str, Any]], settings: dict[str, Any]
-    ) -> None:
-        """Take a message to air off the phones once no room it asked for still asks.
+    def _answered(self, data: dict[str, dict[str, Any]]) -> list[str]:
+        """The rooms whose message to air no room it asked for still asks for.
 
         For example when the CO2 went down slowly with a door open, so no
-        airing was recognised. A message about an airing going on stays, and
-        so does the cooldown: a new request soon after waits for it as usual.
+        airing was recognised. A message about an airing going on stays.
         """
+        answered = []
         for room_id, state in self._runtime.items():
             notified = state.get("notified") if isinstance(state, dict) else None
             if not isinstance(notified, dict) or notified.get("showing") != "recommend":
                 continue
             asked = [room_id, *(notified.get("also_for") or [])]
             if any((data.get(other) or {}).get("recommended") for other in asked):
+                # Asked for again: the message on the phones applies again.
+                notified.pop("withdraw", None)
                 continue
-            self._clear_notification(room_id, settings)
+            answered.append(room_id)
+        return answered
+
+    async def _withdraw(self, room_ids: list[str]) -> bool:
+        """Take the messages of these rooms off the phones; True when anything changed.
+
+        A phone that does not take it is tried again on the next updates,
+        `NOTIFY_TRIES` times in all, as for sending. The cooldown stays: a
+        new request soon after waits for it as usual.
+        """
+        for room_id in room_ids:
+            state = self._runtime.get(room_id) or {}
+            notified = state.get("notified") or {}
+            pending = notified.get("withdraw")
+            if not (isinstance(pending, dict) and pending.get("of") == notified.get("recommend")):
+                pending = None
+            phones = list(pending["to"]) if pending else mobile_notify_services(self.hass)
+            tries = (int(pending.get("tries") or 1) if pending else 0) + 1
+            payload = {"message": "clear_notification", "data": {"tag": f"shs-air-{room_id}"}}
+            sent = await asyncio.gather(*(self._send(service, payload) for service in phones))
+            failed = [service for service, ok in zip(phones, sent) if not ok]
+            # Also in a room state an update replaced meanwhile.
+            for target in (state, self._runtime.get(room_id)):
+                if not isinstance(target, dict) or not isinstance(target.get("notified"), dict):
+                    continue
+                if failed and tries < NOTIFY_TRIES:
+                    target["notified"]["withdraw"] = {
+                        "of": notified.get("recommend"), "to": failed, "tries": tries,
+                    }
+                else:
+                    target["notified"].pop("withdraw", None)
+                    target["notified"].pop("showing", None)
+        return bool(room_ids)
 
     def _remember(
         self, room_id: str, state: dict[str, Any] | None, kind: str, value: str
@@ -1037,6 +1070,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         state = self._runtime.get(room_id)
         if isinstance(state, dict) and isinstance(state.get("notified"), dict):
             state["notified"].pop("showing", None)
+            state["notified"].pop("withdraw", None)
         if not settings["notify"]["enabled"]:
             return
         for service in mobile_notify_services(self.hass):

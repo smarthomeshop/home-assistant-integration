@@ -624,6 +624,26 @@ def test_the_cooling_allowance_is_set_when_an_airing_starts():
     assert room.state["session"]["max_drop"] == allowance
 
 
+def test_a_request_for_fresh_air_in_a_warm_room_stays_one_for_fresh_air():
+    mild = {"temperature": 20.0, "mean_temperature": 20.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=25.5, co2=1300.0, occupied=True, outdoor=mild)
+    assert room.step() == ["airing_recommended"]
+    assert room.state["asked_reasons"] == ["co2"]
+    planned = room.result["minutes"]
+    assert planned is not None
+    # A minute later the warmth does not take the request over.
+    room.step()
+    assert room.result["reason"] == "co2"
+    assert room.result["minutes"] == planned
+    assert room.state["asked_reasons"] == ["co2"]
+    room.step(window_open=True)
+    assert room.state["session"]["cooling"] is False
+    assert room.state["session"]["planned_minutes"] == planned
+    # Once the request is over, nothing is held any more.
+    room.step(window_open=False, co2=700.0)
+    assert room.state["asked_reasons"] is None
+
+
 def test_co2_around_the_limit_asks_for_air_once():
     room = Room(co2=1210.0)
     assert room.step() == ["airing_recommended"]

@@ -230,7 +230,7 @@
         "name": "Punto de rocío"
       },
       "air_surface_humidity": {
-        "name": "Humedad en la pared"
+        "name": "Humedad estimada en la pared"
       },
       "air_mould_risk": {
         "name": "Riesgo de moho",

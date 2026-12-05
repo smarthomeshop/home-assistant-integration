@@ -15,9 +15,9 @@ from custom_components.smarthomeshop.air_messages import (
 
 def test_decimals_are_written_as_the_language_writes_them():
     room = _room(state="close_window", close_reason="cooled", airing={"cooled": 1.5})
-    assert "1.5°" in build_message("close", room, "en")[1]
+    assert "1.5 °C" in build_message("close", room, "en")[1]
     for language in ("nl", "de", "fr", "es"):
-        assert "1,5°" in build_message("close", room, language)[1], language
+        assert "1,5 °C" in build_message("close", room, language)[1], language
 
 
 def test_french_and_spanish_ask_to_keep_the_door_open_in_plain_words():
@@ -119,7 +119,7 @@ def test_cooling_has_no_fixed_time():
         "recommend", _room(reason="cooling", minutes=None, outdoor_temperature=17.6), "en"
     )
     assert text == (
-        "It is cooler outside (18°). "
+        "It is cooler outside (18 °C). "
         "Open a window for as long as it stays cooler outside."
     )
     _title, text = build_message(
@@ -222,7 +222,13 @@ def test_closing_the_window_says_what_happened():
         "close", _room(close_reason="cooled", airing=airing), "en"
     )
     assert title == "Bedroom: close the window"
-    assert cooled == "The room has cooled by 2.3°. Close the window to keep the warmth in."
+    assert cooled == "The room has cooled by 2.3 °C. Close the window to keep the warmth in."
+    # An airing that went as planned: time to close, as on the card.
+    for reason in ("limit", "brief", "humid"):
+        title, _text = build_message("close", _room(close_reason=reason, airing=airing), "en")
+        assert title == "Bedroom: time to close the window"
+    title, _text = build_message("close", _room(close_reason="humid", airing=airing), "nl")
+    assert title == "Bedroom: tijd om het raam dicht te doen"
     _title, long = build_message("close", _room(close_reason="long", airing=airing), "en")
     assert long == "Aired for 26 minutes while the heating is on. Close the window to keep the warmth in."
     _title, heat = build_message("close", _room(close_reason="heat", airing=airing), "en")
@@ -232,7 +238,7 @@ def test_closing_the_window_says_what_happened():
 def test_missing_values_never_break_a_message():
     title, text = build_message("close", {"close_reason": "cooled"}, "de")
     assert title == "Room: das Fenster schließen"
-    assert "?°" in text
+    assert "? °C" in text
     for kind in ("recommend", "enough", "close"):
         for language in LANGUAGES:
             title, text = build_message(kind, {"room_name": "Bad"}, language)
@@ -306,7 +312,7 @@ def test_aired_enough_after_cooling_says_the_room_is_cool():
         "enough", _room(airing={"cooling": True}, temperature=22.46), "en"
     )
     assert title == "Bedroom: cool enough"
-    assert message == "The room is down to 22.5°. You can close the window."
+    assert message == "The room is down to 22.5 °C. You can close the window."
     # A sensor that went quiet still wins: then only the clock is known.
     title, _message = build_message(
         "enough", _room(airing={"unmeasured": True, "cooling": True}), "en"
@@ -328,7 +334,7 @@ def test_a_shared_window_closing_for_another_room_names_that_room():
         ),
         "en",
     )
-    assert cooled == "Bathroom has cooled by 2.1°. Close the window to keep the warmth in."
+    assert cooled == "Bathroom has cooled by 2.1 °C. Close the window to keep the warmth in."
     _title, limit = build_message(
         "close",
         _room(close_reason="limit", airing=airing, close_from={"room_name": "Bathroom", "cooled": None}),

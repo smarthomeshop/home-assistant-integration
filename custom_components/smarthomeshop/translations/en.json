@@ -230,7 +230,7 @@
         "name": "Dew point"
       },
       "air_surface_humidity": {
-        "name": "Humidity at the wall"
+        "name": "Estimated humidity at the wall"
       },
       "air_mould_risk": {
         "name": "Mould risk",

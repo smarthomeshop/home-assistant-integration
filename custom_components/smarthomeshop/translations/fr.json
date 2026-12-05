@@ -230,7 +230,7 @@
         "name": "Point de rosée"
       },
       "air_surface_humidity": {
-        "name": "Humidité au mur"
+        "name": "Humidité estimée au mur"
       },
       "air_mould_risk": {
         "name": "Risque de moisissure",

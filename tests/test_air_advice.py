@@ -216,6 +216,10 @@ def test_heating_season_limits_how_far_the_room_cools():
         (4.3, 4.5, 4, "temperature"),
         # A ceiling of 5.2 leaves room to round 4.3 up.
         (4.3, 5.2, 5, None),
+        # Rounded up to exactly the ceiling: that time is the limit.
+        (4.3, 5.0, 5, "temperature"),
+        # 29.5 minutes rounded up to the maximum of 30 is the maximum.
+        (29.5, 100.0, 30, "maximum"),
     ],
 )
 def test_rounding_never_goes_past_the_heating_limit(
@@ -233,6 +237,15 @@ def test_rounding_never_goes_past_the_heating_limit(
     assert advice.minutes == minutes
     assert advice.limited_by == limited_by
     assert advice.minutes <= advice.limit_minutes
+    if limited_by:
+        # The airing stops at that time, not at twice it.
+        start = Conditions(temperature=20, humidity=50, co2=1700, heating=True, outdoor_temperature=0)
+        now = replace(start, temperature=19.9, co2=1200)
+        progress = airing_progress(
+            minutes, minutes, start, now, time_constant=4, targets={"co2": 650},
+            limited_by=advice.limited_by,
+        )
+        assert progress["close_reason"] == "limit"
 
 
 def test_a_room_that_waits_still_knows_its_limit(monkeypatch):
@@ -761,6 +774,24 @@ def test_humidity_and_heat_that_hover_around_the_limit_keep_asking_until_clearly
     assert cools(25.6, True) is True
     assert cools(25.1, True) is True
     assert cools(24.8, True) is False
+
+
+def test_a_request_keeps_asking_only_for_what_it_asked_for():
+    # Stale and a little warm: the request is for fresh air.
+    warm = Conditions(temperature=25.5, humidity=50, co2=1300, outdoor_temperature=20, outdoor_humidity=60)
+    first = evaluate(warm, BEDROOM)
+    assert first.asking == ["co2"]
+    # The warmth is in the band where a cooling request would keep asking.
+    assert 30 <= first.scores["cooling"] < 60
+    kept = evaluate(warm, BEDROOM, was_recommended=True, held=first.asking)
+    assert kept.asking == ["co2"]
+    # Still an airing for fresh air: the same time and target, no open end.
+    assert kept.minutes == first.minutes is not None
+    assert kept.targets["co2"] == first.targets["co2"]
+    # CO2 went down without an airing: damp that never asked ends it.
+    damp = Conditions(temperature=20, humidity=65, co2=1000, outdoor_temperature=15, outdoor_humidity=50)
+    assert evaluate(damp, BEDROOM, was_recommended=True, held=["co2"]).recommended is False
+    assert evaluate(damp, BEDROOM, was_recommended=True, held=["co2", "humidity"]).recommended is True
 
 
 def test_a_cooling_request_stays_a_cooling_airing_while_it_keeps_asking():

@@ -416,6 +416,44 @@ def test_home_and_rooms_are_saved_together(hass):
     assert store.settings["rooms"]["bathroom"]["window_mode"] == "none"
 
 
+def test_two_dialogs_saved_one_after_the_other_both_keep_their_changes(hass):
+    store = hass.data[DOMAIN]["store"]
+    overview = _call(air_websocket.ws_get_air, hass, _Connection()).result
+    base = {
+        "settings": overview["settings"],
+        "rooms": {room["room_id"]: room["settings"] for room in overview["rooms"]},
+    }
+    home, bedroom = base["settings"], base["rooms"]["bedroom"]
+
+    def save(settings, room):
+        connection = _call(
+            air_websocket.ws_set_air_settings, hass, _Connection(),
+            settings=settings, rooms={"bedroom": room}, base=base,
+        )
+        assert connection.error is None
+
+    # Both dialogs were opened before either was saved.
+    save(
+        {**home, "humidity_target": 65, "notify": {**home["notify"], "quiet_start": "23:00"}},
+        {**bedroom, "humidity_target": 55},
+    )
+    save(
+        {**home, "insulation": "good", "notify": {**home["notify"], "enabled": True}},
+        {**bedroom, "window_mode": "none"},
+    )
+    saved = store.settings
+    assert saved["humidity_target"] == 65
+    assert saved["insulation"] == "good"
+    assert saved["notify"]["quiet_start"] == "23:00"
+    assert saved["notify"]["enabled"] is True
+    assert saved["rooms"]["bedroom"]["humidity_target"] == 55
+    assert saved["rooms"]["bedroom"]["window_mode"] == "none"
+    # The same setting changed in both: the last save counts.
+    save({**home, "humidity_target": 50}, bedroom)
+    assert store.settings["humidity_target"] == 50
+    assert store.settings["insulation"] == "good"
+
+
 def test_a_save_with_an_unknown_room_keeps_everything_as_it_was(hass):
     connection = _call(
         air_websocket.ws_set_air_settings,

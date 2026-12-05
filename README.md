@@ -180,8 +180,9 @@ What you do with it:
 
 1. Open the window the card or the message names, for the minutes it says,
    and keep open the doors it names.
-2. Close it when the card says **Aired enough**, **Time to close** or **Close
-   the window**. The airing is recognised by itself from a window contact or
+2. Close it when the card tells you to, for example with **Aired enough**,
+   **Cool enough**, **Airing time is over**, **Time to close** or **Close the
+   window**. The airing is recognised by itself from a window contact or
    the measurements; when it is not, tap **Mark as aired**.
 3. Not now? Tap **Pause reminders** on the card, or **Pause 1 hour** on the
    message.
@@ -319,11 +320,14 @@ The details:
   temperature or humidity value stands for ten minutes, so a stuffy room does
   not look fresh for a moment and an airing still ends on the measurements.
   After that the CO2 estimate carries on.
-- **Steady advice.** Once a room asks for air it keeps asking until it is
-  clearly better, so a reading that hovers around the limit does not ask
-  again and again: CO2 until it is a little below its limit, humidity until it
-  is no more than 4 points above the comfortable humidity, and heat until the
-  room is no more than 1 degree above where cooling starts. The hint to air
+- **Steady advice.** Once a room asks for air it keeps asking for the same
+  reason until that is clearly better, so a reading that hovers around the
+  limit does not ask again and again: CO2 until it is a little below its
+  limit, humidity until it is no more than 4 points above the comfortable
+  humidity, and heat until the room is no more than 1 degree above where
+  cooling starts. Only the reasons it asked for are held this way: a request
+  for fresh air in a room that is a little warm stays an airing for fresh air,
+  with its own time. The hint to air
   once it is cooler outside stays put the same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
@@ -337,8 +341,9 @@ it starts again from them. Open the settings with the cog next to **Air
 advice** on the Dashboard (administrators only). A save is only kept once Home
 Assistant has written it, and until then the advice keeps running on the
 settings it had; when the write fails, the settings dialog says so and those
-settings stay. Two saves at the same time are made one after the other, so
-neither undoes the other.
+settings stay. A save only changes the settings you changed in the dialog, so
+a save from another dialog or browser in the meantime keeps its changes; when
+both change the same setting, the last save counts.
 
 ### Notifications
 
@@ -352,12 +357,13 @@ phone through the Home Assistant app:
 - **Aired enough**, when the air is fresh again, or **Cool enough** after
   airing to cool down. When a sensor stopped reporting, or the outdoor
   humidity is unknown, it says that the airing time is over instead.
-- **Close the window**, when the room cools down too far, when the time that
-  was kept short for the warmth or for a brief airing is up, when the window
-  has been open too long while the heating is on, when it gets warmer outside
-  than inside (a short airing for fresh air on a hot day first gets its
-  minutes), or when the room is as humid as the air outside, so airing does
-  not dry it any further.
+- **Time to close the window**, when the airing went as planned: the time
+  that was kept short for the warmth or for a brief airing is up, or the room
+  is as humid as the air outside, so airing does not dry it any further.
+- **Close the window**, when the room cools down too far, when the window
+  has been open too long while the heating is on, or when it gets warmer
+  outside than inside (a short airing for fresh air on a hot day first gets
+  its minutes).
 
 Messages go to the phones of the people who are at home, to every phone or to
 the phones you pick. "People who are at home" needs a phone linked to a
@@ -378,7 +384,8 @@ off, its message is taken off the phones, and the buttons of a copy that is
 left do nothing. A message to air is also taken off the phones once no room
 it asked for still asks, for example when the air got better without an
 airing being recognised; the time before the room asks again still counts
-from that message.
+from that message. A phone that did not take that is tried again on the next
+two updates, the same as for sending.
 
 <details>
 <summary><strong>Rooms that share a window</strong></summary>
@@ -475,9 +482,9 @@ window with other rooms, the `shared_minutes` attribute of **Air advice** and
 **Recommended airing time** stays the room's own time. A room that would air
 briefly shows **Air now** when that one request airs it longer.
 These are off at first and you can turn them on in the entity settings:
-**Airing need**, **Recommended airing time**, **Humidity at the wall**,
-**Absolute humidity**, **Dew point**, **Airing time today**, **Airings
-today** and **Outdoor absolute humidity**.
+**Airing need**, **Recommended airing time**, **Estimated humidity at the
+wall**, **Absolute humidity**, **Dew point**, **Airing time today**,
+**Airings today** and **Outdoor absolute humidity**.
 When you turn the advice off for the home or a room, these entities stay in
 Home Assistant as unavailable, with the names, entity IDs and sensors you
 turned on, and come back as they were when you turn it on again. They are

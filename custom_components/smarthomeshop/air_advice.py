@@ -8,6 +8,7 @@ cooling. Plain functions on plain values, so every rule can be tested.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import math
 from typing import Any
@@ -153,6 +154,8 @@ class Advice:
     outdoor_humidity_assumed: bool = False
     minutes: int | None = None
     limited_by: str | None = None
+    # The reasons that ask for air now, each from its own level.
+    asking: list[str] = field(default_factory=list)
     # The longest this room may be aired now, and why: "maximum" (the
     # setting) or "temperature" (the warmth it may lose while heating).
     # Rooms that share a window keep their one airing within it.
@@ -320,11 +323,15 @@ def evaluate(
     *,
     was_recommended: bool = False,
     was_hinting: bool = False,
+    held: Collection[str] | None = None,
 ) -> Advice:
     """Work out the advice for one room.
 
     `was_recommended` tells that the room already asked for air: it then keeps
     asking until the need is clearly lower, not at the first reading below it.
+    `held` names the reasons it asked for: only those keep asking below the
+    action need, so a request for fresh air does not turn into one for a
+    little warmth or damp that never asked. None holds every reason.
     `was_hinting` does the same for the hint to air once it is cooler outside.
     """
     model = model or RoomModel()
@@ -449,8 +456,19 @@ def evaluate(
         advice.state = "unknown"
         return advice
 
-    levels = hold_levels(settings) if was_recommended else {}
-    if any(score >= levels.get(reason, ACTION_NEED) for reason, score in helped.items()):
+    levels = (
+        {
+            reason: level
+            for reason, level in hold_levels(settings).items()
+            if held is None or reason in held
+        }
+        if was_recommended
+        else {}
+    )
+    advice.asking = sorted(
+        reason for reason, score in helped.items() if score >= levels.get(reason, ACTION_NEED)
+    )
+    if advice.asking:
         advice.recommended = True
         advice.minutes, advice.limited_by = _duration(
             conditions, model, settings, advice, helped, levels
@@ -615,8 +633,9 @@ def _duration(
         return max(1, math.floor(minutes + 1e-6)), limited_by
     rounded = math.ceil(max(settings.min_minutes, minutes) - 1e-6)
     ceiling = max(1, math.floor(longest + 1e-6))
-    if rounded > ceiling:
-        # Neither the usual minimum nor rounding up goes past the ceiling.
+    if rounded > ceiling or (rounded >= longest - 1e-6 and limited_by is None):
+        # Neither the usual minimum nor rounding up goes past the ceiling,
+        # and a time rounded up to reach it is that limit: the airing stops there.
         return ceiling, longest_reason
     return rounded, limited_by
 

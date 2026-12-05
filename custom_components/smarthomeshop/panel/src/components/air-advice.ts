@@ -129,6 +129,12 @@ const OWN_ICON: Record<string, string> = {
 };
 const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), ha-switch, summary';
 const SNOOZE_HOURS = [1, 2, 4, 8];
+/** What a card says while another card of its request acts for it, by what runs there. */
+const WAITING_FOR: Record<string, string> = {
+  aired: 'Recording the airing from the card of {room}...',
+  pause: 'Pausing reminders from the card of {room}...',
+  resume: 'Turning reminders on again from the card of {room}...',
+};
 
 /** The locale numbers are written in, by the number format of the user's profile. */
 const numberLocale = (hass: HomeAssistant | undefined): string | string[] | undefined => {
@@ -160,13 +166,15 @@ export class AirAdviceSection extends LitElement {
    */
   @state() private _gone: { id: string; name: string } | null = null;
   /** What an action that runs is doing, on the card it was pressed on. */
-  @state() private _pending: Record<string, { kind: string; text: string }> = {};
+  @state() private _pending: Record<string, { kind: string; text: string; hours?: number }> = {};
   /** What is being sent right now, per room ('' for the whole section). */
   @state() private _busy: Record<string, boolean> = {};
   @state() private _snoozeRoom = '';
   @state() private _now = Date.now();
   @state() private _dialog = false;
   @state() private _home: AirHomeSettings | null = null;
+  /** The settings as the dialog loaded them: a save changes only what differs. */
+  private _base: { settings: AirHomeSettings; rooms: Record<string, AirRoomSettings> } | null = null;
   @state() private _rooms: Record<string, AirRoomSettings> = {};
   @state() private _saving = false;
   @state() private _dialogError = '';
@@ -343,8 +351,14 @@ export class AirAdviceSection extends LitElement {
     .btn ha-icon { --mdc-icon-size: 15px; }
     .snooze-row { display: grid; gap: 6px; margin-top: auto; font-size: 12px; color: var(--secondary-text-color); }
     .snooze-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .snooze-row { container-type: inline-size; }
     .snooze-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-    .snooze-choices .btn { justify-content: center; padding: 6px 4px; text-align: center; }
+    .snooze-choices .btn { justify-content: center; gap: 4px; padding: 6px 4px; text-align: center; }
+    .snooze-choices .spinner { width: 10px; height: 10px; }
+    /* Narrow, as on a phone: two by two, so a label keeps one line, also with the spinner. */
+    @container (max-width: 360px) {
+      .snooze-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .link { padding: 4px 2px; border: 0; background: transparent; color: var(--shs-primary); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
     .link:hover { text-decoration: underline; }
     .hint .own-on { display: block; padding: 2px 0; text-align: start; }
@@ -596,20 +610,25 @@ export class AirAdviceSection extends LitElement {
   }
 
   /** What an action says while it runs, naming the rooms it counts for. */
-  private _pendingText(message: Record<string, unknown>, roomId: string): { kind: string; text: string } {
+  private _pendingText(message: Record<string, unknown>, roomId: string): { kind: string; text: string; hours?: number } {
     const rooms = this._actionRooms(roomId);
     const say = (one: string, many: string) => rooms.length ? this._t(many, { rooms: this._list(rooms) }) : this._t(one);
     if (message.type === 'smarthomeshop/air/mark_aired') {
       return { kind: 'aired', text: say('Recording the airing...', 'Recording the airing for {rooms}...') };
     }
     if (message.type === 'smarthomeshop/air/snooze') {
-      if (message.alone) return { kind: 'resume', text: this._t('Turning its own reminders on...') };
-      return Number(message.hours) > 0
-        ? { kind: 'pause', text: say('Pausing reminders...', 'Pausing reminders for {rooms}...') }
+      if (message.alone) {
+        return { kind: 'own', text: this._t('Turning reminders on again for {rooms}...', { rooms: this._roomName(roomId) }) };
+      }
+      const hours = Number(message.hours);
+      return hours > 0
+        ? { kind: 'pause', hours, text: say('Pausing reminders...', 'Pausing reminders for {rooms}...') }
         : { kind: 'resume', text: say('Turning reminders on again...', 'Turning reminders on again for {rooms}...') };
     }
     if (message.type === 'smarthomeshop/air/end_airing') {
-      return { kind: 'end', text: this._t(message.aired === false ? 'Noting that there was no airing...' : 'Ending the airing...') };
+      return message.aired === false
+        ? { kind: 'notaired', text: this._t('Noting that there was no airing...') }
+        : { kind: 'end', text: this._t('Ending the airing...') };
     }
     return { kind: 'other', text: this._t('Saving...') };
   }
@@ -772,12 +791,18 @@ export class AirAdviceSection extends LitElement {
     }, asked);
   }
 
+  /** The name of a room as its card shows it. */
+  private _roomName(roomId: string): string {
+    return this._overview?.rooms.find(room => room.room_id === roomId)?.room_name ?? '';
+  }
+
   /** Turn on the reminders of a room whose window a request needs, of that room alone. */
   private _resumeOwn(roomId: string): void {
+    const name = this._roomName(roomId);
     void this._act(
       `own:${roomId}`,
       { type: 'smarthomeshop/air/snooze', room_id: roomId, hours: 0, alone: true },
-      () => this._t('Its own reminders are on again.'),
+      () => name ? this._t('Reminders on again for {rooms}.', { rooms: name }) : this._t('Reminders on again.'),
     );
   }
 
@@ -819,6 +844,7 @@ export class AirAdviceSection extends LitElement {
     this._forgetError = '';
     this._home = clone(this._overview.settings);
     this._rooms = Object.fromEntries(this._overview.rooms.map(room => [room.room_id, clone(room.settings)]));
+    this._base = { settings: clone(this._home), rooms: clone(this._rooms) };
     this._changedRooms = new Set();
     this._dialogError = '';
     this._confirmReset = '';
@@ -963,11 +989,19 @@ export class AirAdviceSection extends LitElement {
       if (this._saving && this._focusLost()) this.renderRoot.querySelector<HTMLElement>('.dialog-foot .btn.primary')?.focus();
     });
     try {
-      // One call, so a save keeps every change or none of them.
+      // One call, so a save keeps every change or none of them. With the
+      // settings as they were loaded, only what was changed here is saved.
+      const changed = [...this._changedRooms];
       this._overview = await this.hass.callWS<AirOverview>({
         type: 'smarthomeshop/air/settings',
         settings: this._home,
-        rooms: Object.fromEntries([...this._changedRooms].map(roomId => [roomId, this._rooms[roomId]])),
+        rooms: Object.fromEntries(changed.map(roomId => [roomId, this._rooms[roomId]])),
+        ...(this._base ? {
+          base: {
+            settings: this._base.settings,
+            rooms: Object.fromEntries(changed.filter(roomId => this._base?.rooms[roomId]).map(roomId => [roomId, this._base!.rooms[roomId]])),
+          },
+        } : {}),
       });
       this._dialog = false;
       this._dirty = false;
@@ -1033,6 +1067,7 @@ export class AirAdviceSection extends LitElement {
     await this._act('enable', {
       type: 'smarthomeshop/air/settings',
       settings: { ...this._overview.settings, enabled: true },
+      base: { settings: this._overview.settings },
     });
   }
 
@@ -1274,6 +1309,8 @@ export class AirAdviceSection extends LitElement {
     // said here as well, so its buttons do not seem to wait for nothing.
     const actingFor = pending ? undefined : (advice?.action_room_ids ?? []).find(other => this._pending[other]);
     const actingName = actingFor ? overview.rooms.find(item => item.room_id === actingFor)?.room_name ?? '' : '';
+    // What runs there, said from this card.
+    const actingText = WAITING_FOR[actingFor ? this._pending[actingFor]?.kind ?? '' : ''] ?? 'Waiting for the card of {room}...';
     // A window contact that stopped reporting cannot say the window closed.
     const contactSilent = airing?.source === 'window' && advice?.window_open == null;
     return html`
@@ -1287,7 +1324,7 @@ export class AirAdviceSection extends LitElement {
           : this._p(airHeadline(advice, room.plan, admin))}</p>
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
-          <button class="link own-on" type="button" data-own-on aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
+          <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${assumed ? html`<p class="hint"><ha-icon icon="mdi:floor-plan"></ha-icon><span>${admin
           ? this._t('The floor plan shows no window here, so the advice assumes one. Change this in the settings if the room has none.')
@@ -1307,9 +1344,9 @@ export class AirAdviceSection extends LitElement {
         ${mouldNote ? html`<p class="hint"><ha-icon icon="mdi:wall"></ha-icon><span>${mouldNote}</span></p>` : nothing}
         ${advice?.available ? html`
           <div class="chips">
-            ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2"></ha-icon>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
-            ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer"></ha-icon>${this._number(advice.temperature, 1)} °C</span>` : nothing}
-            ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent"></ha-icon>${Math.round(advice.humidity)}%</span>` : nothing}
+            ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('CO2')} </span>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
+            ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('Temperature')} </span>${this._number(advice.temperature, 1)} °C</span>` : nothing}
+            ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('Humidity')} </span>${Math.round(advice.humidity)}%</span>` : nothing}
             ${mould ? html`
               <button class="chip chip-toggle ${mould}" type="button" aria-expanded=${mouldOpen ? 'true' : 'false'} aria-controls=${mouldOpen ? `air-mould-${room.room_id}` : nothing} @click=${() => this._toggleMould(room.room_id)}>
                 <ha-icon icon="mdi:wall"></ha-icon>${this._t(mould === 'high' ? 'Mould risk high' : 'Mould risk raised')}<ha-icon class="more" icon=${mouldOpen ? 'mdi:chevron-up' : 'mdi:chevron-down'}></ha-icon>
@@ -1332,7 +1369,7 @@ export class AirAdviceSection extends LitElement {
             ? samples === 1 ? this._t('Learned from 1 airing') : this._t('Learned from {count} airings', { count: samples })
             : this._t('Still learning this room')}</span>
         </div>
-        ${actingName ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${this._t('Waiting for the card of {room}...', { room: actingName })}</span></p>` : nothing}
+        ${actingName ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${this._t(actingText, { room: actingName })}</span></p>` : nothing}
         <div role="status" aria-live="polite">${pending
           ? html`<p class="status pending"><span class="spinner" aria-hidden="true"></span><span>${pending.text}</span></p>`
           : notice ? html`<p class="status ${notice.error ? 'error' : notice.info ? 'info' : ''}"><ha-icon icon=${notice.error ? 'mdi:alert-circle-outline' : notice.info ? 'mdi:information-outline' : 'mdi:check-circle-outline'}></ha-icon><span>${notice.text}</span></p>` : nothing}</div>
@@ -1377,7 +1414,7 @@ export class AirAdviceSection extends LitElement {
           ${others.length ? line('These buttons also count for {rooms}.', { rooms }) : nothing}
           <div class="snooze-choices" aria-busy=${busy ? 'true' : 'false'}>
             ${SNOOZE_HOURS.map(hours => html`
-              <button class="btn" type="button" aria-disabled=${wait} @click=${() => !busy && this._pause(id, hours)}>${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
+              <button class="btn" type="button" aria-disabled=${wait} @click=${() => !busy && this._pause(id, hours)}>${this._pending[id]?.kind === 'pause' && this._pending[id]?.hours === hours ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t(hours === 1 ? '{count} hour' : '{count} hours', { count: hours })}</button>
             `)}
           </div>
         </div>
@@ -1413,13 +1450,13 @@ export class AirAdviceSection extends LitElement {
     if (ending) {
       buttons.push(html`
         <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true)}>
-          <ha-icon icon="mdi:window-closed-variant"></ha-icon>${this._t('Window is closed')}
+          ${this._pending[id]?.kind === 'end' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:window-closed-variant"></ha-icon>`}${this._t('Window is closed')}
         </button>
       `);
       if (detected) {
         buttons.push(html`
           <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, false)}>
-            <ha-icon icon="mdi:close"></ha-icon>${this._t('I did not air')}
+            ${this._pending[id]?.kind === 'notaired' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:close"></ha-icon>`}${this._t('I did not air')}
           </button>
         `);
       }

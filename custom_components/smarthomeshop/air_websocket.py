@@ -162,6 +162,23 @@ def ws_get_air(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 
 
+def _merged(current: Any, new: Any, base: Any) -> Any:
+    """Return `new` where it differs from `base`, else what is stored now.
+
+    `base` is what the save started from. A setting it left as it was keeps
+    the value a save in the meantime gave it; nested settings are merged
+    field by field, a list as a whole.
+    """
+    if isinstance(current, dict) and isinstance(new, dict) and isinstance(base, dict):
+        merged = dict(current)
+        for key, value in new.items():
+            merged[key] = (
+                _merged(current[key], value, base.get(key)) if key in current else value
+            )
+        return merged
+    return current if new == base else new
+
+
 async def _save_settings(
     store, connection, msg: dict[str, Any], change: Callable[[dict[str, Any]], dict[str, Any]]
 ) -> bool:
@@ -183,6 +200,13 @@ async def _save_settings(
         vol.Required("type"): "smarthomeshop/air/settings",
         vol.Required("settings"): dict,
         vol.Optional("rooms"): {str: dict},
+        # The settings as the dialog loaded them: only what differs from
+        # them is changed, so a save from another dialog in the meantime
+        # keeps its changes.
+        vol.Optional("base"): {
+            vol.Optional("settings"): dict,
+            vol.Optional("rooms"): {str: dict},
+        },
     }
 )
 @websocket_api.async_response
@@ -201,11 +225,27 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
         connection.send_error(msg["id"], "not_found", "Room not found")
         return
 
+    base = msg.get("base")
+
     def change(current: dict[str, Any]) -> dict[str, Any]:
         rooms = dict(current["rooms"])
+        base_rooms = (base or {}).get("rooms") or {}
         for room_id, room_settings in changed.items():
+            if room_id in base_rooms:
+                room_settings = _merged(
+                    rooms.get(room_id) or default_room_air_settings(),
+                    room_settings,
+                    base_rooms[room_id],
+                )
             rooms[room_id] = normalise_room_air_settings(room_settings)
-        return {**msg["settings"], "rooms": rooms}
+        home = msg["settings"]
+        if base is not None and "settings" in base:
+            home = _merged(
+                {key: value for key, value in current.items() if key != "rooms"},
+                home,
+                base["settings"],
+            )
+        return {**home, "rooms": rooms}
 
     if not await _save_settings(store, connection, msg, change):
         return
