@@ -709,7 +709,9 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
   const many = (route?.route_windows ?? 1) > 1;
   switch (advice.state) {
     case 'ok':
-      return ['The air in this room itself is fine.'];
+      return advice.co2 != null && advice.humidity != null && advice.temperature == null
+        ? ['The CO2 in this room itself is fine.']
+        : ['The air in this room itself is fine.'];
     case 'air':
     case 'air_briefly':
       // Paused on its own: the request of the rooms behind it is on. Until

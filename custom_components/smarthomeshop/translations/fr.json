@@ -215,7 +215,8 @@
           "window_needed": "Fenêtre requise",
           "time_to_close": "Il est temps de fermer",
           "paused": "En pause",
-          "check_window": "Vérifiez la fenêtre"
+          "check_window": "Vérifiez la fenêtre",
+          "co2_fine": "Le CO2 est bon"
         }
       },
       "air_need": {

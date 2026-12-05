@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.core import State
+from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.smarthomeshop import air_runtime
@@ -66,6 +66,7 @@ def _hass(states=(), services=(), language="en", entries=None):
     calls: list[tuple] = []
     events: list[tuple] = []
     hass = SimpleNamespace(
+        state=CoreState.running,
         states=_States(states),
         data={DOMAIN: {}},
         config=SimpleNamespace(language=language),
@@ -245,12 +246,31 @@ def test_one_open_window_is_enough():
 
 def test_contacts_home_assistant_no_longer_has_are_named(monkeypatch):
     hass = _hass([State("binary_sensor.left", "off"), State("binary_sensor.asleep", "unavailable")])
-    registry = {"binary_sensor.starting": SimpleNamespace()}
+    registry = {
+        "binary_sensor.starting": SimpleNamespace(disabled_by=None),
+        "binary_sensor.off": SimpleNamespace(disabled_by="user"),
+    }
     monkeypatch.setattr(air_runtime.er, "async_get", lambda _hass: SimpleNamespace(async_get=registry.get))
-    # Offline, or known but not started yet, is not gone: no state and no entry is.
-    contacts = ["binary_sensor.left", "binary_sensor.asleep", "binary_sensor.starting", "binary_sensor.gone"]
-    assert missing_contacts(hass, contacts) == ["binary_sensor.gone"]
+    # Offline, or known but not started yet, is not gone: no state and no
+    # entry is, and so is a disabled one.
+    contacts = ["binary_sensor.left", "binary_sensor.asleep", "binary_sensor.starting", "binary_sensor.off", "binary_sensor.gone"]
+    assert missing_contacts(hass, contacts) == ["binary_sensor.off", "binary_sensor.gone"]
     assert missing_contacts(hass, ["binary_sensor.left"]) == []
+    # While Home Assistant starts, a contact may not have its state yet.
+    hass.state = CoreState.starting
+    assert missing_contacts(hass, contacts) == []
+
+
+def test_a_chosen_weather_entity_that_is_gone_falls_back(monkeypatch):
+    hass = _hass([_weather()])
+    registry = {"weather.later": SimpleNamespace(disabled_by=None)}
+    monkeypatch.setattr(air_runtime.er, "async_get", lambda _hass: SimpleNamespace(async_get=registry.get))
+    # Removed: the weather entity found automatically fills in.
+    outdoor = read_outdoor(hass, {"weather_entity": "weather.old"})
+    assert outdoor["weather_entity"] == "weather.home"
+    assert outdoor["temperature"] == 6.0
+    # Known but without a state yet: it is waited for, not replaced.
+    assert read_outdoor(hass, {"weather_entity": "weather.later"})["weather_entity"] is None
 
 
 def test_window_contacts_are_found_in_the_area_of_the_room(monkeypatch):

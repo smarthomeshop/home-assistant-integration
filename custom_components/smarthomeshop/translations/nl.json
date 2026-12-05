@@ -215,7 +215,8 @@
           "window_needed": "Raam nodig",
           "time_to_close": "Tijd om dicht te doen",
           "paused": "Gepauzeerd",
-          "check_window": "Controleer het raam"
+          "check_window": "Controleer het raam",
+          "co2_fine": "CO2 is goed"
         }
       },
       "air_need": {

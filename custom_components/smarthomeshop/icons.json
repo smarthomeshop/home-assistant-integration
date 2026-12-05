@@ -19,7 +19,8 @@
           "window_needed": "mdi:window-open-variant",
           "time_to_close": "mdi:window-closed",
           "paused": "mdi:bell-sleep-outline",
-          "check_window": "mdi:thermometer-off"
+          "check_window": "mdi:thermometer-off",
+          "co2_fine": "mdi:molecule-co2"
         }
       },
       "air_need": {

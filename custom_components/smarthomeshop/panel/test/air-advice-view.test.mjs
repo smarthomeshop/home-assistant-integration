@@ -831,14 +831,26 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("${closedVia.includes(other) ? html` <span class=\"gone\">${this._t('No window that opens')}</span>` : nothing}"));
   assert.ok(source.includes("const closed = this._closedRoute();"));
   assert.ok(source.includes("code === 'via_closed'"));
+  // The same rule as the integration for a window that opens, and like it,
+  // only a conflict this dialog adds holds the save.
+  assert.ok(source.includes('return room.plan.auto_opens ??'));
+  assert.ok(source.includes('const windowless = !this._ownWindow(room);'));
+  assert.ok(source.includes("const before = new Set(onlyNew ? this._closedPairs(room => this._base?.rooms[room.room_id] ?? room.settings) : []);"));
+  // A refused save opens the room again, also when it was closed by hand,
+  // and a change clears the message.
+  assert.ok(source.includes('details.open = true;'));
+  assert.ok(source.includes("this._confirmDiscard = false;\n    this._dialogError = '';"));
+  assert.ok(source.includes("this._t('Room gone')"));
   // The warning colour and "untick one" only when a box cannot be ticked.
   assert.ok(source.includes('const blocked = capped && full;'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of [
       'No need to air for its CO2 right now.',
       'CO2 is fine',
-      'A window contact of this room no longer exists in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.',
-      'Window contacts of this room no longer exist in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.',
+      'A window contact of this room is no longer available in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.',
+      'Window contacts of this room are no longer available in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.',
+      'The CO2 in this room itself is fine.',
+      'Room gone',
       'Open the room settings',
       'An administrator can untick it in the settings.',
       'An administrator can untick them in the settings.',
@@ -907,6 +919,8 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.deepEqual(airBadge(fresh, NOW, window), { label: 'Window needed', tone: 'urgent' });
   assert.equal(airUrgency(fresh, NOW, window), airUrgency(advice(), NOW));
   assert.deepEqual(airWindowOwn(fresh, window), ['The air in this room itself is fine.']);
+  // Without a temperature only its CO2 is judged.
+  assert.deepEqual(airWindowOwn({ ...fresh, temperature: null }, window), ['The CO2 in this room itself is fine.']);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: 1 }) }), window), ['Open the window here for about 1 minute to air {rooms}.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(advice({ ...fresh, shared: plan({ minutes: null, cooling: true, rooms_cool: true }) }), window), ['Open the window here to cool {rooms}, for as long as it stays cooler outside.', { rooms: ['Bathroom'] }]);
   assert.deepEqual(airWindowNeeded(fresh, { ...window, route_windows: 2 }), ['Open the windows here for about {minutes} minutes to air {rooms}.', { rooms: ['Bijkeuken', 'Gastentoilet'], minutes: 9 }]);

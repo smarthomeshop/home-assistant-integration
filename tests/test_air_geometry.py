@@ -172,6 +172,24 @@ def test_a_room_without_a_window_cannot_air_another():
     assert not routes["bedroom"].missing
 
 
+def test_only_a_room_with_a_window_that_opens_can_air_another():
+    rooms = [
+        _room("bathroom", 0, 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, 0, windows=[_WINDOW]),
+        # No window drawn and no door: assumed to have a window of its own,
+        # but no room to air another one through.
+        _room("cellar", 0, 9000),
+    ]
+    assert geometry.airing_routes(rooms)["cellar"].source == "assumed"
+    assert geometry.windows_open_by_plan(rooms) == {"bathroom": False, "bedroom": True, "cellar": False}
+    ticked = {"bathroom": {"window_mode": "none", "via_room_ids": ["bedroom", "cellar"]}}
+    assert geometry.closed_routes(rooms, ticked) == {("bathroom", "cellar")}
+    assert geometry.airing_routes(rooms, ticked)["bathroom"].via == ("bedroom",)
+    # In a plan without any window every room counts as having one.
+    bare = [_room("bathroom", 0, 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, 0)]
+    assert geometry.windows_open_by_plan(bare) == {"bathroom": True, "bedroom": True}
+
+
 def test_a_room_without_any_route_says_so():
     rooms = [_room("cellar", 0, 0), _room("living", 9000, 0, windows=[_WINDOW])]
     routes = geometry.airing_routes(rooms, {"cellar": {"window_mode": "none"}})

@@ -19,6 +19,7 @@ from custom_components.smarthomeshop.air_room import (
 START = datetime(2026, 1, 15, 8, 0, tzinfo=UTC)
 WINDOW = Opening(area_m2=1.2, height_m=1.2, count=1)
 COLD = {"temperature": 5.0, "mean_temperature": 5.0, "humidity": 85.0, "wind_speed": 1.0}
+MILD = {**COLD, "temperature": 10.0, "mean_temperature": 10.0}
 
 
 class Room:
@@ -661,6 +662,67 @@ def test_a_room_without_a_temperature_also_warms_up_after_an_airing_kept_short()
     room.step(11, co2=1600.0)
     assert room.result["state"] == "air"
     assert room.state["warm_up"] is None
+
+
+def _air_until_closed(room, **values):
+    room.step(window_open=True)
+    for _ in range(60):
+        room.step(**values)
+        if room.result["state"] == "close_window":
+            return room.result["close_reason"]
+    return None
+
+
+def test_an_airing_closed_after_a_long_time_waits_to_warm_up():
+    # Mild weather in the heating season: nothing keeps the time short, so
+    # the window closes once it has been open for twice the planned time.
+    room = Room(co2=2000.0, occupied=True, heating=True, outdoor=MILD)
+    room.step()
+    assert room.result["state"] == "air"
+    assert room.result["limited_by"] is None
+    assert _air_until_closed(room, co2=1900.0, temperature=19.0) == "long"
+    room.step(window_open=False)
+    assert room.result["state"] == "warming_up"
+    assert room.result["recommended"] is False
+    # Warm again: it asks for the air that is still stuffy.
+    room.step(5, temperature=19.8)
+    assert room.result["state"] == "air"
+    # Without a temperature it waits the usual 20 minutes.
+    room = Room(co2=2000.0, occupied=True, heating=True, outdoor=MILD, temperature=None)
+    room.step()
+    assert _air_until_closed(room, co2=1900.0) == "long"
+    room.step(window_open=False)
+    assert room.result["state"] == "warming_up"
+    room.step(10)
+    assert room.result["state"] == "warming_up"
+    room.step(11)
+    assert room.result["state"] == "air"
+
+
+def test_a_room_closed_long_for_another_room_at_its_window_also_warms_up():
+    room = Room(co2=2000.0, occupied=True, heating=True, outdoor=MILD, temperature=None)
+    room.step()
+    room.step(window_open=True)
+    room.step(3, co2=1900.0)
+    # The room it shares the window with closed it for being open long.
+    room.state["session"]["group_close_reason"] = "long"
+    room.step(window_open=False)
+    assert room.result["state"] == "warming_up"
+
+
+def test_a_held_co2_reading_keeps_the_learned_forecast():
+    room = Room(co2=700.0, occupied=True)
+    room.state["model"]["co2_rise_per_hour"] = 200.0
+    room.step()
+    # 500 ppm to go at the learned 200 ppm an hour.
+    left = datetime.fromisoformat(room.result["next_airing"]) - room.now
+    assert abs(left - timedelta(minutes=150)) < timedelta(minutes=1)
+    # The sensor misses a reading: the last one is held and still counts as
+    # measured, so the forecast does not switch to the estimate's model.
+    room.step(co2=None)
+    assert room.result["co2"] == 700.0
+    held = datetime.fromisoformat(room.result["next_airing"]) - room.now
+    assert abs(held - left) < timedelta(minutes=1)
 
 
 def test_the_next_airing_after_warming_up_counts_what_is_still_cooled():

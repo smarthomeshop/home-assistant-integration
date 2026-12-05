@@ -199,11 +199,13 @@ In short, each room card shows one of these:
 - **Airing**, with what is left, and then **Aired enough** (or **Cool
   enough**), **Airing time is over**, **Time to close**, **Check the window**
   or **Close the window**, with the reason.
-- **Air is fine**, with when the next airing is due.
+- **Air is fine**, with when the next airing is due. A room with CO2 and a
+  humidity but no temperature shows **CO2 is fine**: its humidity cannot be
+  judged without the temperature.
 - **Keep windows closed** or **Wait before airing**, when airing would not
   help now, **Air when cooler outside** as a hint without an outdoor
-  temperature, and **Warming up after airing** after an airing that had to
-  stop early.
+  temperature, and **Warming up after airing** after an airing that stopped to
+  keep the warmth in.
 - **Paused** while you paused its reminders.
 - **No measurements** while its sensors report nothing, and **Not enough
   measurements** while they report only a temperature, or a humidity without
@@ -295,13 +297,15 @@ The details:
   aired in, and says when that time is over. When the CO2 sensor missed the
   start of an airing, or the CO2 rises during an airing for humidity, its
   readings still decide when the air is fresh.
-- **Warming up.** When an airing had to stop early so the room would not cool
-  down too far, the room warms up first: for about 20 minutes, or until it is
-  within half a degree of where it started. Then it asks again, with a shorter
-  time as long as the room is still cooler than before. Another short airing
-  in between does not reset where it started. A room without a window waits
-  as well while a room it is aired through warms up, and says which room it
-  waits for.
+- **Warming up.** When an airing in the heating season stopped to keep the
+  warmth in (it was kept short, the room cooled down by the most you allow, or
+  the window was open for long), the room warms up first: for about 20
+  minutes, or until it is within half a degree of where it started; a room
+  without a temperature waits the 20 minutes. Then it asks again, with a
+  shorter time as long as the room is still cooler than before. Another short
+  airing in between does not reset where it started. A room without a window
+  waits as well while a room it is aired through warms up, and says which room
+  it waits for.
 - **It learns your rooms.** After each airing it knows a little better how
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due,
@@ -322,11 +326,11 @@ The details:
   **I did not air** to correct it. A room whose window contact stopped
   reporting offers **Window is closed**; while its contact reports the window
   open again, the airing goes on. A ticked contact that Home Assistant no
-  longer has keeps the window from counting as closed, so the room's card
-  names it and links to the settings to untick it. When no update came for 15
-  minutes during an airing (Home Assistant was off, or the advice was switched
-  off), the airing ends where it was last seen and the room does not learn
-  from it; a window still open starts a new one.
+  longer has, or that is disabled there, keeps the window from counting as
+  closed, so the room's card names it and links to the settings to untick it.
+  When no update came for 15 minutes during an airing (Home Assistant was off,
+  or the advice was switched off), the airing ends where it was last seen and
+  the room does not learn from it; a window still open starts a new one.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -336,14 +340,16 @@ The details:
   settings say how many can be ticked, and a save with more is refused instead
   of cut short. A room, contact or phone you ticked that has since gone stays
   listed, marked **No longer available**, until you untick it. A room to air
-  through needs a window that opens: a ticked one without is marked **No
-  window that opens**, and the settings are not saved until it is unticked or
-  given a window that opens. Rooms aired through the same window agree on it:
-  one room does not say close while the other still needs fresh air, and a
-  reason to close that is about the window itself (the room got too cold or
-  too warm, or the window has been open long enough in the heating season)
-  counts for both, naming the room it is about. A hallway aired through two
-  rooms closes both windows together.
+  through needs a window that opens, drawn in the floor plan or set in its
+  settings. A ticked one without is marked **No window that opens**; a save
+  that ticks such a room waits until it is unticked or given a window that
+  opens. One ticked before (when a window was removed from the floor plan, for
+  example) stays marked but does not hold other changes. Rooms aired through
+  the same window agree on it: one room does not say close while the other
+  still needs fresh air, and a reason to close that is about the window itself
+  (the room got too cold or too warm, or the window has been open long enough
+  in the heating season) counts for both, naming the room it is about. A
+  hallway aired through two rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. Without an outdoor
@@ -366,19 +372,21 @@ The details:
   same way.
 
 The outdoor air comes from a weather entity, which is found automatically, or
-from your own outdoor temperature and humidity sensors. The advice also keeps
-an average outdoor temperature over about a day, for the heating season and
-the mould risk. Until it has a day of readings, that is the plain average of
-the readings it has, so one cold night reading does not count for a whole
-day. Through a gap in the outdoor readings it keeps that average for up to 12
-hours; after that it counts as unknown until the readings come back, and then
-it starts again from them. Open the settings with the cog next to **Air
-advice** on the Dashboard (administrators only). A save is only kept once Home
-Assistant has written it, and until then the advice keeps running on the
-settings it had; when the write fails, the settings dialog says so and those
-settings stay. A save only changes the settings you changed in the dialog, so
-a save from another dialog or browser in the meantime keeps its changes; when
-both change the same setting, the last save counts.
+from your own outdoor temperature and humidity sensors. When a chosen weather
+entity is removed from Home Assistant, the one found automatically fills in
+until you choose another. The advice also keeps an average outdoor temperature
+over about a day, for the heating season and the mould risk. Until it has a
+day of readings, that is the plain average of the readings it has, so one cold
+night reading does not count for a whole day. Through a gap in the outdoor
+readings it keeps that average for up to 12 hours; after that it counts as
+unknown until the readings come back, and then it starts again from them. Open
+the settings with the cog next to **Air advice** on the Dashboard
+(administrators only). A save is only kept once Home Assistant has written it,
+and until then the advice keeps running on the settings it had; when the write
+fails, the settings dialog says so and those settings stay. A save only
+changes the settings you changed in the dialog, so a save from another dialog
+or browser in the meantime keeps its changes; when both change the same
+setting, the last save counts.
 
 ### Notifications
 

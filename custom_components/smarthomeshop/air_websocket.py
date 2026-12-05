@@ -20,6 +20,7 @@ from .air_geometry import (
     room_neighbours,
     room_opening,
     room_volume,
+    windows_open_by_plan,
 )
 from .air_runtime import (
     AIR_ADVICE_COORDINATOR,
@@ -87,6 +88,7 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
     neighbours = room_neighbours(stored_rooms)
     names = {str(room["id"]): str(room.get("name") or "Room") for room in stored_rooms}
     by_id = {str(room["id"]): room for room in stored_rooms}
+    opens_by_plan = windows_open_by_plan(stored_rooms)
 
     rooms: list[dict[str, Any]] = []
     for room in stored_rooms:
@@ -108,6 +110,9 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
                     "windows": opening.count,
                     "opening_area_m2": round(opening.area_m2, 2),
                     "has_window": route.has_window,
+                    # Whether a window opens there when the room follows the
+                    # plan: only such a room can air another one.
+                    "auto_opens": opens_by_plan[room_id],
                     "via": list(route.via),
                     "via_names": [names[other] for other in route.via],
                     "route_source": route.source,

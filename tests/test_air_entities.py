@@ -43,6 +43,15 @@ def test_an_airing_ended_by_the_clock_is_not_called_aired_enough():
     assert "check_window" in ADVICE_OPTIONS
 
 
+def test_a_room_judged_on_its_co2_alone_says_so():
+    fine = {"state": "ok", "co2": 760, "humidity": 66, "temperature": None}
+    assert _advice_value(fine) == "co2_fine"
+    assert "co2_fine" in ADVICE_OPTIONS
+    # With a temperature, or without a humidity, the air as a whole is judged.
+    assert _advice_value({**fine, "temperature": 20.5}) == "ok"
+    assert _advice_value({**fine, "humidity": None}) == "ok"
+
+
 def test_every_advice_state_has_a_name_and_an_icon():
     icons = json.loads((COMPONENT / "icons.json").read_text())["entity"]["sensor"]["air_advice"]["state"]
     for path in [COMPONENT / "strings.json", *sorted((COMPONENT / "translations").glob("*.json"))]:

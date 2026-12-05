@@ -322,6 +322,18 @@ def _can_open(
     return can_open
 
 
+def windows_open_by_plan(rooms: list[dict[str, Any]]) -> dict[str, bool]:
+    """Return per room whether a window opens there when it follows the plan.
+
+    A window drawn there counts, and in a plan without any window every room
+    counts. This decides which rooms another room can be aired through.
+    """
+    known = {str(room["id"]): room for room in rooms if room.get("id")}
+    openings = {room_id: room_opening(room) for room_id, room in known.items()}
+    can_open = _can_open(openings, {}, any(opening.count for opening in openings.values()))
+    return {room_id: can_open(room_id) for room_id in known}
+
+
 def closed_routes(
     rooms: list[dict[str, Any]],
     overrides: dict[str, dict[str, Any]] | None = None,

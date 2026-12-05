@@ -20,7 +20,7 @@ import zlib
 import voluptuous as vol
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -159,7 +159,10 @@ def read_outdoor(hass: HomeAssistant, outdoor: dict[str, Any]) -> dict[str, Any]
         "wind_speed": None,
         "weather_entity": None,
     }
-    weather_id = outdoor.get("weather_entity") or find_weather_entity(hass)
+    # A chosen weather entity Home Assistant no longer has: the one found
+    # automatically fills in, so the outdoor air is not lost.
+    chosen = outdoor.get("weather_entity")
+    weather_id = chosen if chosen and not entity_gone(hass, chosen) else find_weather_entity(hass)
     weather = hass.states.get(weather_id) if weather_id else None
     if weather is not None and str(weather.state).lower() not in _INVALID:
         attributes = weather.attributes
@@ -272,18 +275,26 @@ def window_state(hass: HomeAssistant, entity_ids: list[str]) -> bool | None:
     return None if unknown else False
 
 
+def entity_gone(hass: HomeAssistant, entity_id: str) -> bool:
+    """Return whether Home Assistant no longer has an entity.
+
+    No state, and no entry in the entity registry or one that is disabled:
+    removed or switched off, not just offline. Not judged while Home
+    Assistant starts, when an entity may not have its state yet.
+    """
+    if hass.states.get(entity_id) is not None or hass.state is not CoreState.running:
+        return False
+    entry = er.async_get(hass).async_get(entity_id)
+    return entry is None or entry.disabled_by is not None
+
+
 def missing_contacts(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
     """Return the followed contacts that Home Assistant no longer has.
 
-    Neither a state nor an entry in the entity registry: removed, not just
-    offline or still starting. Such a contact keeps the window from counting
-    as closed, so the card names it.
+    Such a contact keeps the window from counting as closed, so the card
+    names it.
     """
-    gone = [entity_id for entity_id in entity_ids if hass.states.get(entity_id) is None]
-    if not gone:
-        return []
-    entities = er.async_get(hass)
-    return [entity_id for entity_id in gone if entities.async_get(entity_id) is None]
+    return [entity_id for entity_id in entity_ids if entity_gone(hass, entity_id)]
 
 
 def mobile_notify_services(hass: HomeAssistant) -> list[str]:

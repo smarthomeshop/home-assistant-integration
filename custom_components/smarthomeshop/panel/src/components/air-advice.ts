@@ -45,6 +45,8 @@ interface AirPlan {
   volume_m3: number | null;
   windows: number;
   has_window: boolean;
+  /** A window opens there when the room follows the plan: only such a room can air another. */
+  auto_opens?: boolean;
   via: string[];
   via_names: string[];
   route_missing?: boolean;
@@ -895,7 +897,9 @@ export class AirAdviceSection extends LitElement {
         : null;
       if (room) {
         room.scrollIntoView({ block: 'start' });
-        room.focus();
+        room.focus({ preventScroll: true });
+        // Again once the dialog has laid itself out, so its top is not cut off.
+        requestAnimationFrame(() => room.scrollIntoView({ block: 'start' }));
       } else {
         this.renderRoot.querySelector<HTMLElement>('.dialog')?.focus();
       }
@@ -990,6 +994,7 @@ export class AirAdviceSection extends LitElement {
     this._home = { ...this._home, ...patch };
     this._dirty = true;
     this._confirmDiscard = false;
+    this._dialogError = '';
   }
 
   private _setRoom(roomId: string, patch: Partial<AirRoomSettings>): void {
@@ -998,6 +1003,7 @@ export class AirAdviceSection extends LitElement {
     this._changedRooms.add(roomId);
     this._dirty = true;
     this._confirmDiscard = false;
+    this._dialogError = '';
   }
 
   /**
@@ -1032,29 +1038,51 @@ export class AirAdviceSection extends LitElement {
   }
 
   /**
-   * The first room aired through a room without a window that opens, as the
-   * settings stand now. The integration refuses to save one.
+   * Rooms ticked to air a room through that have no window that opens, as
+   * "room>ticked" pairs, for the settings `pick` gives per room.
    */
-  private _closedRoute(): AirRoom | undefined {
+  private _closedPairs(pick: (room: AirRoom) => AirRoomSettings): string[] {
     const rooms = this._overview?.rooms ?? [];
-    return rooms.find(room => !this._opens(room) && (this._rooms[room.room_id]?.via_room_ids ?? []).some(otherId => {
-      const other = rooms.find(item => item.room_id === otherId);
-      return other !== undefined && !this._opens(other);
-    }));
+    const opens = (room: AirRoom): boolean => this._opens(room, pick(room).window_mode);
+    return rooms.filter(room => !opens(room)).flatMap(room => pick(room).via_room_ids
+      .filter(otherId => {
+        const other = rooms.find(item => item.room_id === otherId);
+        return other !== undefined && other !== room && !opens(other);
+      })
+      .map(otherId => `${room.room_id}>${otherId}`));
+  }
+
+  /**
+   * The first room aired through a room without a window that opens, as the
+   * settings stand now. As the integration does, only one ticked or changed
+   * in this dialog holds a save; one from before stays marked.
+   */
+  private _closedRoute(onlyNew = true): AirRoom | undefined {
+    const before = new Set(onlyNew ? this._closedPairs(room => this._base?.rooms[room.room_id] ?? room.settings) : []);
+    const pair = this._closedPairs(room => this._rooms[room.room_id] ?? room.settings).find(item => !before.has(item));
+    const roomId = pair?.split('>')[0];
+    return this._overview?.rooms.find(room => room.room_id === roomId);
   }
 
   /** Open a room in the settings and bring its settings into view; the focus stays. */
   private _showRoom(roomId: string): void {
     this._expandRoom = roomId;
-    void this.updateComplete.then(() => {
-      this.renderRoot.querySelector<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] summary`)?.scrollIntoView({ block: 'start' });
-    });
+    void this.updateComplete.then(() => requestAnimationFrame(() => {
+      const details = this.renderRoot.querySelector<HTMLDetailsElement>(`details[data-room="${CSS.escape(roomId)}"]`);
+      if (!details) return;
+      // Also when it was opened before and closed by hand since.
+      details.open = true;
+      details.querySelector('summary')?.scrollIntoView({ block: 'start' });
+    }));
   }
 
   private async _save(): Promise<void> {
     if (!this._home || this._saving) return;
     const closed = this._closedRoute();
     if (closed) {
+      // Cleared first, so the same message is announced again.
+      this._dialogError = '';
+      await this.updateComplete;
       this._dialogError = this._t('{room} is aired through a room without a window that opens. Untick that room or set a window that opens there, and save again.', { room: closed.room_name });
       this._showRoom(closed.room_id);
       return;
@@ -1098,7 +1126,7 @@ export class AirAdviceSection extends LitElement {
         this._rooms[roomId].via_room_ids.length > AIR_MAX_VIA_ROOMS
         || this._rooms[roomId].window_entities.length > AIR_MAX_CONTACTS) : undefined;
       const overName = this._overview?.rooms.find(room => room.room_id === over)?.room_name;
-      const closed = code === 'via_closed' ? this._closedRoute() : undefined;
+      const closed = code === 'via_closed' ? this._closedRoute() ?? this._closedRoute(false) : undefined;
       this._dialogError = code === 'too_many'
         ? overName
           ? this._t('{room}: more rooms or contacts are ticked than can be kept. Untick some and save again.', { room: overName })
@@ -1222,7 +1250,18 @@ export class AirAdviceSection extends LitElement {
    * as "from the floor plan", the plan says it; changed back to that without
    * saving, the opening windows drawn in the plan do.
    */
-  private _opens(room: AirRoom): boolean {
+  /**
+   * Whether a window opens there, by the rule of the integration: set so in
+   * the settings, or drawn in the floor plan when the room follows it. Only
+   * such a room can air another one.
+   */
+  private _opens(room: AirRoom, mode = this._rooms[room.room_id]?.window_mode ?? room.settings.window_mode): boolean {
+    if (mode !== 'auto') return mode === 'window';
+    return room.plan.auto_opens ?? (room.settings.window_mode === 'auto' ? room.plan.has_window : room.plan.windows > 0);
+  }
+
+  /** Whether the room is aired through a window of its own, as the settings stand now. */
+  private _ownWindow(room: AirRoom): boolean {
     const saved = room.settings.window_mode;
     const mode = this._rooms[room.room_id]?.window_mode ?? saved;
     if (mode !== 'auto') return mode === 'window';
@@ -1437,11 +1476,6 @@ export class AirAdviceSection extends LitElement {
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
-        ${missing.length ? html`<p class="hint"><ha-icon icon="mdi:link-variant-off"></ha-icon><span>${this._t(missing.length === 1
-          ? 'A window contact of this room no longer exists in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.'
-          : 'Window contacts of this room no longer exist in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.', { contacts: this._list(missing) })} ${admin
-          ? html`<button class="link" type="button" data-contact-settings aria-describedby="air-room-${room.room_id}" @click=${() => this._openSettings(room.room_id)}>${this._t('Open the room settings')}</button>`
-          : this._t(missing.length === 1 ? 'An administrator can untick it in the settings.' : 'An administrator can untick them in the settings.')}</span></p>` : nothing}
         ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
           : noWarmth ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${admin
             ? this._t('No temperature comes from the SmartHomeShop sensors of this room, so its humidity is not judged. Check them in Home Assistant.')
@@ -1462,6 +1496,11 @@ export class AirAdviceSection extends LitElement {
         ` : nothing}
         ${limit && !snoozed ? html`<p class="hint"><ha-icon icon=${airLimitIcon(limitPhrase)}></ha-icon><span>${limit}</span></p>` : nothing}
         ${mouldNote ? html`<p class="hint"><ha-icon icon="mdi:wall"></ha-icon><span>${mouldNote}</span></p>` : nothing}
+        ${missing.length ? html`<p class="hint"><ha-icon icon="mdi:link-variant-off"></ha-icon><span>${this._t(missing.length === 1
+          ? 'A window contact of this room is no longer available in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.'
+          : 'Window contacts of this room are no longer available in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.', { contacts: this._list(missing) })} ${admin
+          ? html`<button class="link" type="button" data-contact-settings aria-describedby="air-room-${room.room_id}" @click=${() => this._openSettings(room.room_id)}>${this._t('Open the room settings')}</button>`
+          : this._t(missing.length === 1 ? 'An administrator can untick it in the settings.' : 'An administrator can untick them in the settings.')}</span></p>` : nothing}
         ${advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`
           <div class="chips">
             ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('CO2')} </span>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
@@ -1946,7 +1985,7 @@ export class AirAdviceSection extends LitElement {
     const own = new Set(room.plan.area_contacts);
     const contacts = [...overview.options.contacts].sort((left, right) =>
       Number(own.has(right.entity_id)) - Number(own.has(left.entity_id)));
-    const windowless = !this._opens(room);
+    const windowless = !this._ownWindow(room);
     const goneContacts = airGone(saved?.window_entities, settings.window_entities, overview.options.contacts.map(contact => contact.entity_id));
     // More contacts than are kept: said, and the rest cannot be ticked once full.
     const contactsCapped = contacts.length + goneContacts.length > AIR_MAX_CONTACTS;
@@ -1988,6 +2027,7 @@ export class AirAdviceSection extends LitElement {
           ${settings.enabled && room.plan.route_missing ? html`<span class="tag warn">${this._t('No way to air it')}</span>` : nothing}
           ${settings.enabled && room.plan.route_source === 'assumed' ? html`<span class="tag info">${this._t('Window assumed')}</span>` : nothing}
           ${settings.enabled && contactMode === 'chosen' && goneContacts.some(entity => settings.window_entities.includes(entity)) ? html`<span class="tag warn">${this._t('Contact gone')}</span>` : nothing}
+          ${settings.enabled && goneVia.some(other => settings.via_room_ids.includes(other)) ? html`<span class="tag warn">${this._t('Room gone')}</span>` : nothing}
           <span class="muted">${settings.enabled ? facts : this._t('Advice off')}</span>
         </summary>
         <div class="room-body">

@@ -192,6 +192,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
         "windows": 1,
         "opening_area_m2": 1.2,
         "has_window": True,
+        "auto_opens": True,
         "via": [],
         "via_names": [],
         "route_source": "plan",
@@ -204,6 +205,7 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
     # The bathroom has no window: it is aired through the bedroom.
     assert bathroom["advice"] is None
     assert bathroom["plan"]["has_window"] is False
+    assert bathroom["plan"]["auto_opens"] is False
     assert bathroom["plan"]["via"] == ["bedroom"]
     assert bathroom["plan"]["via_names"] == ["Bedroom"]
     assert bathroom["plan"]["door_neighbours"] == ["bedroom"]

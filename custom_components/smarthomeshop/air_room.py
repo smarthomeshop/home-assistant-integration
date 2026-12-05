@@ -748,10 +748,11 @@ def step_room(
             next_airing = warm_up
         else:
             # Without a measured CO2 the forecast follows the mass balance
-            # of one person in the closed room, as the estimate does.
+            # of one person in the closed room, as the estimate does. A
+            # reading that is only held still counts as measured.
             closed_room = (
                 (volume, CLOSED_AIR_CHANGES_PER_HOUR)
-                if co2 is None and effective_co2 is not None and occupied
+                if co2 is None and not co2_held and effective_co2 is not None and occupied
                 else None
             )
             minutes = minutes_until_needed(
@@ -898,11 +899,12 @@ def _finish(
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
     start_temperature = (session.get("start") or {}).get("temperature")
+    # Closed to keep the warmth in: cooled down, kept short, or open long.
     kept_warm = session.get("heating") and (
         session.get("limited_by") == "temperature"
-        or session.get("close_reason") in ("cooled", "limit")
+        or session.get("close_reason") in ("cooled", "limit", "long")
         # Closed for a room aired through the same window.
-        or session.get("group_close_reason") in ("cooled", "limit")
+        or session.get("group_close_reason") in ("cooled", "limit", "long")
     )
     if kept_warm and not _is_number(start_temperature):
         # Nothing tells when it is warm again: it waits the usual time.
