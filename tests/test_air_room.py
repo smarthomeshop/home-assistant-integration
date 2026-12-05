@@ -947,6 +947,67 @@ def test_an_airing_is_not_judged_across_a_change_of_its_sensors():
     assert room.result["co2_estimated"] is False
 
 
+def test_an_airing_noticed_from_the_readings_is_not_ended_by_a_change_of_sensors():
+    # No window contact: the CO2 falling shows the airing. The temperature
+    # stays level, as on a mild day.
+    both = {"co2": ["a", "b"]}
+    room = Room(co2=1300.0, occupied=True, window_open=None, sources=both)
+    for _ in range(5):
+        room.step()
+    for co2 in (1250.0, 1150.0, 1050.0):
+        room.step(co2=co2)
+    assert "airing_started" in room.kinds()
+    for co2 in (1000.0, 960.0, 920.0, 890.0, 860.0, 830.0, 800.0, 780.0, 760.0):
+        room.step(co2=co2)
+    assert room.result["state"] == "airing"
+    # Eleven minutes in, the first sensor stops: the second one alone reads
+    # 600 ppm. The airing goes on, on the last comparable reading.
+    assert room.step(co2=600.0, sources={"co2": ["b"]}) == []
+    assert room.result["state"] == "airing"
+    assert room.result["co2_held"] is True
+    assert room.result["airing"]["sensors_changed"] == ["co2"]
+    # As for a sensor gone quiet: the level temperature only decides once
+    # the CO2 has been missing for ten minutes.
+    for _ in range(8):
+        assert room.step() == []
+    assert room.result["state"] == "airing"
+    for _ in range(4):
+        room.step()
+    finished = [event for event in room.events if event["type"] == "airing_finished"]
+    assert len(finished) == 1
+    assert finished[0]["counted"] is True
+    # Over: the readings from before are set aside, so the second sensor's
+    # 600 ppm is not compared with them, and a new airing starts only from
+    # a real drop.
+    assert room.state["session"] is None
+    room.step()
+    assert room.state["unsettled"] == []
+    assert all(sample["co2"] in (None, 600.0) for sample in room.samples)
+    for _ in range(4):
+        room.step()
+    assert room.kinds().count("airing_started") == 1
+
+
+@pytest.mark.parametrize(
+    ("metric", "before", "after"),
+    [("humidity", 50.0, 60.0), ("temperature", 20.0, 22.5)],
+)
+def test_a_change_of_sensors_teaches_no_build_up_of_moisture(metric, before, after):
+    sources = {"temperature": ["t1", "t2"], "humidity": ["h1", "h2"], "co2": ["c"]}
+    room = Room(window_open=None, sources=sources, **{metric: before})
+    for _ in range(30):
+        room.step()
+    # One of two sensors stops: the room reads differently, the air is the same.
+    room.step(**{metric: after}, sources={**sources, metric: sources[metric][1:]})
+    assert room.state["build_up"]["at"] == room.now.isoformat()
+    for _ in range(61):
+        room.step()
+    model = room.state["model"]
+    assert model["humidity_rise_samples"] == 1
+    assert model["humidity_rise_per_hour"] == 0.0
+    assert room.kinds() == []
+
+
 def test_a_room_without_a_way_to_air_it_does_not_start_an_airing_from_its_readings():
     # A door opened: the CO2 drops, but there is no window to close afterwards.
     room = Room(co2=1500.0, occupied=True, window_open=None, detect=False)

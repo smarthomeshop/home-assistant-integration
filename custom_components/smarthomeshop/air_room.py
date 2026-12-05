@@ -67,9 +67,9 @@ WARM_UP_MARGIN = 0.5
 WARM_UP_SHORTEST_MINUTES = 10.0
 # How long a room's cooling still counts against the next airing.
 WARM_UP_MEMORY_MINUTES = 180.0
-# The temperatures the advice judges a room at: its humidity formulas hold
-# from -30 to 60 °C. A room sensor can report more (room_config); outside
-# this the room counts as not measured.
+# The temperatures the advice judges a room at: its humidity formulas hold up
+# to 60 °C, and a room below -30 °C is not one in use. A room sensor can
+# report more (room_config); outside this the room counts as not measured.
 ADVICE_TEMPERATURE = (-30.0, 60.0)
 # The mould risk follows the humidity averaged over about a day.
 DAY_HUMIDITY_MINUTES = 24 * 60.0
@@ -97,6 +97,9 @@ def default_room_state() -> dict[str, Any]:
         "held": {},
         # The sensors each reading came from at the last step.
         "sources": {},
+        # Readings whose sensors changed during an airing: their earlier
+        # samples are set aside once it is over.
+        "unsettled": [],
         "today": None,
         "airings_today": 0,
         "minutes_today": 0.0,
@@ -164,6 +167,8 @@ def normalise_room_state(raw: Any) -> dict[str, Any]:
         state["held"] = {}
     if not isinstance(state["sources"], dict):
         state["sources"] = {}
+    if not isinstance(state["unsettled"], list):
+        state["unsettled"] = []
     if not isinstance(state["paused_with"], list):
         state["paused_with"] = []
     if "recommended_sent" not in raw:
@@ -313,14 +318,23 @@ def step_room(
     co2 = plausible_climate("co2", co2)
     # A room measured by more than one sensor: when one stops or comes back,
     # the average jumps without the air changing. Readings from before are
-    # not compared with it, so the jump does not start an airing, and during
-    # an airing such a reading counts as missed until it ends: the last
-    # comparable reading stands in, then the estimate, as for a sensor gone
-    # quiet, and that part of the airing is not learned from.
+    # not compared with it, so the jump does not start an airing and is no
+    # build-up of CO2 or moisture. During an airing such a reading counts as
+    # missed until it ends: the last comparable reading stands in, then the
+    # estimate, and an airing noticed from the readings ends as for a sensor
+    # gone quiet, on the readings from before. That part of the airing is
+    # not learned from, and its earlier readings are set aside once it is
+    # over, before a new airing is looked for.
     changed = _sources_changed(state, sources)
     running = state["session"]
-    if isinstance(running, dict) and changed:
-        running["mixed"] = sorted(set(running.get("mixed") or []) | changed)
+    if isinstance(running, dict):
+        if changed:
+            running["mixed"] = sorted(set(running.get("mixed") or []) | changed)
+            state["unsettled"] = sorted(set(state["unsettled"]) | changed)
+        clear = set()
+    else:
+        clear = changed | set(state["unsettled"])
+        state["unsettled"] = []
     mixed = set(running.get("mixed") or []) if isinstance(running, dict) else set()
     if "temperature" in mixed:
         temperature = None
@@ -328,12 +342,12 @@ def step_room(
         humidity = None
     if "co2" in mixed:
         co2 = None
-    for metric in changed:
+    for metric in clear:
         for sample in samples:
             sample[metric] = None
             if metric in ("temperature", "humidity"):
                 sample["absolute_humidity"] = None
-    if "co2" in changed:
+    if changed or clear:
         state["build_up"] = None
     # Noticing an airing looks at what was measured, gaps included: a held
     # reading would look like a room that stopped cooling.
@@ -748,6 +762,9 @@ def step_room(
             "open_ended": progress["open_ended"],
             # Cooling, and the temperature is not reported any more.
             "cool_unknown": progress["cool_unknown"],
+            # Readings whose sensors changed during this airing: they are
+            # not compared with its start.
+            "sensors_changed": sorted(session.get("mixed") or []),
             # Aired to cool the room: "cool enough" is about this, not about
             # which need was highest when it started.
             "cooling": bool(session.get("cooling")),

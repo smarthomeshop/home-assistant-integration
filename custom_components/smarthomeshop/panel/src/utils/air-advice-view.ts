@@ -29,6 +29,8 @@ export interface AirAiring {
   cooling?: boolean;
   /** Aired to cool the room, and the temperature is not reported any more. */
   cool_unknown?: boolean;
+  /** Readings whose sensors changed during this airing: not compared with its start. */
+  sensors_changed?: string[];
   /** Advised briefly, and why: the planned time ends it. */
   brief?: 'humid' | 'hot' | 'dry' | null;
   /** What kept the time short: "temperature" or "maximum". */
@@ -472,14 +474,11 @@ export const airDiagnosis = (
 };
 
 /**
- * The one sentence that says what to do. `admin` is false for somebody who
- * cannot open the settings, who is then pointed to somebody who can.
- */
-/**
  * Under the headline of a room without a window or a room to air it
- * through. Asking: how to air it now. Not asking: for an administrator, why
- * Choose a room or Open floor plan is on its card. `choosable` is false when
- * no other room has a window that opens, so there is nothing to choose yet.
+ * through. Asking: how to air it now. Not asking, or without measurements:
+ * for an administrator, why Choose a room or Open floor plan is on its card.
+ * `choosable` is false when no other room has a window that opens, so there
+ * is nothing to choose yet.
  */
 export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase | null => {
   if (!advice || !route?.route_missing || advice.airing) return null;
@@ -493,12 +492,16 @@ export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, a
       ? 'Leave its door open, or ask an administrator to choose which room it is aired through.'
       : 'Leave its door open, or ask an administrator to add a window in the floor plan.'];
   }
-  if (!admin || !advice.available) return null;
+  if (!admin) return null;
   return [choosable
     ? 'This room has no window and no room to air it through yet. Choose one in the settings.'
     : 'This room has no window and no room to air it through yet. Draw a window in the floor plan, here or in a room next to it.'];
 };
 
+/**
+ * The one sentence that says what to do. `admin` is false for somebody who
+ * cannot open the settings, who is then pointed to somebody who can.
+ */
 export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase => {
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
@@ -855,11 +858,41 @@ export const airMoment = (iso: string | null | undefined, now: number): AirPhras
   return [days === 1 ? '{count} day ago' : '{count} days ago', { count: days }];
 };
 
+type PathItem = {
+  localName?: string;
+  getAttribute?: (name: string) => string | null;
+  hasAttribute?: (name: string) => boolean;
+  opened?: unknown;
+};
+
+/**
+ * Whether a key comes from an entity picker whose list is open, from the
+ * event's composed path. From where the key was pressed out to the picker,
+ * an open list says so with aria-expanded, or as an opened or open popup.
+ * Elements outside the picker (an open room section) do not count.
+ */
+export const airPickerOpen = (path: readonly unknown[]): boolean => {
+  const items = path as (PathItem | null | undefined)[];
+  const at = items.findIndex(item => item?.localName === 'ha-entity-picker' || item?.localName === 'ha-generic-picker');
+  if (at < 0) return false;
+  return items.slice(0, at + 1).some(item => typeof item?.getAttribute === 'function' && (
+    item.getAttribute('aria-expanded') === 'true'
+    || Boolean(item.hasAttribute?.('opened'))
+    || Boolean(item.hasAttribute?.('open'))
+    || item.opened === true));
+};
+
 /** The line under the progress bar of an airing. */
 export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null): AirPhrase => {
   // A sensor went quiet: the share is worked out from the time instead,
   // unless the CO2 sensor still measures it.
   if (unmeasured && from !== 'co2') return ['About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.', { percent }];
+  // Without a CO2 reading to show it, the share comes from the time.
+  if (from === 'time') {
+    return percent >= 95
+      ? ['Nearly all of the air is replaced, estimated from how long the window has been open.']
+      : ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent }];
+  }
   return percent >= 95 ? ['Nearly all of the air is replaced.'] : ['About {percent}% of the air is replaced.', { percent }];
 };
 

@@ -10,6 +10,7 @@ import {
   airGone,
   airMouldNote,
   airHeadline,
+  airPickerOpen,
   airRouteHint,
   airLimit,
   airLimitIcon,
@@ -306,7 +307,7 @@ export class AirAdviceSection extends LitElement {
     .status.warn { background: color-mix(in srgb, #f59e0b 12%, transparent); }
     .status.warn ha-icon { color: #d97706; }
     .status.info ha-icon { color: #0284c7; }
-    .status.pending { color: var(--secondary-text-color); background: color-mix(in srgb, var(--secondary-text-color) 8%, transparent); }
+    .status.pending { color: var(--primary-text-color); background: color-mix(in srgb, var(--secondary-text-color) 8%, transparent); }
     .status .spinner { margin-top: 2px; }
     .room-name:focus { outline: none; }
     .room-name:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
@@ -319,8 +320,9 @@ export class AirAdviceSection extends LitElement {
     .status[data-air-gone]:focus-visible { border-radius: 9px; }
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
+    .failed-text { display: flex; align-items: center; gap: 12px; margin: 0; min-width: 0; }
     .note.failed-note { flex-wrap: wrap; }
-    .note.failed-note span { flex: 1 1 200px; }
+    .note.failed-note .failed-text { flex: 1 1 200px; }
     .note.failed-note .btn { margin-left: auto; }
     .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -404,6 +406,7 @@ export class AirAdviceSection extends LitElement {
     .group:last-child { border-bottom: 0; padding-bottom: 0; }
     .group h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 700; }
     .group > p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--secondary-text-color); }
+    .group > p.status { color: var(--primary-text-color); }
     /* Laid out like Home Assistant's own fields, so its entity picker fits in. */
     .field { display: grid; margin-top: 16px; min-width: 0; }
     .field > label, .field > span.label { margin: 0 0 8px; font-size: 14px; line-height: 1.4; color: var(--primary-text-color); }
@@ -506,6 +509,8 @@ export class AirAdviceSection extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    // Seen before the picker itself acts on it: whether its list was open.
+    this.renderRoot?.addEventListener('keydown', this._keyCapture, true);
     void this._load();
     this._timer = window.setInterval(() => {
       this._now = Date.now();
@@ -515,6 +520,7 @@ export class AirAdviceSection extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.renderRoot?.removeEventListener('keydown', this._keyCapture, true);
     if (this._timer) window.clearInterval(this._timer);
     this._timer = undefined;
     for (const timer of this._noticeTimers.values()) window.clearTimeout(timer);
@@ -984,12 +990,24 @@ export class AirAdviceSection extends LitElement {
     });
   }
 
+  /** Escape pressed in an entity picker while its list was open. */
+  private _escapeInOpenPicker = false;
+
+  private readonly _keyCapture = (event: Event): void => {
+    if ((event as KeyboardEvent).key === 'Escape') this._escapeInOpenPicker = this._pickerOpen(event);
+  };
+
+  /** Whether an event comes from an entity picker whose list is open. */
+  private _pickerOpen(event: Event): boolean {
+    return airPickerOpen(event.composedPath());
+  }
+
   /** Escape closes the dialog and Tab stays inside it, as in any modal dialog. */
   private _dialogKeydown(event: KeyboardEvent): void {
-    // Escape in an entity picker closes its list, not the whole dialog.
-    const inPicker = event.composedPath().some(item =>
-      item instanceof HTMLElement && (item.localName === 'ha-entity-picker' || item.localName === 'ha-generic-picker'));
-    if (event.key === 'Escape' && (inPicker || event.defaultPrevented)) return;
+    // Escape in an entity picker with its list open closes the list, not the
+    // whole dialog; from a closed picker it closes the dialog, as anywhere.
+    // Whether the list was open is seen before the picker closes it.
+    if (event.key === 'Escape' && (this._escapeInOpenPicker || this._pickerOpen(event) || event.defaultPrevented)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -1345,6 +1363,9 @@ export class AirAdviceSection extends LitElement {
     // Phones the last message could not be sent to, said where everybody
     // looks first; in a live region, so it is also heard when it appears.
     const failedPhones = this._failedPhones(overview.failed_phones, overview.settings.notify);
+    // The note and its live region stay in place, so it is heard when it
+    // appears; the region holds the sentence, not the button.
+    const failedShown = Boolean(overview.settings.enabled && rooms.length && failedPhones.length);
     // Said while that room is still off, wherever it was turned on again.
     const off = this._gone;
     const gone = off && !rooms.some(room => room.room_id === off.id) ? off : null;
@@ -1363,19 +1384,17 @@ export class AirAdviceSection extends LitElement {
         </div>
         ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
         <div role="status">${gone ? html`<p class="status info" tabindex="-1" data-air-gone><ha-icon icon="mdi:information-outline"></ha-icon><span>${this._t('Air advice was turned off for {room}.', { room: gone.name })}</span></p>` : nothing}</div>
-        ${overview.settings.enabled && overview.available === false && rooms.length ? html`
-          <div class="note stale" role="status">
+        <div role="status">${overview.settings.enabled && overview.available === false && rooms.length ? html`
+          <div class="note stale">
             <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
             <span>${this._t('The air advice could not be updated just now. What you see may be out of date.')}</span>
           </div>
-        ` : nothing}
-        ${admin ? html`<div role="status">${overview.settings.enabled && rooms.length && failedPhones.length ? html`
-          <div class="note stale failed-note" data-failed-note>
-            <ha-icon icon="mdi:cellphone-off"></ha-icon>
-            <span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })}</span>
-            <button class="btn" type="button" @click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>
-          </div>
-        ` : nothing}</div>` : nothing}
+        ` : nothing}</div>
+        ${admin ? html`
+          <div class=${failedShown ? 'note stale failed-note' : 'failed-slot'} ?data-failed-note=${failedShown}>
+            <p class="failed-text" role="status">${failedShown ? html`<ha-icon icon="mdi:cellphone-off"></ha-icon><span>${this._t('The last message to {phones} could not be sent.', { phones: this._list(failedPhones) })}</span>` : nothing}</p>
+            ${failedShown ? html`<button class="btn" type="button" @click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>` : nothing}
+          </div>` : nothing}
         ${!overview.settings.enabled ? html`
           <div class="note">
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
@@ -1531,7 +1550,9 @@ export class AirAdviceSection extends LitElement {
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
-        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
+        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${airing.sensors_changed?.includes('temperature')
+          ? this._t('A temperature sensor of this room stopped or came back during this airing, so its readings are not compared with the start.')
+          : this._t('No temperature comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.')}</span></p>`
           : noWarmth ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${admin
             ? this._t('No temperature comes from the SmartHomeShop sensors of this room, so its humidity is not judged. Check them in Home Assistant.')
             : this._t('Its humidity is not judged without a temperature. An administrator can check its sensors.')}</span></p>` : nothing}
@@ -2084,6 +2105,9 @@ export class AirAdviceSection extends LitElement {
     const viaRooms = windowless
       ? viaIds.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other))
       : [];
+    // No window and no room with one to air it through, as the dialog stands:
+    // neither its contacts nor its readings start an airing.
+    const noWay = windowless && !viaRooms.some(other => opens(other));
     const viaWith = viaRooms.filter(other => counted(other).length);
     const viaNames = viaWith.flatMap(other => counted(other).map(entityId =>
       (other.advice?.missing_contacts ?? []).includes(entityId)
@@ -2167,7 +2191,9 @@ export class AirAdviceSection extends LitElement {
                 ? html`${this._t('Used now')}${this._colon()}<span data-i18n-ignore>${areaNames.join(', ')}</span>`
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
               ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}${this._colon()}<span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}
-              ${contactMode === 'chosen' && !contacts.length
+              ${noWay
+                ? html`<span class="line">${this._t('Until this room has a window or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')}</span>`
+                : contactMode === 'chosen' && !contacts.length
                 ? html`<span class="line">${this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</span>`
                 : !ownCount && !viaNames.length
                   ? html`<span class="line">${this._t('Without a contact the airing is recognised from the measurements.')}</span>`

@@ -7,6 +7,7 @@ import {
   airGone,
   airEffect,
   airHeadline,
+  airPickerOpen,
   airRouteHint,
   airLimit, airLimitIcon,
   airList,
@@ -143,6 +144,8 @@ test('the headline asks for every window the time counts on and names the doors'
   assert.deepEqual(airRouteHint(fine, missing), ['This room has no window and no room to air it through yet. Choose one in the settings.']);
   assert.deepEqual(airRouteHint(fine, missing, true, false), ['This room has no window and no room to air it through yet. Draw a window in the floor plan, here or in a room next to it.']);
   assert.equal(airRouteHint(fine, missing, false), null);
+  // Without measurements as well: the button still has its reason.
+  assert.deepEqual(airRouteHint(advice({ available: false, state: 'unknown', recommended: false }), missing), ['This room has no window and no room to air it through yet. Choose one in the settings.']);
   // With a way to air it, or while airing, nothing.
   assert.equal(airRouteHint(advice(), window), null);
   assert.equal(airRouteHint(advice({ airing: { elapsed_minutes: 2, planned_minutes: 6 } }), missing), null);
@@ -279,6 +282,29 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedPercent(advice()), null);
   assert.deepEqual(airReplacedLabel(41), ['About {percent}% of the air is replaced.', { percent: 41 }]);
   assert.deepEqual(airReplacedLabel(97), ['Nearly all of the air is replaced.']);
+  // Without a CO2 reading to show it, the line says the time is the basis.
+  assert.deepEqual(airReplacedLabel(41, false, 'time'), ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent: 41 }]);
+  assert.deepEqual(airReplacedLabel(97, false, 'time'), ['Nearly all of the air is replaced, estimated from how long the window has been open.']);
+  assert.deepEqual(airReplacedLabel(41, false, 'co2'), ['About {percent}% of the air is replaced.', { percent: 41 }]);
+});
+
+test('Escape closes the settings unless an entity picker has its list open', () => {
+  const el = (localName, attributes = {}, extra = {}) => ({
+    localName,
+    getAttribute: name => attributes[name] ?? null,
+    hasAttribute: name => name in attributes,
+    ...extra,
+  });
+  const dialog = el('section', { role: 'dialog' });
+  const room = el('details', { open: '' });
+  // The picker's list is open: its input says so, or its popup.
+  assert.equal(airPickerOpen([el('input', { 'aria-expanded': 'true' }), el('ha-combo-box'), el('ha-entity-picker'), room, dialog]), true);
+  assert.equal(airPickerOpen([el('input'), el('wa-popover', { open: '' }), el('ha-generic-picker'), dialog]), true);
+  assert.equal(airPickerOpen([el('input'), el('vaadin-combo-box', {}, { opened: true }), el('ha-entity-picker'), dialog]), true);
+  // Closed: Escape closes the dialog, also inside an open room section.
+  assert.equal(airPickerOpen([el('input', { 'aria-expanded': 'false' }), el('ha-entity-picker'), room, dialog]), false);
+  assert.equal(airPickerOpen([el('input'), room, dialog]), false);
+  assert.equal(airPickerOpen([]), false);
 });
 
 test('every sentence is translated in every language', () => {
@@ -346,6 +372,7 @@ test('every sentence is translated in every language', () => {
   }
   for (const percent of [40, 98]) collect(airReplacedLabel(percent));
   collect(airReplacedLabel(40, true));
+  for (const percent of [40, 98]) collect(airReplacedLabel(percent, false, 'time'));
   sources.add(airBadge(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW).label);
   collect(airHeadline(advice({ state: 'unknown', available: false }), window, false));
   for (const admin of [true, false]) {
@@ -878,8 +905,23 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes(".filter(service => notify.targets !== 'services' || notify.services.includes(service))"));
   assert.ok(source.includes('const failedPhones = this._failedPhones(overview.failed_phones, overview.settings.notify);'));
   assert.ok(source.includes('const failedPhones = this._failedPhones(overview.failed_phones, home.notify);'));
-  // Heard when it appears, and amber in both places.
-  assert.ok(source.includes('${admin ? html`<div role="status">${overview.settings.enabled && rooms.length && failedPhones.length ? html`'));
+  // Heard when it appears, and amber in both places: the note and its live
+  // region stay in place, and the region holds the sentence, not the button.
+  assert.ok(source.includes('const failedShown = Boolean(overview.settings.enabled && rooms.length && failedPhones.length);'));
+  assert.ok(source.includes("<div class=${failedShown ? 'note stale failed-note' : 'failed-slot'} ?data-failed-note=${failedShown}>"));
+  assert.ok(source.includes('<p class="failed-text" role="status">${failedShown ? html`<ha-icon icon="mdi:cellphone-off"></ha-icon>'));
+  assert.ok(source.includes('<div role="status">${overview.settings.enabled && overview.available === false && rooms.length ? html`'));
+  // Status lines in the settings in the main text colour, for contrast.
+  assert.ok(source.includes('.group > p.status { color: var(--primary-text-color); }'));
+  assert.ok(source.includes('.status.pending { color: var(--primary-text-color);'));
+  // Escape: whether the picker's list was open is seen before it acts.
+  assert.ok(source.includes("this.renderRoot?.addEventListener('keydown', this._keyCapture, true);"));
+  assert.ok(source.includes("if (event.key === 'Escape' && (this._escapeInOpenPicker || this._pickerOpen(event) || event.defaultPrevented)) return;"));
+  // A room without a way to air it: only Mark as aired counts.
+  assert.ok(source.includes('const noWay = windowless && !viaRooms.some(other => opens(other));'));
+  assert.ok(source.includes(`this._t('Until this room has a window or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')`));
+  // A cooling airing whose temperature sensors changed says so to an administrator.
+  assert.ok(source.includes("${airing.sensors_changed?.includes('temperature')"));
   // Back to the settings button when the reload takes Check the phones away.
   assert.ok(source.includes("if (!this._dialog && this._focusLost()) this.renderRoot.querySelector<HTMLElement>('[data-air-settings]')?.focus();"));
   assert.ok(source.includes('const routeHint = airRouteHint(advice, room.plan, admin, !nothingToChoose);'));

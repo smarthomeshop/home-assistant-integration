@@ -221,10 +221,10 @@ In short, each room card shows one of these:
 
 The details:
 
-- **When a room asks.** For fresh air from 1200 ppm CO2, more urgently the
-  closer it gets to 1600 ppm, and an airing then aims for about 650 ppm. The
-  humidity levels are under **Drying** and the temperatures under **Cooling
-  down in summer**, below.
+- **When a room asks.** A room asks for fresh air from 1200 ppm CO2, more
+  urgently the closer it gets to 1600 ppm, and an airing then aims for about
+  650 ppm. The humidity levels are under **Drying** and the temperatures under
+  **Cooling down in summer**, below.
 - **Does airing help?** The advice compares how much water the air holds
   inside and outside, taking the outdoor air at the room's temperature, as it
   is once it comes in. Cold winter air can dry a humid room even when it
@@ -342,31 +342,35 @@ The details:
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
-  leave open. When no such room can be found, the advice asks you to choose
-  one in the settings; the rooms a door leads to are listed first, and up to
-  six can be ticked. When no other room has a window that opens yet, there is
-  nothing to choose: the card offers **Open floor plan** instead of **Choose a
-  room**, and the settings say to draw a window or to set **Window** to **A
-  window that opens** for a room next to it. Until there is a way to air it,
-  the card of such a room that needs fresh air says it has no window, with a
-  line under it: leave its door open, and choose a room to air it through or
-  draw a window. When it does not ask, administrators get a line that says why
-  the button is there. A drop in its readings, from a door that was opened for
-  example, is not taken for an airing, as there is no window to close
-  afterwards. Where there is more to choose from than that, the settings say
-  how many can be ticked, and a save with more is refused instead of cut
-  short. A room, contact or phone you ticked that has since gone stays listed,
-  marked **No longer available**, until you untick it. A room to air through
-  needs a window that opens, drawn in the floor plan or set in its settings. A
-  ticked one without is marked **No window that opens**; a save that ticks
-  such a room waits until it is unticked or given a window that opens. One
-  ticked before (when a window was removed from the floor plan, for example)
-  stays marked but does not hold other changes. Rooms aired through the same
-  window agree on it: one room does not say close while the other still needs
-  fresh air, and a reason to close that is about the window itself (the room
-  got too cold or too warm, or the window has been open long enough in the
-  heating season) counts for both, naming the room it is about. A hallway
-  aired through two rooms closes both windows together.
+  leave open.
+  - **Choosing the room.** When no such room can be found, the advice asks you
+    to choose one in the settings. The rooms a door leads to are listed first.
+    Up to six can be ticked: where there are more rooms to choose from, the
+    settings say how many can be ticked, and a save with more is refused
+    instead of cut short. A room to air through needs a window that opens,
+    drawn in the floor plan or set in its settings. A ticked one without is
+    marked **No window that opens**; a save that ticks such a room waits until
+    it is unticked or given a window that opens. One ticked before (when a
+    window was removed from the floor plan, for example) stays marked but does
+    not hold other changes. A room, contact or phone you ticked that has since
+    gone stays listed, marked **No longer available**, until you untick it.
+  - **Nothing to choose.** When no other room has a window that opens yet, the
+    card offers **Open floor plan** instead of **Choose a room**, and the
+    settings say to draw a window or to set **Window** to **A window that
+    opens** for a room next to it.
+  - **Until there is a way to air it.** The card of such a room that needs
+    fresh air says it has no window, with a line under it: leave its door
+    open, or choose a room to air it through, or draw a window. When it does
+    not ask, administrators get a line that says why the button is there. A
+    drop in its readings (a door that was opened, for example) or a contact on
+    its door is not taken for an airing, as there is no window to close
+    afterwards: only **Mark as aired** counts, and its settings say so.
+  - **Sharing a window.** Rooms aired through the same window agree on it: one
+    room does not say close while the other still needs fresh air, and a
+    reason to close that is about the window itself (the room got too cold or
+    too warm, or the window has been open long enough in the heating season)
+    counts for both, naming the room it is about. A hallway aired through two
+    rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. Without an outdoor
@@ -381,14 +385,17 @@ The details:
   measurements. During an airing the CO2 is then estimated from the time the
   window is open. A reading no room can have, such as 0 ppm CO2 or 0%
   humidity, counts as a missed one, and so does a temperature below -30 or
-  above 60 °C, where the humidity formulas stop. A humidity just over 100%
-  counts as 100%. With more than one sensor in a room a faulty reading is left
-  out before their readings are averaged, so one sensor saying 0 ppm does not
-  halve the room's CO2. When one of them stops or comes back, the average
-  jumps without the air changing: that jump is not taken for an airing, and
-  during an airing the readings are not compared with those from before. The
-  last comparable reading stands in, then the estimate, as for a sensor gone
-  quiet, and that part of the airing is not learned from.
+  above 60 °C, which the advice does not judge a room at (its humidity
+  formulas hold up to 60 °C). A humidity just over 100% counts as 100%. With
+  more than one sensor in a room a faulty reading is left out before their
+  readings are averaged, so one sensor saying 0 ppm does not halve the room's
+  CO2. When one of them stops or comes back, the average jumps without the air
+  changing: that jump is not taken for an airing, nor for CO2 or moisture
+  building up, and during an airing the readings are not compared with those
+  from before. The last comparable reading stands in, then the estimate, as
+  for a sensor gone quiet: an airing noticed without a window contact ends on
+  the readings from before, once those have been missing for ten minutes. That
+  part of the airing is not learned from.
 - **Steady advice.** Once a room asks for air it keeps asking for the same
   reason until that is clearly better, so a reading that hovers around the
   limit does not ask again and again: CO2 until it is a little below its
@@ -472,7 +479,8 @@ Who gets them, and when:
   message, or a test message, reaches it. A phone that is unticked under
   **Chosen phones**, or any phone while the messages are off, is not named,
   since no message would go to it; in the settings the line follows the ticks
-  as you change them.
+  as you change them. A test message also goes to the phones named there,
+  wherever their owner is, unless one is unticked under **Chosen phones**.
 - **The buttons** of a message act for the rooms that message named: when a
   phone missed a newer message that names more rooms, **Aired** or **Pause**
   on the older one leaves those rooms alone. The rooms of the last eight

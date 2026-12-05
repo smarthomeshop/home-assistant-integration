@@ -706,7 +706,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 humidity=measured("humidity"),
                 co2=measured("co2"),
                 occupied=occupied if isinstance(occupied, bool) else None,
-                window_open=window_state(self.hass, contacts),
+                # Without a window or a room to air it through, a contact (on
+                # a door, say) or a drop in the readings (a door opened) is
+                # no airing to finish or close: only Mark as aired counts.
+                window_open=None if route.missing else window_state(self.hass, contacts),
                 outdoor=outdoor,
                 heating=heating,
                 limits=advice_limits(settings, room_id),
@@ -719,8 +722,6 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 plan=self._plans.get(room_id),
                 earlier_plans=self._plan_history.get(room_id),
                 sources={metric: sensors(metric) for metric in ("temperature", "humidity", "co2")},
-                # Without a window or a room to air it through, a drop in the
-                # readings (a door opened) is no airing to finish or close.
                 detect=not route.missing,
             )
             self._runtime[room_id] = state
@@ -1280,10 +1281,22 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     async def async_test_notification(self, notify: dict[str, Any]) -> dict[str, Any]:
         """Send a test message to the phones the advice would use right now.
 
-        Quiet hours do not apply: the user asked for it. When no phone would
-        get a message, the answer says why instead.
+        Quiet hours do not apply: the user asked for it. A phone the last
+        message could not be sent to gets it too, wherever its owner is, so
+        the test shows whether it works again; an unticked one under chosen
+        phones does not. When no phone would get a message, the answer says
+        why instead.
         """
         targets = notify_targets(self.hass, notify)
+        existing = set(mobile_notify_services(self.hass))
+        chosen = notify.get("services") or []
+        targets = [*targets, *(
+            service
+            for service in sorted(self._failed_phones)
+            if service in existing
+            and service not in targets
+            and (notify.get("targets") != "services" or service in chosen)
+        )]
         if not targets:
             if notify.get("targets") == "home" and mobile_notify_services(self.hass):
                 reason = "nobody_home"

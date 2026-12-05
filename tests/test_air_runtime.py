@@ -1032,7 +1032,10 @@ def test_a_room_without_a_way_to_air_it_gets_no_request_to_open_a_window(monkeyp
 
 
 def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatch):
-    """A door opened in a stuffy room without a window: no airing, no message."""
+    """A door opened in a stuffy room without a window: no airing, no message.
+
+    Nor when a contact on that door, ticked for the room, reports it open.
+    """
     clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
     monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
@@ -1040,8 +1043,12 @@ def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatc
     coordinator = _coordinator(
         monkeypatch,
         [_room("cellar"), _room("living", 9000, windows=[_WINDOW])],
-        settings={"notify": _NOTIFY, "rooms": {"cellar": {"window_mode": "none"}}},
+        settings={
+            "notify": _NOTIFY,
+            "rooms": {"cellar": {"window_mode": "none", "window_entities": ["binary_sensor.cellar_door"]}},
+        },
         snapshots=snapshots,
+        states=[State("binary_sensor.cellar_door", "on")],
         services=["mobile_app_phone"],
     )
     for co2 in (1600.0, 1600.0, 1600.0, 1350.0, 1100.0, 900.0, 700.0, 600.0, 600.0):
@@ -1050,6 +1057,7 @@ def test_a_room_without_a_way_to_air_it_is_not_told_to_close_a_window(monkeypatc
         data = _update(coordinator)
     assert data["cellar"]["route_missing"] is True
     assert data["cellar"]["airing"] is None
+    assert coordinator._runtime["cellar"]["session"] is None
     assert coordinator.hass.calls == []
 
 
@@ -1456,10 +1464,22 @@ def test_a_test_message_goes_to_the_phones_and_says_which_failed(monkeypatch):
     assert payload["title"] == "SmartHomeShop: test message"
     assert payload["data"]["tag"] == "shs-air-test"
 
-    # Nobody at home: nothing is sent, and the answer says why.
+    # Nobody at home: the phone that missed the last message still gets the
+    # test, wherever it is, so it shows whether that phone works again.
     monkeypatch.setattr(air_runtime, "notify_services_at_home", lambda _hass: ([], True))
     outcome = asyncio.run(coordinator.async_test_notification({"targets": "home"}))
+    assert outcome == {"sent": [], "failed": ["mobile_app_tablet"], "reason": None}
+    coordinator.hass.failing.clear()
+    outcome = asyncio.run(coordinator.async_test_notification({"targets": "home"}))
+    assert outcome == {"sent": ["mobile_app_tablet"], "failed": [], "reason": None}
+    # Once it works, nothing is sent while nobody is home, and the answer says why.
+    outcome = asyncio.run(coordinator.async_test_notification({"targets": "home"}))
     assert outcome == {"sent": [], "failed": [], "reason": "nobody_home"}
+    # Unticked under chosen phones, it is not sent the test.
+    coordinator.hass.failing.add("mobile_app_tablet")
+    asyncio.run(coordinator.async_test_notification({"targets": "all"}))
+    chosen = {"targets": "services", "services": ["mobile_app_phone"]}
+    assert asyncio.run(coordinator.async_test_notification(chosen))["sent"] == ["mobile_app_phone"]
     outcome = asyncio.run(coordinator.async_test_notification({"targets": "services", "services": []}))
     assert outcome["reason"] == "no_phones"
 
