@@ -249,6 +249,33 @@ def co2_after_presence(
     return balance + (start - balance) * math.exp(-leak * hours)
 
 
+def minutes_until_co2(
+    start: float,
+    target: float,
+    people: float,
+    volume: float,
+    air_changes_per_hour: float,
+    outdoor: float = OUTDOOR_CO2_PPM,
+) -> float | None:
+    """Return in how many minutes people bring a closed room to `target` ppm.
+
+    The inverse of `co2_after_presence`. None when the room levels off below
+    the target, where the leaks take away as much as the people add.
+    """
+    if start >= target:
+        return 0.0
+    if volume <= 0 or people <= 0:
+        return None
+    source = people * CO2_PER_PERSON_M3_H / volume * 1_000_000
+    leak = max(0.0, air_changes_per_hour)
+    if leak < 1e-6:
+        return (target - start) / source * 60
+    balance = outdoor + source / leak
+    if balance <= target:
+        return None
+    return -math.log((balance - target) / (balance - start)) / leak * 60
+
+
 def _reached(start: float, target: float, outdoor: float) -> bool:
     return (start <= target) if outdoor <= start else (start >= target)
 

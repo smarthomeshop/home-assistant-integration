@@ -486,6 +486,45 @@ def test_a_save_with_more_than_can_be_kept_is_refused_whole(hass):
     assert store.settings["rooms"]["bathroom"]["window_entities"] == contacts
 
 
+def test_a_room_to_air_through_needs_a_window_that_opens(hass):
+    store = hass.data[DOMAIN]["store"]
+    # Bathroom has no window and is aired through Bedroom, which has one.
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(),
+        settings={"humidity_target": 52}, rooms={"bathroom": {"via_room_ids": ["bedroom"]}},
+    )
+    assert connection.error is None
+    # Bedroom without a window that opens while Bathroom still ticks it:
+    # refused through both commands, and nothing changes.
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(),
+        settings={"humidity_target": 52}, rooms={"bedroom": {"window_mode": "none"}},
+    )
+    assert connection.error is not None and connection.error[0] == "via_closed"
+    connection = _call(
+        air_websocket.ws_set_air_room, hass, _Connection(), room_id="bedroom", settings={"window_mode": "none"},
+    )
+    assert connection.error is not None and connection.error[0] == "via_closed"
+    assert "bedroom" not in store.settings["rooms"]
+    assert store.settings["rooms"]["bathroom"]["via_room_ids"] == ["bedroom"]
+    # Unticked in the same save: accepted.
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(),
+        settings={"humidity_target": 52},
+        rooms={"bedroom": {"window_mode": "none"}, "bathroom": {"via_room_ids": []}},
+    )
+    assert connection.error is None
+    assert store.settings["rooms"]["bedroom"]["window_mode"] == "none"
+    # One that was already there (from the floor plan or an older version)
+    # does not hold up a save that does not add one.
+    store.settings["rooms"]["bathroom"]["via_room_ids"] = ["bedroom"]
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(), settings={"humidity_target": 55},
+    )
+    assert connection.error is None
+    assert store.settings["humidity_target"] == 55
+
+
 def test_a_save_with_an_unknown_room_keeps_everything_as_it_was(hass):
     connection = _call(
         air_websocket.ws_set_air_settings,

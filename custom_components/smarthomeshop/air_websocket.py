@@ -15,6 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .air_geometry import (
     airing_capacity,
     airing_routes,
+    closed_routes,
     floor_area,
     room_neighbours,
     room_opening,
@@ -181,6 +182,20 @@ def _merged(current: Any, new: Any, base: Any) -> Any:
 
 
 _TOO_MANY = "More rooms, contacts or phones were chosen than can be kept."
+_VIA_CLOSED = "A room ticked to air another room through has no window that opens."
+
+
+class _ViaClosed(Exception):
+    """A save would tick a room to air through that has no window that opens."""
+
+
+def _check_routes(
+    store, before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]]
+) -> None:
+    """Refuse a save that adds such a choice; ones the floor plan made stay shown."""
+    rooms = [room for room in store.get_rooms() if room.get("id")]
+    if closed_routes(rooms, after) - closed_routes(rooms, before):
+        raise _ViaClosed
 
 
 async def _save_settings(
@@ -192,6 +207,9 @@ async def _save_settings(
     """
     try:
         await store.async_update_air_settings(change)
+    except _ViaClosed:
+        connection.send_error(msg["id"], "via_closed", _VIA_CLOSED)
+        return False
     except Exception:
         LOGGER.exception("Failed to save the air advice settings")
         connection.send_error(msg["id"], "save_failed", "The air advice settings could not be saved.")
@@ -252,6 +270,7 @@ async def ws_set_air_settings(hass: HomeAssistant, connection, msg: dict[str, An
                 home,
                 base["settings"],
             )
+        _check_routes(store, current["rooms"], rooms)
         return {**home, "rooms": rooms}
 
     if not await _save_settings(store, connection, msg, change):
@@ -283,6 +302,7 @@ async def ws_set_air_room(hass: HomeAssistant, connection, msg: dict[str, Any]) 
 
     def change(current: dict[str, Any]) -> dict[str, Any]:
         rooms = {**current["rooms"], msg["room_id"]: normalise_room_air_settings(msg["settings"])}
+        _check_routes(store, current["rooms"], rooms)
         return {**current, "rooms": rooms}
 
     if not await _save_settings(store, connection, msg, change):

@@ -25,6 +25,7 @@ class Room:
     """A room replayed minute by minute."""
 
     def __init__(self, **defaults):
+        self.volume = defaults.pop("volume", 41.6)
         self.state = default_room_state()
         self.samples: list[dict] = []
         self.now = START
@@ -51,7 +52,7 @@ class Room:
             local_date=self.now.date().isoformat(),
             limits=AirSettings(),
             samples=self.samples,
-            volume=41.6,
+            volume=self.volume,
             opening=WINDOW,
             **inputs,
         )
@@ -252,6 +253,17 @@ def test_the_forecast_says_when_an_occupied_room_needs_air():
     assert timedelta(minutes=20) < forecast - room.now < timedelta(hours=6)
 
     room.step(occupied=False)
+    assert room.result["next_airing"] is None
+
+
+def test_no_forecast_when_an_estimate_levels_off_below_the_limit():
+    # In 100 m3 one person and the leaks level off at 800 ppm: never due.
+    room = Room(co2=None, occupied=True, volume=100.0)
+    room.step()
+    for _ in range(24):
+        room.step(10)
+    assert room.result["recommended"] is False
+    assert room.result["co2"] < 800
     assert room.result["next_airing"] is None
 
 
@@ -628,6 +640,26 @@ def test_after_a_cut_short_airing_the_room_warms_up_first():
     room.step(5, temperature=19.6)
     assert room.result["state"] == "air"
     assert room.result["recommended"] is True
+    assert room.state["warm_up"] is None
+
+
+def test_a_room_without_a_temperature_also_warms_up_after_an_airing_kept_short():
+    room = Room(co2=2000.0, occupied=True, heating=True, temperature=None)
+    room.step()
+    assert room.result["state"] == "air"
+    assert room.result["limited_by"] == "temperature"
+    room.step(window_open=True)
+    room.step(room.state["session"]["planned_minutes"], co2=1500.0)
+    assert room.result["state"] == "close_window"
+    room.step(window_open=False, co2=1500.0)
+    # Still stuffy, and nothing tells when it is warm again: the usual wait.
+    assert room.result["state"] == "warming_up"
+    assert room.result["recommended"] is False
+    assert 1 <= room.result["warm_up_minutes"] <= 20
+    room.step(10, co2=1550.0)
+    assert room.result["state"] == "warming_up"
+    room.step(11, co2=1600.0)
+    assert room.result["state"] == "air"
     assert room.state["warm_up"] is None
 
 

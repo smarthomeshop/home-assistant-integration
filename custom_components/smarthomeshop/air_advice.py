@@ -23,6 +23,7 @@ from .air_physics import (
     fraction_to_reach,
     humidity_after_full_exchange,
     minutes_to_replace,
+    minutes_until_co2,
     minutes_until_drop,
     relative_humidity_from_absolute,
     saturation_vapour_pressure,
@@ -908,13 +909,16 @@ def minutes_until_needed(
     co2_rise_per_hour: float | None = None,
     humidity_rise_per_hour: float | None = None,
     occupied: bool = False,
+    co2_closed_room: tuple[float, float] | None = None,
 ) -> float | None:
     """Return in how many minutes the room will ask for fresh air.
 
     Uses how fast CO2 and moisture built up in this room before. Zero when it
     is needed now, None when nothing points to a moment within two days. The
     mould risk is not forecast: it follows the humidity of a whole day, not
-    the rise of the last hours.
+    the rise of the last hours. `co2_closed_room` (volume, air changes per
+    hour) is for an estimated CO2: it follows the balance of one person in
+    the closed room, which may level off below the limit.
     """
     settings = settings or AirSettings()
     estimates: list[float] = []
@@ -922,7 +926,13 @@ def minutes_until_needed(
     if conditions.co2 is not None:
         if conditions.co2 >= settings.co2_action:
             return 0.0
-        if occupied and co2_rise_per_hour and co2_rise_per_hour > 1:
+        if occupied and co2_closed_room is not None:
+            minutes = minutes_until_co2(
+                conditions.co2, settings.co2_action, 1.0, *co2_closed_room
+            )
+            if minutes is not None:
+                estimates.append(minutes)
+        elif occupied and co2_rise_per_hour and co2_rise_per_hour > 1:
             estimates.append(
                 (settings.co2_action - conditions.co2) / co2_rise_per_hour * 60
             )

@@ -9,6 +9,7 @@ house by their `house` entry.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 from typing import Any
@@ -247,14 +248,7 @@ def airing_routes(
     neighbours = room_neighbours(rooms)
     # Without a single window on the plan, the plan says nothing about windows.
     plan_shows_windows = any(opening.count for opening in openings.values())
-
-    def can_open(room_id: str) -> bool:
-        mode = str(overrides.get(room_id, {}).get("window_mode") or "auto")
-        if mode == "window":
-            return True
-        if mode == "none":
-            return False
-        return openings[room_id].count > 0 or not plan_shows_windows
+    can_open = _can_open(openings, overrides, plan_shows_windows)
 
     def nearest_windows(room_id: str) -> tuple[tuple[str, ...], int]:
         seen = {room_id}
@@ -308,6 +302,48 @@ def airing_routes(
         else:
             routes[room_id] = AiringRoute(True, (), 0, "assumed")
     return routes
+
+
+def _can_open(
+    openings: dict[str, Opening],
+    overrides: dict[str, dict[str, Any]],
+    plan_shows_windows: bool,
+) -> Callable[[str], bool]:
+    """Return whether a room has a window that opens, as set or drawn."""
+
+    def can_open(room_id: str) -> bool:
+        mode = str(overrides.get(room_id, {}).get("window_mode") or "auto")
+        if mode == "window":
+            return True
+        if mode == "none":
+            return False
+        return openings[room_id].count > 0 or not plan_shows_windows
+
+    return can_open
+
+
+def closed_routes(
+    rooms: list[dict[str, Any]],
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> set[tuple[str, str]]:
+    """Return the rooms ticked to air a room through that have no window that opens.
+
+    Pairs of (room, ticked room), for rooms without a window of their own;
+    `airing_routes` passes such a choice over.
+    """
+    overrides = overrides or {}
+    known = {str(room["id"]): room for room in rooms if room.get("id")}
+    openings = {room_id: room_opening(room) for room_id, room in known.items()}
+    can_open = _can_open(
+        openings, overrides, any(opening.count for opening in openings.values())
+    )
+    return {
+        (room_id, str(other))
+        for room_id, choice in overrides.items()
+        if room_id in known and not can_open(room_id)
+        for other in choice.get("via_room_ids") or []
+        if str(other) in known and str(other) != room_id and not can_open(str(other))
+    }
 
 
 def airing_capacity(

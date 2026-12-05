@@ -29,7 +29,6 @@ from .air_detection import airing_end, airing_started, airing_stopped
 from .air_geometry import DEFAULT_OPENING, DEFAULT_ROOM_VOLUME_M3, Opening
 from .air_learning import is_learned, learn_build_up, learn_from_airing, normalise_model
 from .air_physics import (
-    CO2_PER_PERSON_M3_H,
     OUTDOOR_CO2_PPM,
     absolute_humidity,
     absolute_humidity_at,
@@ -748,17 +747,18 @@ def step_room(
         elif warm_up_minutes is not None and warm_up is not None:
             next_airing = warm_up
         else:
-            rise = state["model"]["co2_rise_per_hour"]
-            if co2 is None and effective_co2 is not None and occupied:
-                # What the mass balance says one person adds from here.
-                rise = (
-                    CO2_PER_PERSON_M3_H / volume * 1_000_000
-                    - CLOSED_AIR_CHANGES_PER_HOUR * (effective_co2 - OUTDOOR_CO2_PPM)
-                )
+            # Without a measured CO2 the forecast follows the mass balance
+            # of one person in the closed room, as the estimate does.
+            closed_room = (
+                (volume, CLOSED_AIR_CHANGES_PER_HOUR)
+                if co2 is None and effective_co2 is not None and occupied
+                else None
+            )
             minutes = minutes_until_needed(
                 conditions,
                 limits,
-                co2_rise_per_hour=rise,
+                co2_rise_per_hour=state["model"]["co2_rise_per_hour"],
+                co2_closed_room=closed_room,
                 humidity_rise_per_hour=state["model"]["humidity_rise_per_hour"],
                 occupied=bool(occupied),
             )
@@ -898,16 +898,17 @@ def _finish(
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
     start_temperature = (session.get("start") or {}).get("temperature")
-    if (
-        session.get("heating")
-        and _is_number(start_temperature)
-        and (
-            session.get("limited_by") == "temperature"
-            or session.get("close_reason") in ("cooled", "limit")
-            # Closed for a room aired through the same window.
-            or session.get("group_close_reason") in ("cooled", "limit")
-        )
-    ):
+    kept_warm = session.get("heating") and (
+        session.get("limited_by") == "temperature"
+        or session.get("close_reason") in ("cooled", "limit")
+        # Closed for a room aired through the same window.
+        or session.get("group_close_reason") in ("cooled", "limit")
+    )
+    if kept_warm and not _is_number(start_temperature):
+        # Nothing tells when it is warm again: it waits the usual time.
+        until = (now + timedelta(minutes=WARM_UP_MINUTES)).isoformat()
+        state["warm_up"] = {"until": until, "forget": until, "temperature": None}
+    elif kept_warm:
         # The airing stopped to keep the warmth in: let the room warm up
         # before it asks again, and remember where it started. An earlier
         # airing the room has not warmed up from yet keeps its higher start.
@@ -961,7 +962,8 @@ def _warm_up(
         if _is_number(start) and temperature is not None
         else 0.0
     )
-    warm = temperature is not None and cooled <= WARM_UP_MARGIN
+    # Without a temperature at the start it waits until `until` is over.
+    warm = _is_number(start) and temperature is not None and cooled <= WARM_UP_MARGIN
     if warm or forget is None or forget <= now:
         state["warm_up"] = None
         return None, 0.0

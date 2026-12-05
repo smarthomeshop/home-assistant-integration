@@ -319,12 +319,14 @@ The details:
   counts by itself once the window closes. The **Aired** button on a phone
   then answers with a short message that says so. When an airing was
   recognised from the measurements, the room offers **Window is closed** and
-  **I did not air** to correct it, and so does a room whose window contact
-  stopped reporting; while its contact reports the window open again, the
-  airing goes on. When no update came for 15 minutes during an airing (Home
-  Assistant was off, or the advice was switched off), the airing ends where it
-  was last seen and the room does not learn from it; a window still open
-  starts a new one.
+  **I did not air** to correct it. A room whose window contact stopped
+  reporting offers **Window is closed**; while its contact reports the window
+  open again, the airing goes on. A ticked contact that Home Assistant no
+  longer has keeps the window from counting as closed, so the room's card
+  names it and links to the settings to untick it. When no update came for 15
+  minutes during an airing (Home Assistant was off, or the advice was switched
+  off), the airing ends where it was last seen and the room does not learn
+  from it; a window still open starts a new one.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -333,12 +335,15 @@ The details:
   six can be ticked. Where there is more to choose from than that, the
   settings say how many can be ticked, and a save with more is refused instead
   of cut short. A room, contact or phone you ticked that has since gone stays
-  listed, marked **No longer available**, until you untick it. Rooms aired
-  through the same window agree on it: one room does not say close while the
-  other still needs fresh air, and a reason to close that is about the window
-  itself (the room got too cold or too warm, or the window has been open long
-  enough in the heating season) counts for both, naming the room it is about.
-  A hallway aired through two rooms closes both windows together.
+  listed, marked **No longer available**, until you untick it. A room to air
+  through needs a window that opens: a ticked one without is marked **No
+  window that opens**, and the settings are not saved until it is unticked or
+  given a window that opens. Rooms aired through the same window agree on it:
+  one room does not say close while the other still needs fresh air, and a
+  reason to close that is about the window itself (the room got too cold or
+  too warm, or the window has been open long enough in the heating season)
+  counts for both, naming the room it is about. A hallway aired through two
+  rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. Without an outdoor

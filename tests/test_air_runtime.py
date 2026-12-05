@@ -22,6 +22,7 @@ from custom_components.smarthomeshop.air_runtime import (
     area_window_entities,
     find_weather_entity,
     is_heating,
+    missing_contacts,
     mobile_notify_services,
     notify_targets,
     phone_names,
@@ -240,6 +241,16 @@ def test_one_open_window_is_enough():
     assert window_state(hass, ["binary_sensor.left", "binary_sensor.gone"]) is None
     assert window_state(hass, ["binary_sensor.asleep", "binary_sensor.gone"]) is None
     assert window_state(hass, []) is None
+
+
+def test_contacts_home_assistant_no_longer_has_are_named(monkeypatch):
+    hass = _hass([State("binary_sensor.left", "off"), State("binary_sensor.asleep", "unavailable")])
+    registry = {"binary_sensor.starting": SimpleNamespace()}
+    monkeypatch.setattr(air_runtime.er, "async_get", lambda _hass: SimpleNamespace(async_get=registry.get))
+    # Offline, or known but not started yet, is not gone: no state and no entry is.
+    contacts = ["binary_sensor.left", "binary_sensor.asleep", "binary_sensor.starting", "binary_sensor.gone"]
+    assert missing_contacts(hass, contacts) == ["binary_sensor.gone"]
+    assert missing_contacts(hass, ["binary_sensor.left"]) == []
 
 
 def test_window_contacts_are_found_in_the_area_of_the_room(monkeypatch):

@@ -272,6 +272,20 @@ def window_state(hass: HomeAssistant, entity_ids: list[str]) -> bool | None:
     return None if unknown else False
 
 
+def missing_contacts(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Return the followed contacts that Home Assistant no longer has.
+
+    Neither a state nor an entry in the entity registry: removed, not just
+    offline or still starting. Such a contact keeps the window from counting
+    as closed, so the card names it.
+    """
+    gone = [entity_id for entity_id in entity_ids if hass.states.get(entity_id) is None]
+    if not gone:
+        return []
+    entities = er.async_get(hass)
+    return [entity_id for entity_id in gone if entities.async_get(entity_id) is None]
+
+
 def mobile_notify_services(hass: HomeAssistant) -> list[str]:
     """Return the notify services of every phone with the companion app."""
     services = hass.services.async_services().get("notify", {})
@@ -608,6 +622,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     "room_id": room_id,
                     "room_name": str(room.get("name") or "Room"),
                     "window_entities": contacts,
+                    # Its own contacts that are gone; a room aired through
+                    # it shows them on the card of that room.
+                    "missing_contacts": missing_contacts(self.hass, windows[room_id]),
                     "has_window": route.has_window,
                     "via": list(route.via),
                     "via_names": [

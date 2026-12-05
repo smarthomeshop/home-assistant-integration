@@ -69,6 +69,9 @@ test('the badge follows the state and how urgent it is', () => {
   assert.deepEqual(airBadge(advice({ need: 95 }), NOW), { label: 'Air now', tone: 'urgent' });
   assert.deepEqual(airBadge(advice({ state: 'air_briefly' }), NOW), { label: 'Air briefly', tone: 'warn' });
   assert.equal(airBadge(advice({ state: 'ok' }), NOW).label, 'Air is fine');
+  // CO2 and a humidity without a temperature: only the CO2 is judged.
+  assert.equal(airBadge(advice({ state: 'ok', temperature: null }), NOW).label, 'CO2 is fine');
+  assert.equal(airBadge(advice({ state: 'ok', temperature: null, co2: null }), NOW).label, 'Air is fine');
   assert.equal(airBadge(advice({ state: 'wait' }), NOW).label, 'Wait before airing');
   assert.equal(airBadge(advice({ state: 'keep_closed' }), NOW).label, 'Keep windows closed');
   assert.equal(airBadge(advice({ state: 'airing' }), NOW).tone, 'active');
@@ -104,6 +107,8 @@ test('the headline tells what to do', () => {
   assert.equal(airHeadline(advice({ minutes: null, reason: 'cooling' }), { ...window, route_windows: 2 })[0], 'Open the windows to let cooler air in.');
   assert.equal(airHeadline(advice({ state: 'wait' }), window)[0], 'Airing does not dry this room right now. Heating it a little or a dehumidifier helps more.');
   assert.equal(airHeadline(advice({ state: 'ok' }), window)[0], 'No need to air right now.');
+  // CO2 and a humidity without a temperature: only the CO2 is judged.
+  assert.equal(airHeadline(advice({ state: 'ok', temperature: null }), window)[0], 'No need to air for its CO2 right now.');
   assert.deepEqual(
     airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 2.4, planned_minutes: 6 } }), window),
     ['Window open for {elapsed} of about {planned} minutes.', { elapsed: 2, planned: 6 }],
@@ -774,7 +779,8 @@ test('the settings say how many rooms, contacts and phones can be ticked', () =>
   assert.ok(source.includes("const most = this._t('You can tick up to {max}.', { max });"));
   assert.ok(source.includes("this._t('Untick one to tick another.')"));
   // A save the integration refuses keeps the dialog open and says why.
-  assert.ok(source.includes("(error as { code?: string } | null)?.code === 'too_many'"));
+  assert.ok(source.includes("const code = (error as { code?: string } | null)?.code;"));
+  assert.ok(source.includes("this._t('{room}: more rooms or contacts are ticked than can be kept. Untick some and save again.', { room: overName })"));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of ['You can tick up to {max}.', 'Untick one to tick another.', 'More rooms, contacts or phones are ticked than can be kept. Untick some and save again.']) {
       assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
@@ -795,16 +801,56 @@ test('ticked rooms, contacts and phones that are gone stay listed to untick', ()
   assert.deepEqual(airGone(['gone'], [], []), ['gone']);
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('${[...options.notify_services, ...gonePhones].map(service => html`'));
-  assert.ok(source.includes('${goneVia.map(other => html`'));
+  assert.ok(source.includes('${goneVia.map((other, index) => html`'));
+  assert.ok(source.includes("goneVia.length > 1 ? this._t('Removed room {number}', { number: index + 1 }) : this._t('Removed room')"));
   assert.ok(source.includes('${goneContacts.map(entity => html`'));
   // They count toward the limit; the line says so once a group is full and is
   // a live region, so filling a group is announced.
   assert.ok(source.includes('const phonesCapped = options.notify_services.length + gonePhones.length > AIR_MAX_PHONES;'));
   assert.ok(source.includes('const viaCapped = candidates.length + goneVia.length > AIR_MAX_VIA_ROOMS;'));
   assert.ok(source.includes('const contactsCapped = contacts.length + goneContacts.length > AIR_MAX_CONTACTS;'));
-  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, full) : nothing}</small>'));
+  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, blocked) : nothing}</small>'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of ['No longer available', 'Removed room', 'Chosen contacts', 'Its humidity is not judged without a temperature. An administrator can check its sensors.']) {
+      assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
+    }
+  }
+});
+
+test('what keeps a window from counting as closed, or a room from being aired, is said', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Contacts Home Assistant no longer has: on the card, with a way to the
+  // room settings for an administrator, and a tag in the room list.
+  assert.ok(source.includes('const missing = advice?.missing_contacts ?? [];'));
+  assert.ok(source.includes('data-contact-settings'));
+  assert.ok(source.includes("this._t('Contact gone')"));
+  assert.ok(source.includes("(${this._t('no longer available')})"));
+  // A ticked room without a window that opens is marked, and the save waits
+  // until it is unticked; the integration refuses one as well.
+  assert.ok(source.includes("const closedVia = candidates.filter(other => settings.via_room_ids.includes(other.room_id) && !opens(other));"));
+  assert.ok(source.includes("${closedVia.includes(other) ? html` <span class=\"gone\">${this._t('No window that opens')}</span>` : nothing}"));
+  assert.ok(source.includes("const closed = this._closedRoute();"));
+  assert.ok(source.includes("code === 'via_closed'"));
+  // The warning colour and "untick one" only when a box cannot be ticked.
+  assert.ok(source.includes('const blocked = capped && full;'));
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const text of [
+      'No need to air for its CO2 right now.',
+      'CO2 is fine',
+      'A window contact of this room no longer exists in Home Assistant: {contacts}. Until it is unticked, the window cannot count as closed.',
+      'Window contacts of this room no longer exist in Home Assistant: {contacts}. Until they are unticked, the window cannot count as closed.',
+      'Open the room settings',
+      'An administrator can untick it in the settings.',
+      'An administrator can untick them in the settings.',
+      'Contact gone',
+      'no longer available',
+      'Removed room {number}',
+      'A ticked room has no window that opens, so it cannot air this room. Untick it, or set a window that opens there.',
+      '{room} is aired through a room without a window that opens. Untick that room or set a window that opens there, and save again.',
+      'A room is aired through a room without a window that opens. Untick that room or set a window that opens there, and save again.',
+      '{room}: more rooms or contacts are ticked than can be kept. Untick some and save again.',
+      'In the heating season, airing is kept short so the room does not cool down too much.',
+    ]) {
       assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
     }
   }

@@ -87,6 +87,8 @@ export interface AirAdvice {
   outdoor_temperature: number | null;
   /** True or false from a window contact, null when none reports. */
   window_open?: boolean | null;
+  /** Contacts of the room that Home Assistant no longer has. */
+  missing_contacts?: string[];
   airing: AirAiring | null;
   close_reason: 'cooled' | 'long' | 'heat' | 'limit' | 'brief' | 'humid' | null;
   /** A shared window closes for the sake of this other room. */
@@ -290,7 +292,10 @@ export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute 
         ? { label: 'Time to close', tone: 'warn' }
         : { label: 'Close the window', tone: 'urgent' };
     case 'ok':
-      return { label: 'Air is fine', tone: 'good' };
+      // CO2 and a humidity without a temperature: only the CO2 is judged.
+      return advice.co2 != null && advice.humidity != null && advice.temperature == null
+        ? { label: 'CO2 is fine', tone: 'good' }
+        : { label: 'Air is fine', tone: 'good' };
     default:
       return { label: 'No measurements', tone: 'muted' };
   }
@@ -549,7 +554,10 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
       return closing(key, windows, via, other, advice.airing?.planned_minutes ?? null);
     }
     case 'ok':
-      return ['No need to air right now.'];
+      // The CO2 alone decides while the humidity cannot be judged.
+      return advice.co2 != null && advice.humidity != null && advice.temperature == null
+        ? ['No need to air for its CO2 right now.']
+        : ['No need to air right now.'];
     default:
       return ['No measurements from this room right now.'];
   }

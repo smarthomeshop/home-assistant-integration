@@ -14,7 +14,7 @@ from custom_components.smarthomeshop.air_advice import (
     minutes_until_needed,
     need_score,
 )
-from custom_components.smarthomeshop.air_physics import humidity_after_full_exchange
+from custom_components.smarthomeshop.air_physics import co2_after_presence, humidity_after_full_exchange
 
 # A bedroom of 41.6 m3 with one window of 1.0 by 1.2 metres.
 BEDROOM = RoomModel(volume_m3=41.6, opening_area_m2=1.2, opening_height_m=1.2)
@@ -567,6 +567,20 @@ def test_forecast_from_learned_build_up():
     assert minutes_until_needed(
         Conditions(temperature=20, humidity=50, co2=1250), occupied=True
     ) == 0
+
+
+def test_forecast_of_an_estimated_co2_follows_the_closed_room():
+    conditions = Conditions(temperature=20, humidity=None, co2=420)
+    # 100 m3: one person and the leaks level off at 800 ppm, never at 1200.
+    assert minutes_until_needed(conditions, occupied=True, co2_closed_room=(100, 0.5)) is None
+    # 30 m3 levels off near 1687 ppm: 1200 is reached, later than a straight
+    # line from the first rise would say.
+    minutes = minutes_until_needed(conditions, occupied=True, co2_closed_room=(30, 0.5))
+    assert minutes == pytest.approx(114.7, abs=0.5)
+    assert co2_after_presence(420, 1, 30, minutes, 0.5) == pytest.approx(1200, abs=0.5)
+    assert minutes > (1200 - 420) / (0.019e6 / 30) * 60
+    # Nobody in: nothing rises.
+    assert minutes_until_needed(conditions, co2_closed_room=(30, 0.5)) is None
 
 
 def test_forecast_from_moisture_build_up():
