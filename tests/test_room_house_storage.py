@@ -196,7 +196,41 @@ def test_storage_upgrade_keeps_one_backup_of_the_original(monkeypatch, tmp_path)
     asyncio.run(rooms_store._async_migrate_func(1, 1, {"rooms": {}}))
     assert len(saved) == 1
     assert storage_module.STORAGE_VERSION == 1
-    assert storage_module.STORAGE_MINOR_VERSION == 2
+    assert storage_module.STORAGE_MINOR_VERSION == 3
+
+
+def test_storage_upgrade_opens_the_windows_of_a_roomplan_scan(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    class FakeStore:
+        def __init__(self, _hass, version, key, minor_version=1):
+            self.path = str(tmp_path / key)
+
+        async def async_save(self, data):
+            return None
+
+    async def executor(func, *args):
+        return func(*args)
+
+    monkeypatch.setattr(storage_module, "Store", FakeStore)
+    rooms_store = storage_module._RoomsStore.__new__(storage_module._RoomsStore)
+    rooms_store.hass = SimpleNamespace(async_add_executor_job=executor)
+
+    def plan():
+        return {"rooms": {"hall": {"id": "hall", "windows": [
+            {"id": "window_roomplan_1_1", "windowType": "fixed"},
+            {"id": "window_roomplan_1_2", "windowType": "tilt"},
+            {"id": "window_17", "windowType": "fixed"},
+            "not a window",
+        ]}, "broken": None}}
+
+    # Saved by release 1.25 (storage 1.2): a scanned window saved as fixed
+    # glazing opens; one set to another type, and one drawn by hand, stay.
+    upgraded = asyncio.run(rooms_store._async_migrate_func(1, 2, plan()))
+    windows = upgraded["rooms"]["hall"]["windows"]
+    assert [window["windowType"] for window in windows[:3]] == ["open", "tilt", "fixed"]
+    # Once at 1.3, a scanned window set to fixed later stays fixed.
+    assert asyncio.run(rooms_store._async_migrate_func(1, 3, plan()))["rooms"]["hall"]["windows"][0]["windowType"] == "fixed"
 
 
 def test_load_quarantines_a_non_mapping_rooms_root():

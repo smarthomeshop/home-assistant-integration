@@ -812,6 +812,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             room["action_rooms"] = [
                 str((data.get(other) or {}).get("room_name") or "Room") for other in others
             ]
+            # The other airings Window is closed on its card ends.
+            closing = _closing_rooms(self.hass, data, self._runtime, room_id)
+            room["closes_with_ids"] = closing
+            room["closes_with"] = [
+                str((data.get(other) or {}).get("room_name") or "Room") for other in closing
+            ]
             # Paused, and the pause holds back a request: of this room, or of
             # a room paused together with it (the room whose window it needs).
             # `recommended_since` stays while a pause holds the request back.
@@ -1603,7 +1609,13 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
         return marked
 
-    async def async_end_airing(self, room_id: str, aired: bool, started: str | None = None) -> bool:
+    async def async_end_airing(
+        self,
+        room_id: str,
+        aired: bool,
+        started: str | None = None,
+        room_ids: list[str] | None = None,
+    ) -> list[str]:
         """End a recognised airing by hand: closed just now, or no airing at all.
 
         `started` is when the airing on the card that was pressed began. When
@@ -1611,7 +1623,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         the older card leaves the new one alone, as when no airing is left.
         No airing (`aired` False) is only for an airing recognised from the
         readings. With the window closed (`aired` True), the airings of the
-        rooms aired only through this window end with it.
+        rooms that window airs end with it (`_closing_rooms`); with
+        `room_ids`, only those the card named. Returns the rooms whose airing
+        ended, this room first; none when no airing was left to end.
 
         Raises when a window contact of the room reports it open right now: a
         button pressed on an older card does not end an airing that a contact
@@ -1619,10 +1633,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         contact reported this one since the card was shown.
         """
         if room_id not in self._known_rooms([room_id]):
-            return False
+            return []
         session = (self._runtime.get(room_id) or {}).get("session")
         if started is not None and (not isinstance(session, dict) or session.get("started") != started):
-            return False
+            return []
         shown = (self.data or {}).get(room_id) or {}
         if window_state(self.hass, shown.get("window_entities") or []) is True:
             raise WindowStillOpen(
@@ -1646,19 +1660,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         state, events = close(room_id)
         if not events:
-            return False
+            return []
         ended = [(room_id, state, events)]
         if aired:
-            # The rooms aired only through this window close with it, so they
-            # do not ask afterwards to close the window that was just closed.
-            for other_id, other in (self.data or {}).items():
-                if (
-                    other_id == room_id
-                    or other.get("has_window")
-                    or list(other.get("via") or []) != [room_id]
-                    or window_state(self.hass, other.get("window_entities") or []) is True
-                ):
-                    continue
+            # The window that was closed airs these rooms too: they do not ask
+            # afterwards to close it, or keep it open for this room.
+            others = _closing_rooms(self.hass, self.data or {}, self._runtime, room_id)
+            if room_ids is not None:
+                named = set(room_ids)
+                others = [other_id for other_id in others if other_id in named]
+            for other_id in others:
                 other_state, other_events = close(other_id)
                 if other_events:
                     ended.append((other_id, other_state, other_events))
@@ -1685,7 +1696,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                         **_event_payload(event),
                     },
                 )
-        return True
+        return [target for target, _state, _events in ended]
 
     async def async_snooze(
         self, room_ids: list[str] | None, hours: float, *, pressed: str | None = None
@@ -1822,7 +1833,7 @@ def _shown_events(
     for event in events:
         if event["type"] == "aired_enough" and shown != "aired_enough":
             if isinstance(session, dict):
-                session["enough_sent"] = False
+                session["enough_sent" if event.get("measured", True) else "guess_sent"] = False
             continue
         if event["type"] == "close_window" and shown != "close_window":
             if isinstance(session, dict):
@@ -1876,6 +1887,46 @@ def window_needed(room: dict[str, Any]) -> bool:
     if state in ("ok", "unknown", "keep_closed", "wait"):
         return True
     return state in ("air", "air_briefly") and bool(room.get("snoozed_until")) and not room.get("recommended")
+
+
+def _closing_rooms(
+    hass: HomeAssistant,
+    data: dict[str, dict[str, Any]],
+    runtime: dict[str, Any],
+    room_id: str,
+) -> list[str]:
+    """The other airings Window is closed on a room's card ends.
+
+    The window closed is the room's own, or, for a room without one, the
+    window of the one room it is aired through. That room's airing ends
+    too, and so do those of the rooms aired only through that window; not
+    one whose own window contact reports open. None while the room itself
+    is not airing, or is aired through more than one room.
+    """
+    shown = data.get(room_id) or {}
+    if not isinstance((runtime.get(room_id) or {}).get("session"), dict):
+        return []
+    via = list(shown.get("via") or [])
+    if shown.get("has_window"):
+        window = room_id
+    elif len(via) == 1 and via[0] in data:
+        window = via[0]
+    else:
+        return []
+    rooms = [] if window == room_id else [window]
+    rooms += [
+        other_id
+        for other_id, other in data.items()
+        if other_id not in (room_id, window)
+        and not other.get("has_window")
+        and list(other.get("via") or []) == [window]
+    ]
+    return [
+        other_id
+        for other_id in rooms
+        if isinstance((runtime.get(other_id) or {}).get("session"), dict)
+        and window_state(hass, (data.get(other_id) or {}).get("window_entities") or []) is not True
+    ]
 
 
 def _action_rooms(

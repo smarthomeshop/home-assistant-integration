@@ -336,17 +336,20 @@ The details:
   only on the airing the card shows: when that one ended and a new one began
   meanwhile, the new one goes on and the card says so. When a window contact
   reported the airing since, **I did not air** leaves it alone and the card
-  says it goes on. **Window is closed** on a room with a window also ends the
-  airing of a room aired only through that window. A ticked contact that Home
-  Assistant no longer has, or that is disabled there, keeps the window from
-  counting as closed, so the room's card names it (a disabled one by the name
-  it still has) and links to the settings to untick it. When no update came
-  for 15 minutes during an airing (Home Assistant was off, or the advice was
-  switched off), the airing ends where it was last seen and the room does not
-  learn from it; a window still open starts a new one. An airing in a room
-  that loses its way to air it (the room it is aired through is set to **No
-  window that opens**, for example) ends at that moment, also without learning
-  from it.
+  says it goes on. **Window is closed** also ends the airings that window was
+  doing for other rooms: on a room with a window, those of the rooms aired
+  only through it; on a room aired through one other room, that room's airing
+  and those of the other rooms aired only through it. The card names them
+  under the button, and the button ends only those it named. A ticked contact
+  that Home Assistant no longer has, or that is disabled there, keeps the
+  window from counting as closed, so the room's card names it (a disabled one
+  by the name it still has) and links to the settings to untick it. When no
+  update came for 15 minutes during an airing (Home Assistant was off, or the
+  advice was switched off), the airing ends where it was last seen and the
+  room does not learn from it; a window still open starts a new one. An airing
+  in a room that loses its way to air it (the room it is aired through is set
+  to **No window that opens**, for example) ends at that moment, also without
+  learning from it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -357,8 +360,9 @@ The details:
   in its settings when it really has none. A window drawn as **Fixed window**
   does not open either, so a room with only such windows is aired through
   another room too. Windows from an Apple RoomPlan scan are imported as
-  windows that open; set one that does not to **Fixed window** in the floor
-  plan.
+  windows that open, also those of a scan imported before this version (see
+  [Updating](#updating)); set one that does not to **Fixed window** in the
+  floor plan.
   - **Choosing the room.** When no room to air it through can be found, the
     advice asks you to choose one in the settings. The rooms a door leads to
     are listed first. Up to six can be ticked: where there are more rooms to
@@ -377,15 +381,17 @@ The details:
     opens** for a room next to it.
   - **Until there is a way to air it.** The card of such a room that needs
     fresh air says it has no window, or that its windows do not open, with a
-    line under it: leave its door open, or choose a room to air it through,
-    or draw a window. For windows drawn as **Fixed window** the line says to
-    change their window type in the floor plan or to set **Window** to **A
-    window that opens**, and the card opens the room settings. When it does
-    not ask, administrators get a line that says why the button is there. A
-    drop in its readings (a door that was opened, for example) or a contact on
-    its door is not taken for an airing, as there is no window to close
-    afterwards: only **Mark as aired** counts, also while that door is open,
-    and its settings say so.
+    line under it: leave its door open, or choose a room to air it through, or
+    draw a window. For windows drawn as **Fixed window** the line says what to
+    do if one of them does open (set **Window** to **A window that opens**, or
+    change its type in the floor plan) and otherwise to choose a room to air
+    it through, and the card opens the room settings. Once **Window** is set
+    to **No window that opens**, it is a room without a window like any other.
+    When it does not ask, administrators get a line that says why the button
+    is there. A drop in its readings (a door that was opened, for example) or
+    a contact on its door is not taken for an airing, as there is no window to
+    close afterwards: only **Mark as aired** counts, also while that door is
+    open, and its settings say so.
   - **Sharing a window.** Rooms aired through the same window agree on it: one
     room does not say close while the other still needs fresh air, and a
     reason to close that is about the window itself (the room got too cold or
@@ -462,13 +468,13 @@ phone through the Home Assistant app:
   room for 1, 2, 4 or 8 hours, and resume it.
 - **Aired enough**, when the air is fresh again, or **Cool enough** after
   airing to cool down. When a sensor stopped reporting, or the outdoor
-  humidity is unknown, it says that the airing time is over instead. When
-  the temperature of an airing to cool down stopped reporting, it asks you to
+  humidity is unknown, it says that the airing time is over instead. When the
+  temperature of an airing to cool down stopped reporting, it asks you to
   check the window and close it once the room feels cool enough. When the
   readings come back while the window is still open and the room needs more
   air, such a message is taken off the phones (and sent again should the
   readings go once more), and **Aired enough** or **Cool enough** follows once
-  the room is.
+  the room is aired enough or cool enough.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
@@ -662,14 +668,19 @@ For your own automations the event `smarthomeshop_air_advice` fires with a
 `room_name`, and the `state`, `reason` and `minutes` the room shows after the
 change, also for an airing you mark or end by hand. `minutes` is the room's
 own advised time; `shared_minutes` is the time of the one request when the
-room shares a window with other rooms, and empty otherwise.
-`airing_started` and `airing_finished` tell the `source`
-(`window`, `detected` or `manual`); `close_window` tells the `close_reason`
-(`cooled`, `limit`, `brief`, `long`, `heat` or `humid`); `airing_finished` also tells
-how long the window was open in `aired_minutes`, whether the airing `counted`
-and whether the room `learned` from it (an airing marked by hand has
-`aired_minutes` 0 and `learned` false). A paused room fires no
-`airing_recommended`: it fires when the pause ends and the room still asks.
+room shares a window with other rooms, and empty otherwise. `airing_started`
+and `airing_finished` tell the `source` (`window`, `detected` or `manual`);
+`close_window` tells the `close_reason` (`cooled`, `limit`, `brief`, `long`,
+`heat` or `humid`); `aired_enough` tells whether it was `measured`: false when
+the time decided because a reading, the outdoor humidity or the temperature of
+an airing to cool down was missing, so the room may need more air. Should the
+readings come back and later show the room aired enough, a second
+`aired_enough` follows with `measured` true; each comes at most once per
+airing. `airing_finished` also tells how long the window was open in
+`aired_minutes`, whether the airing `counted` and whether the room `learned`
+from it (an airing marked by hand has `aired_minutes` 0 and `learned` false).
+A paused room fires no `airing_recommended`: it fires when the pause ends and
+the room still asks.
 
 ```yaml
 triggers:
@@ -773,6 +784,14 @@ airing shows that under its name; set `show_air_advice: false` to leave it out.
 Update from the Marketplace (or HACS) and restart Home Assistant. Your rooms,
 device links, energy settings and statistics are kept. Release notes are on the
 [releases page](https://github.com/smarthomeshop/home-assistant-integration/releases).
+
+### Notes for the release with air advice
+
+- Windows imported from an Apple RoomPlan scan were saved as **Fixed window**.
+  As the air advice reads the window type, the first start sets them once to
+  windows that open, the way a scan is imported now. Set a window that really
+  does not open back to **Fixed window** in the floor plan. The room storage
+  moves to version 1.3; an older release can still read it.
 
 ### Notes for 1.17
 

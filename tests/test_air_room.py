@@ -617,6 +617,37 @@ def test_a_cooling_airing_is_not_ended_by_fresh_air():
     assert room.result["state"] == "aired_enough"
 
 
+def test_a_guessed_end_of_an_airing_is_followed_by_the_measured_end_once():
+    evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
+    room.step()
+    room.step(window_open=True)
+    room.step(5, co2=900.0, temperature=26.0)
+    room.step(5, co2=880.0, temperature=None)
+    room.step(6, co2=860.0, temperature=None)
+
+    def enough():
+        return [event for event in room.events if event["type"] == "aired_enough"]
+
+    # Fresh, but the temperature is gone: only a guess that the room is done.
+    room.step(5, co2=600.0, temperature=None)
+    assert room.result["state"] == "aired_enough"
+    assert enough() == [{"type": "aired_enough", "measured": False}]
+    # The temperature is back and the room still warm: the airing goes on.
+    room.step(1, temperature=25.5)
+    assert room.result["state"] == "airing"
+    # Cool enough as measured: the measured end follows, once.
+    room.step(5, temperature=23.5)
+    assert room.result["state"] == "aired_enough"
+    room.step(1)
+    # The temperature goes again: no guess after the measured end.
+    room.step(12, temperature=None)
+    assert enough() == [
+        {"type": "aired_enough", "measured": False},
+        {"type": "aired_enough", "measured": True},
+    ]
+
+
 def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
     evening = {"temperature": 17.0, "mean_temperature": 19.0, "humidity": 60.0, "wind_speed": 1.0}
     room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)

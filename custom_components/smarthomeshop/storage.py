@@ -25,9 +25,11 @@ from .room_config import normalize_room_config, repair_room_config
 # The air advice state is written at least this often while nothing happens.
 AIR_RUNTIME_SAVE_SECONDS = 600
 STORAGE_VERSION = 1
-# 1.2 (release 1.17): rooms with several sensors. Only the minor version
-# changes, so an older release can still read the file after a downgrade.
-STORAGE_MINOR_VERSION = 2
+# 1.2 (release 1.17): rooms with several sensors. 1.3: windows from an Apple
+# RoomPlan scan are windows that open (`_open_scanned_windows`). Only the
+# minor version changes, so an older release can still read the file after a
+# downgrade.
+STORAGE_MINOR_VERSION = 3
 STORAGE_KEY = f"{DOMAIN}.rooms"
 # A copy of the data exactly as it was before the first upgrade to 1.2.
 BACKUP_KEY = f"{DOMAIN}.rooms.backup_1_1"
@@ -53,8 +55,41 @@ class _RoomsStore(Store):
                 old_minor_version,
                 backup.path,
             )
+        if (old_major_version, old_minor_version) < (1, 3):
+            opened = _open_scanned_windows(old_data)
+            if opened:
+                LOGGER.info(
+                    "Set %d windows from an Apple RoomPlan scan to windows that open",
+                    opened,
+                )
         # The rooms themselves are upgraded in SmartHomeShopStore.async_load.
         return old_data
+
+
+def _open_scanned_windows(data: Any) -> int:
+    """Make the windows a RoomPlan scan saved as fixed glazing windows that open.
+
+    Up to storage 1.2 the import gave every scanned window the type "fixed".
+    The air advice reads that type, so a scanned home would have no window
+    that opens. A scan cannot tell whether a window opens: like the import
+    does now, they become windows that open, as one drawn by hand is.
+    Returns how many windows changed.
+    """
+    rooms = data.get("rooms") if isinstance(data, dict) else None
+    if not isinstance(rooms, dict):
+        return 0
+    opened = 0
+    for room in rooms.values():
+        windows = room.get("windows") if isinstance(room, dict) else None
+        for window in windows if isinstance(windows, list) else []:
+            if (
+                isinstance(window, dict)
+                and str(window.get("id") or "").startswith("window_roomplan_")
+                and window.get("windowType") == "fixed"
+            ):
+                window["windowType"] = "open"
+                opened += 1
+    return opened
 
 
 def _merged_sources(room: dict[str, Any], normalized: dict[str, Any]) -> int:

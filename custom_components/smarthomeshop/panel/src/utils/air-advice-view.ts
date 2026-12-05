@@ -116,6 +116,10 @@ export interface AirAdvice {
   action_rooms?: string[];
   /** The same rooms by id. */
   action_room_ids?: string[];
+  /** The other rooms whose airing Window is closed on this card also ends: aired through the same window. */
+  closes_with?: string[];
+  /** The same rooms by id. */
+  closes_with_ids?: string[];
   /** Paused, and the pause holds back a request: of this room or of a room paused with it. */
   paused_request?: boolean;
   /** Minutes the room warms up after an airing that had to stop early. */
@@ -488,13 +492,19 @@ export const airDiagnosis = (
 export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase | null => {
   if (!advice || !route?.route_missing || advice.airing) return null;
   // Its windows are drawn, but as windows that do not open: what to change.
+  // Only if one of them really opens is the drawing to change; otherwise
+  // the room is aired through another room, as a room without a window is.
   if (route.fixed_only) {
     if (advice.state === 'air' || advice.state === 'air_briefly') {
-      return [admin
-        ? 'Leave its door open. Its windows are drawn as "Fixed window": change their window type in the floor plan, or set Window to "A window that opens" in its settings.'
-        : 'Leave its door open, or ask an administrator to change the type of its windows in the floor plan.'];
+      if (!admin) return ['Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, ask an administrator to change that.'];
+      return [choosable
+        ? 'Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, choose in the settings which room it is aired through.'
+        : 'Leave its door open. Its windows are drawn as "Fixed window": if one of them does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.'];
     }
-    return admin ? ['Its windows are drawn as "Fixed window", so they do not open. Change their window type in the floor plan, or set Window to "A window that opens" in its settings.'] : null;
+    if (!admin) return null;
+    return [choosable
+      ? 'Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, choose in the settings which room it is aired through.'
+      : 'Its windows are drawn as "Fixed window", so they do not open. If one of them does, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none does, it needs a room next to it with a window that opens.'];
   }
   if (advice.state === 'air' || advice.state === 'air_briefly') {
     if (admin) {

@@ -109,8 +109,11 @@ def air_overview(hass: HomeAssistant, admin: bool = True) -> dict[str, Any]:
                     "area_m2": None if area is None else round(area, 1),
                     "volume_m3": None if volume is None else round(volume, 1),
                     "windows": opening.count,
-                    # Windows drawn, but all of them fixed glazing.
-                    "fixed_only": opening.drawn > 0 and opening.count == 0,
+                    # Windows drawn, but all of them fixed glazing, while the
+                    # room follows the floor plan for its window.
+                    "fixed_only": opening.drawn > 0
+                    and opening.count == 0
+                    and str((settings["rooms"].get(room_id) or {}).get("window_mode") or "auto") == "auto",
                     "opening_area_m2": round(opening.area_m2, 2),
                     "has_window": route.has_window,
                     # Whether a window opens there when the room follows the
@@ -381,6 +384,8 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         vol.Optional("aired", default=True): bool,
         # When the airing on the card began: another airing is left alone.
         vol.Optional("started"): str,
+        # The other rooms the card said Window is closed counts for.
+        vol.Optional("room_ids"): [str],
     }
 )
 @websocket_api.async_response
@@ -391,7 +396,9 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
     try:
-        ended = await coordinator.async_end_airing(msg["room_id"], msg["aired"], msg.get("started"))
+        ended = await coordinator.async_end_airing(
+            msg["room_id"], msg["aired"], msg.get("started"), msg.get("room_ids")
+        )
     except WindowStillOpen:
         # A window contact reports it open right now: the airing goes on.
         connection.send_error(msg["id"], "window_open", "The window is still open")
@@ -403,7 +410,8 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if not ended:
         connection.send_error(msg["id"], "not_found", "No airing in this room")
         return
-    connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
+    # The rooms whose airing ended: also those aired through the same window.
+    connection.send_result(msg["id"], {**air_overview(hass, connection.user.is_admin), "changed": ended})
 
 
 @websocket_api.websocket_command(

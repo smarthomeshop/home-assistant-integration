@@ -1198,7 +1198,7 @@ def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
     started = (air_runtime.dt_util.utcnow() - timedelta(minutes=6)).isoformat()
     session = {"started": started, "source": "detected", "start": {"co2": 1400.0}, "time_constant": 4.0}
     coordinator._runtime["bedroom"]["session"] = dict(session)
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) == ["bedroom"]
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
     finished = [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
@@ -1209,11 +1209,11 @@ def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
     assert isinstance(finished[-1]["learned"], bool)
 
     coordinator._runtime["bedroom"]["session"] = dict(session)
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False)) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False)) == ["bedroom"]
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
     # No airing going on, or no such room: nothing to end.
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) is False
-    assert asyncio.run(coordinator.async_end_airing("gone", True)) is False
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True)) == []
+    assert asyncio.run(coordinator.async_end_airing("gone", True)) == []
 
 
 def test_an_older_card_leaves_a_newer_airing_alone(monkeypatch):
@@ -1229,19 +1229,19 @@ def test_an_older_card_leaves_a_newer_airing_alone(monkeypatch):
     coordinator._runtime["bedroom"]["session"] = dict(newer)
     # A card still showing the airing that began 40 minutes ago: neither
     # button touches the airing going on now.
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False, shown)) is False
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True, shown)) is False
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, shown)) == []
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, shown)) == []
     assert coordinator._runtime["bedroom"]["session"] == newer
     assert coordinator._runtime["bedroom"].get("detect_after") is None
     assert coordinator._runtime["bedroom"]["airings_today"] == 0
     assert not [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
     # After a restart the card of the airing going on still ends it.
     coordinator._runtime = json.loads(json.dumps(coordinator._runtime))
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False, newer["started"])) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, newer["started"])) == ["bedroom"]
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bedroom"]["airings_today"] == 0
     # With no airing left, an older card ends nothing either.
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True, newer["started"])) is False
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, newer["started"])) == []
 
 
 def test_i_did_not_air_is_only_for_an_airing_the_readings_noticed(monkeypatch):
@@ -1265,7 +1265,7 @@ def test_i_did_not_air_is_only_for_an_airing_the_readings_noticed(monkeypatch):
     assert coordinator._runtime["bedroom"].get("detect_after") is None
     assert not [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
     # "Window is closed" still ends it, and it counts.
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True, reported["started"])) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, reported["started"])) == ["bedroom"]
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
 
@@ -1303,7 +1303,7 @@ def test_window_is_closed_also_ends_the_airing_of_a_room_aired_through_it(monkey
 
     # "I did not air" on the bedroom says nothing about the bathroom.
     airing()
-    assert asyncio.run(coordinator.async_end_airing("bedroom", False, started)) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", False, started)) == ["bedroom"]
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bathroom"]["session"] is not None
     # "Window is closed" on the bedroom closes the window the bathroom is
@@ -1311,12 +1311,42 @@ def test_window_is_closed_also_ends_the_airing_of_a_room_aired_through_it(monkey
     # afterwards to close that window.
     coordinator.hass.events.clear()
     airing()
-    assert asyncio.run(coordinator.async_end_airing("bedroom", True, started)) is True
+    assert asyncio.run(coordinator.async_end_airing("bedroom", True, started)) == ["bedroom", "bathroom"]
     assert coordinator._runtime["bedroom"]["session"] is None
     assert coordinator._runtime["bathroom"]["session"] is None
     assert coordinator._runtime["bathroom"]["airings_today"] == 1
     finished = sorted(data["room_id"] for _kind, data in coordinator.hass.events if data["type"] == "airing_finished")
     assert finished == ["bathroom", "bedroom"]
+
+
+def test_window_is_closed_on_the_room_behind_also_ends_the_airing_of_the_window_room(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 900.0, 900.0)
+    _update(coordinator)
+    now = air_runtime.dt_util.utcnow()
+    started = (now - timedelta(minutes=9)).isoformat()
+
+    def airing():
+        for room_id in ("bedroom", "bathroom"):
+            coordinator._runtime[room_id]["session"] = {"started": started, "source": "detected", "start": {"co2": 1400.0}, "time_constant": 4.0}
+            # Too few readings yet to tell from them that the airing ended.
+            coordinator._samples.pop(room_id, None)
+
+    # Each card names the other airing its Window is closed ends.
+    airing()
+    _update(coordinator)
+    assert coordinator.data["bedroom"]["closes_with_ids"] == ["bathroom"]
+    assert coordinator.data["bathroom"]["closes_with_ids"] == ["bedroom"]
+    assert coordinator.data["bathroom"]["closes_with"] == ["Bedroom"]
+    # Pressed on the bathroom, aired only through the bedroom's window: that
+    # window was closed, so the bedroom's airing ends as well.
+    airing()
+    assert asyncio.run(coordinator.async_end_airing("bathroom", True, started)) == ["bathroom", "bedroom"]
+    assert coordinator._runtime["bedroom"]["session"] is None
+    assert coordinator.data["bathroom"]["closes_with_ids"] == []
+    # A card that named no other room ends its own airing alone.
+    airing()
+    assert asyncio.run(coordinator.async_end_airing("bathroom", True, started, [])) == ["bathroom"]
+    assert coordinator._runtime["bedroom"]["session"] is not None
 
 
 def test_an_older_card_does_not_end_an_airing_a_contact_shows_open(monkeypatch):
@@ -1617,6 +1647,10 @@ def test_events_follow_what_a_room_shows_after_sharing():
     # Held open for another room: not aired enough yet, that comes later.
     assert air_runtime._shown_events(held, state, [{"type": "aired_enough"}]) == []
     assert state["session"]["enough_sent"] is False
+    # A guess held back the same way comes later as a guess.
+    state = {"session": {"enough_sent": False, "guess_sent": True, "close_sent": False}}
+    assert air_runtime._shown_events(held, state, [{"type": "aired_enough", "measured": False}]) == []
+    assert state["session"]["guess_sent"] is False
 
     closed = {"room_id": "bathroom", "state": "close_window", "close_reason": "limit"}
     state = {"session": {"enough_sent": False, "close_sent": False}}

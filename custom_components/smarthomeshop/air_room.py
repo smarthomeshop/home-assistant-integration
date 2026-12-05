@@ -630,6 +630,7 @@ def step_room(
             "max_drop": limits.max_temperature_drop,
             "cooling": cooling,
             "enough_sent": False,
+            "guess_sent": False,
             "close_sent": False,
         }
         state["session"] = session
@@ -743,9 +744,22 @@ def step_room(
                 "absolute_humidity": indoor_absolute,
                 "temperature": temperature,
             }
-        if shown_state == "aired_enough" and not session.get("enough_sent"):
-            session["enough_sent"] = True
-            events.append({"type": "aired_enough"})
+        # The clock ended it, so nothing says the air is fresh; also for a
+        # room that only followed the time of the request.
+        timed = progress["timed"] or (
+            bool(session.get("borrowed"))
+            and not progress["judged"]
+            and shown_state == "aired_enough"
+        )
+        if shown_state == "aired_enough":
+            # Done by the time alone (a reading, the outdoor humidity or the
+            # temperature of an airing to cool down is missing) is a guess:
+            # the measured end may follow it once, not the other way round.
+            guess = bool(progress["unmeasured"] or timed or progress["cool_unknown"])
+            sent = "guess_sent" if guess else "enough_sent"
+            if not session.get("enough_sent") and not session.get(sent):
+                session[sent] = True
+                events.append({"type": "aired_enough", "measured": not guess})
         if shown_state == "close_window" and not session.get("close_sent"):
             session["close_sent"] = True
             events.append({"type": "close_window", "close_reason": close_reason})
@@ -768,14 +782,7 @@ def step_room(
             "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],
             "unmeasured": progress["unmeasured"],
-            # The clock ended it, so nothing says the air is fresh; also for a
-            # room that only followed the time of the request.
-            "timed": progress["timed"]
-            or (
-                bool(session.get("borrowed"))
-                and not progress["judged"]
-                and shown_state == "aired_enough"
-            ),
+            "timed": timed,
             "open_ended": progress["open_ended"],
             # Cooling, and the temperature is not reported any more.
             "cool_unknown": progress["cool_unknown"],

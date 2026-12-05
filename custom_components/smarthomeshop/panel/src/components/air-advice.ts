@@ -963,8 +963,16 @@ export class AirAdviceSection extends LitElement {
    * the card says the airing has already ended.
    */
   private _endAiring(roomId: string, aired: boolean, started?: string): void {
-    void this._act(`end:${roomId}`, { type: 'smarthomeshop/air/end_airing', room_id: roomId, aired, ...(started ? { started } : {}) },
-      () => this._t(aired ? 'Airing ended.' : 'Noted: this was not an airing.'));
+    // Window is closed also ends the airings its card named: of the room
+    // whose window it is, or of the rooms aired only through this window. A
+    // room that began airing through it since is left alone.
+    const others = aired ? this._overview?.rooms.find(room => room.room_id === roomId)?.advice?.closes_with_ids ?? [] : [];
+    void this._act(`end:${roomId}`, { type: 'smarthomeshop/air/end_airing', room_id: roomId, aired, ...(started ? { started } : {}), ...(aired ? { room_ids: others } : {}) },
+      overview => {
+        if (!aired) return this._t('Noted: this was not an airing.');
+        const rooms = this._roomsDone(overview, roomId, others);
+        return rooms.length ? this._t('Airing ended for {rooms}.', { rooms: this._list(rooms) }) : this._t('Airing ended.');
+      }, others);
   }
 
   /**
@@ -1589,7 +1597,7 @@ export class AirAdviceSection extends LitElement {
     // Paused on its own while a request needs its window: its own reminders
     // can be turned on from that line, without the request's buttons.
     const ownPaused = needed && Boolean(advice?.snoozed_until) && (advice?.state === 'air' || advice?.state === 'air_briefly');
-    const ownBusy = [room.room_id, ...(advice?.action_room_ids ?? [])].some(item => this._busy[item]);
+    const ownBusy = [room.room_id, ...(advice?.action_room_ids ?? []), ...(advice?.closes_with_ids ?? [])].some(item => this._busy[item]);
     const mould = advice?.mould_level === 'high' || advice?.mould_level === 'raised' ? advice.mould_level : '';
     const mouldOpen = Boolean(mould) && this._mouldOpen.includes(room.room_id);
     const lastAired = airMoment(advice?.last_aired, this._now);
@@ -1609,7 +1617,7 @@ export class AirAdviceSection extends LitElement {
     const pending = this._pending[room.room_id];
     // Or from another card of its request, which acts for this room too:
     // said here as well, so its buttons do not seem to wait for nothing.
-    const actingFor = pending ? undefined : (advice?.action_room_ids ?? []).find(other => this._pending[other]);
+    const actingFor = pending ? undefined : [...(advice?.action_room_ids ?? []), ...(advice?.closes_with_ids ?? [])].find(other => this._pending[other]);
     const actingName = actingFor ? overview.rooms.find(item => item.room_id === actingFor)?.room_name ?? '' : '';
     // What runs there, said from this card.
     const actingText = WAITING_FOR[actingFor ? this._pending[actingFor]?.kind ?? '' : ''] ?? 'Waiting for the card of {room}...';
@@ -1720,8 +1728,8 @@ export class AirAdviceSection extends LitElement {
     const id = room.room_id;
     const heading = `air-room-${id}`;
     // Waits while an action runs for this room or for a room its buttons also
-    // count for, as that action may record or pause it already.
-    const busy = [id, ...(advice.action_room_ids ?? [])].some(item => this._busy[item]);
+    // count for, as that action may record, pause or end it already.
+    const busy = [id, ...(advice.action_room_ids ?? []), ...(advice.closes_with_ids ?? [])].some(item => this._busy[item]);
     // Not disabled: the keyboard stays on a button while it waits, and a
     // press does nothing until the answer is in.
     const wait = busy ? 'true' : 'false';
@@ -1762,9 +1770,11 @@ export class AirAdviceSection extends LitElement {
     // Fine itself, but its window is needed for the rooms behind it: it can
     // record and pause that request too.
     const needed = airWindowIsNeeded(advice, room.plan);
-    // The buttons of the row. Window is closed, I did not air and Choose a
-    // room are for this room alone; the others count for the rooms named.
+    // The buttons of the row. I did not air and Choose a room are for this
+    // room alone; Window is closed also ends the airings of the rooms aired
+    // through the same window, and the others count for the rooms named.
     const ending = detected || contactSilent;
+    const closing = ending ? advice.closes_with ?? [] : [];
     // Paused with the request it holds, it records that request like the
     // other rooms of it.
     const mark = !ending && !advice.airing && (needed || Boolean(advice.paused_request && paused)
@@ -1790,10 +1800,16 @@ export class AirAdviceSection extends LitElement {
         ? line('{button} also counts for {rooms}.', { button: named[0], rooms })
         : line('{buttons} also count for {rooms}.', { buttons: this._list(named), rooms });
     const described = told ? `${heading} ${scope}` : heading;
+    // Window is closed ends the airing of the rooms that window airs too:
+    // said with the button, as for the buttons of a request.
+    const closeScope = `air-close-scope-${id}`;
+    const closeLine = closing.length
+      ? html`<p class="scope" id=${closeScope}><ha-icon icon="mdi:link-variant"></ha-icon><span>${this._t('{button} also counts for {rooms}.', { button: `"${this._t('Window is closed')}"`, rooms: this._list(closing) })}</span></p>`
+      : nothing;
     const buttons: TemplateResult[] = [];
     if (ending) {
       buttons.push(html`
-        <button class="btn" type="button" aria-describedby=${heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true, advice.airing?.started)}>
+        <button class="btn" type="button" aria-describedby=${closing.length ? `${heading} ${closeScope}` : heading} aria-disabled=${wait} @click=${() => !busy && this._endAiring(id, true, advice.airing?.started)}>
           ${this._pending[id]?.kind === 'end' ? html`<span class="spinner" aria-hidden="true"></span>` : html`<ha-icon icon="mdi:window-closed-variant"></ha-icon>`}${this._t('Window is closed')}
         </button>
       `);
@@ -1817,7 +1833,7 @@ export class AirAdviceSection extends LitElement {
     if (choose) {
       buttons.push(html`
         <button class="btn" type="button" aria-describedby=${heading} @click=${() => this._openSettings(id)}>
-          <ha-icon icon=${fixedOnly ? 'mdi:cog' : 'mdi:door-open'}></ha-icon>${this._t(fixedOnly ? 'Open the room settings' : 'Choose a room')}
+          <ha-icon icon=${fixedOnly ? 'mdi:cog-outline' : 'mdi:door-open'}></ha-icon>${this._t(fixedOnly ? 'Open the room settings' : 'Choose a room')}
         </button>
       `);
     }
@@ -1845,6 +1861,7 @@ export class AirAdviceSection extends LitElement {
     if (!buttons.length) return nothing;
     return html`
       ${scopeLine}
+      ${closeLine}
       <div class="actions" aria-busy=${busy ? 'true' : 'false'}>${buttons}</div>
     `;
   }
@@ -2207,6 +2224,9 @@ export class AirAdviceSection extends LitElement {
     // No window and no room with one to air it through, as the dialog stands:
     // neither its contacts nor its readings start an airing.
     const noWay = windowless && !viaRooms.some(other => opens(other));
+    // A window taken for granted while it follows the floor plan, as the
+    // dialog stands: gone once Window is set here.
+    const assumed = room.plan.route_source === 'assumed' && settings.window_mode === 'auto';
     const viaWith = viaRooms.filter(other => counted(other).length);
     const viaNames = viaWith.flatMap(other => counted(other).map(entityId =>
       (other.advice?.missing_contacts ?? []).includes(entityId)
@@ -2223,8 +2243,8 @@ export class AirAdviceSection extends LitElement {
         <summary>
           <ha-icon icon="mdi:chevron-right"></ha-icon>
           <span class="name" data-i18n-ignore>${room.room_name}</span>
-          ${settings.enabled && room.plan.route_missing ? html`<span class="tag warn">${this._t('No way to air it')}</span>` : nothing}
-          ${settings.enabled && room.plan.route_source === 'assumed' ? html`<span class="tag info">${this._t('Window assumed')}</span>` : nothing}
+          ${settings.enabled && noWay ? html`<span class="tag warn">${this._t('No way to air it')}</span>` : nothing}
+          ${settings.enabled && assumed ? html`<span class="tag info">${this._t('Window assumed')}</span>` : nothing}
           ${settings.enabled && contactMode === 'chosen' && goneContacts.some(entity => settings.window_entities.includes(entity)) ? html`<span class="tag warn">${this._t('Contact gone')}</span>` : nothing}
           ${settings.enabled && windowless && goneVia.some(other => settings.via_room_ids.includes(other)) ? html`<span class="tag warn">${this._t('Room gone')}</span>` : nothing}
           <span class="muted">${settings.enabled ? facts : this._t('Advice off')}</span>
@@ -2241,8 +2261,8 @@ export class AirAdviceSection extends LitElement {
               <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('A window that opens')}</option>
               <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
             </select>
-            <small class="help" id="air-window-${id}-help">${room.plan.fixed_only
-              ? this._t('Opening windows in the floor plan: 0. Its windows are drawn as "Fixed window".')
+            <small class="help" id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === 'auto'
+              ? this._t('Its windows are drawn as "Fixed window". If one of them does open, choose "A window that opens" here, or change its type in the floor plan.')
               : this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })}</small>
           </div>
           ${windowless && (others.length || goneVia.length) ? html`
