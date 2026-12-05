@@ -182,8 +182,9 @@ What you do with it:
    and keep open the doors it names.
 2. Close it when the card tells you to, for example with **Aired enough**,
    **Cool enough**, **Airing time is over**, **Time to close**, **Check the
-   window** or **Close the window**. The airing is recognised by itself from a window contact or
-   the measurements; when it is not, tap **Mark as aired**.
+   window** or **Close the window**. The airing is recognised by itself from
+   a window contact or the measurements; when it is not, tap **Mark as
+   aired**.
 3. Not now? Tap **Pause reminders** on the card, or **Pause 1 hour** on the
    message.
 4. Rooms that share a window get one request: one message, one time, and the
@@ -238,20 +239,24 @@ The details:
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
   up. When the air is still stale it asks you to keep the window open a little
-  longer, within the limits under **How long an airing lasts**. When a sensor stops reporting during an airing, or the
-  outdoor humidity is unknown so nothing shows the room got drier, the room
-  says the planned time is over instead of calling the air fresh. An airing
-  to cool the room ends when the room is cool enough, not on CO2, and says
-  so. When its temperature is not reported for more than ten minutes during
-  such an airing, nothing can tell when the room is cool enough: the card
-  then shows **Check the window** and asks you to close it once it feels cool
-  enough, instead of keeping the airing open without an end. A drying airing aims 5 points below the highest comfortable humidity
-  you set, or lower when the coldest wall needs it against mould. When the
-  air outside is too humid to get there, an airing dries the room as far as
-  it can: once the room is about as humid as the air outside, longer would
-  not help and the room asks you to close the window. A room that shares that window
-  and still needs fresh air keeps it open, and the drier room waits for it: it
-  says it cannot get any drier now, without a message to close.
+  longer, within the limits under **How long an airing lasts**. When a sensor
+  stops reporting during an airing, or the outdoor humidity is unknown so
+  nothing shows the room got drier, the room says the planned time is over
+  instead of calling the air fresh. An airing to cool the room ends when the
+  room is cool enough, not on CO2, and says so. When its temperature is not
+  reported for more than ten minutes during such an airing, nothing can tell
+  when the room is cool enough. A room that was stuffy when the window opened
+  then waits until its CO2 is fresh; after that, or right away, the card shows
+  **Check the window** and asks you to close it once the room feels cool
+  enough, instead of keeping the airing open without an end. Administrators
+  also see a line to check that the room's SmartHomeShop sensor is online.
+  A drying airing aims 5 points below the highest comfortable humidity you
+  set, or lower when the coldest wall needs it against mould. When the air
+  outside is too humid to get there, an airing dries the room as far as it
+  can: once the room is about as humid as the air outside, longer would not
+  help and the room asks you to close the window. A room that shares that
+  window and still needs fresh air keeps it open, and the drier room waits
+  for it: it says it cannot get any drier now, without a message to close.
   A room asks to be aired from about 8 points above that comfortable
   humidity; the settings show the exact level. When the advice is to air only
   briefly (the air outside is more humid, or warmer on a hot day), the room
@@ -373,11 +378,14 @@ phone through the Home Assistant app:
 Messages go to the phones of the people who are at home, to every phone or to
 the phones you pick. "People who are at home" needs a phone linked to a
 person in Home Assistant (Settings, People); until one is, every phone gets
-the messages, and the settings say so. Quiet hours keep the night silent: an
-**Aired enough**, **Time to close the window** or **Close the window** message
-that falls in them is sent
-when they end, if it still applies. It comes right away only when the window
-was opened less than an hour ago, so a window you just opened is not forgotten.
+the messages, and the settings say so. Under **Send a message for**,
+**Aired enough** also covers the **Cool enough**, **Airing time is over** and
+**Check the window** messages, and **Close the window** also covers **Time to
+close the window**; the settings say so too. Quiet hours keep the night
+silent: an **Aired enough**, **Time to close the window** or **Close the
+window** message that falls in them is sent when they end, if it still
+applies. It comes right away only when the window was opened less than an
+hour ago, so a window you just opened is not forgotten.
 A room does not ask again within the time you set, and a room without a way
 to air it gets no message to open a window. A message counts as sent to a
 phone once Home Assistant has handed it to that phone's notify service;
@@ -479,11 +487,11 @@ the clock ended an airing because its sensor stopped reporting, the outdoor
 humidity was unknown, or the room has no readings of its own and followed
 the time of its request, **Cool enough** after airing to cool down, **Check
 the window** (`check_window`) when the temperature of an airing to cool down
-stopped reporting, **Air when
-cooler outside** for the hint without an outdoor temperature, **Wait
-before airing** for a room without a window while a room it is aired through
-warms up (its `warm_up_rooms` attribute names them), and **Window needed** for
-a room that does not ask itself while a request needs its window for the
+stopped reporting, **Air when cooler outside** for the hint without an
+outdoor temperature, **Wait before airing** for a room without a window
+while a room it is aired through warms up (its `warm_up_rooms` attribute
+names them), and **Window needed** for a room that does not ask itself
+while a request needs its window for the
 rooms aired through it (**Airing recommended** stays off there, as the room
 itself does not ask; a room that asks but whose own reminders are paused
 shows it too). Like the card, it shows **Time to close** when the window

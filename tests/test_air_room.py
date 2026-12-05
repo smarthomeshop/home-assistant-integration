@@ -536,14 +536,19 @@ def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
     room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
     room.step()
     room.step(window_open=True)
-    room.step(5, co2=600.0, temperature=26.0)
+    room.step(5, co2=900.0, temperature=26.0)
     assert room.result["state"] == "airing"
     # A missed reading is held for a while: nothing changes yet.
-    room.step(5, co2=550.0, temperature=None)
+    room.step(5, co2=880.0, temperature=None)
     assert room.result["state"] == "airing"
     assert room.result["airing"]["cool_unknown"] is False
-    # Then it is gone, and nothing can tell when the room is cool enough.
-    kinds = room.step(6, co2=500.0, temperature=None)
+    # Then it is gone. The room was stuffy when the window opened, so the
+    # CO2 decides now, and the card says the temperature is gone.
+    assert room.step(6, co2=860.0, temperature=None) == []
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["cool_unknown"] is True
+    # Fresh: nothing can tell when the room is cool enough, check the window.
+    kinds = room.step(5, co2=600.0, temperature=None)
     assert room.result["state"] == "aired_enough"
     assert room.result["airing"]["cool_unknown"] is True
     assert room.result["airing"]["cooling"] is True

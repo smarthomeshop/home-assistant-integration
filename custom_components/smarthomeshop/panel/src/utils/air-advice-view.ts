@@ -190,7 +190,11 @@ export const airUrgency = (advice: AirAdvice | null, now: number, route: AirRout
   if (airWhenCooler(advice)) return URGENCY.indexOf('airing') + 0.25;
   if (airSnoozed(advice, now, route)) return URGENCY.indexOf('airing') + 0.5;
   const index = URGENCY.indexOf(advice.state);
-  return index < 0 ? URGENCY.length : index;
+  if (index < 0) return URGENCY.length;
+  // Within one state the colour decides: red, then amber, then the rest, so
+  // a routine Time to close never stands above a Close the window.
+  const tone = airBadge(advice, now, route).tone;
+  return index + (tone === 'urgent' ? 0 : tone === 'warn' ? 0.05 : 0.1);
 };
 
 /** Asked to cool the room, but nothing says it is cooler outside yet. */
@@ -305,8 +309,8 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     many: ['The room is cool enough. You can close the windows.', 'The room is cool enough. You can close the windows in {rooms}.'],
   },
   cool_unknown: {
-    one: ['The temperature is not reported any more, so it is not known when the room is cool enough. Close the window once it feels cool enough.', 'The temperature is not reported any more, so it is not known when the room is cool enough. Close the window in {rooms} once it feels cool enough.'],
-    many: ['The temperature is not reported any more, so it is not known when the room is cool enough. Close the windows once it feels cool enough.', 'The temperature is not reported any more, so it is not known when the room is cool enough. Close the windows in {rooms} once it feels cool enough.'],
+    one: ['The temperature is not reported any more. Close the window once the room feels cool enough.', 'The temperature is not reported any more. Close the window in {rooms} once this room feels cool enough.'],
+    many: ['The temperature is not reported any more. Close the windows once the room feels cool enough.', 'The temperature is not reported any more. Close the windows in {rooms} once this room feels cool enough.'],
   },
   cooled: {
     one: ['The room has cooled down. Close the window to keep the warmth in.', 'The room has cooled down. Close the window in {rooms} to keep the warmth in.'],
@@ -385,11 +389,11 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
     return ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms }];
   }
   // Cooling, and the temperature went quiet while the air is not fresh yet:
-  // the other readings decide, and the card says so.
+  // the CO2 decides, and the card says so.
   if (airing.cool_unknown) {
     return elapsed === 1
-      ? ['Window open for 1 minute. The temperature is not reported any more, so the other readings decide when it is done.']
-      : ['Window open for {elapsed} minutes. The temperature is not reported any more, so the other readings decide when it is done.', { elapsed }];
+      ? ['Window open for 1 minute. The temperature is not reported any more, so the CO2 decides when it is done.']
+      : ['Window open for {elapsed} minutes. The temperature is not reported any more, so the CO2 decides when it is done.', { elapsed }];
   }
   if (airing.extended) {
     const remaining = airing.remaining_minutes;

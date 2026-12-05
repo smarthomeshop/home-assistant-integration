@@ -352,7 +352,6 @@ export class AirAdviceSection extends LitElement {
     .btn ha-icon { --mdc-icon-size: 15px; }
     .snooze-row { display: grid; gap: 6px; margin-top: auto; font-size: 12px; color: var(--secondary-text-color); container-type: inline-size; }
     .snooze-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .snooze-head .link[aria-disabled="true"] { opacity: 0.5; cursor: default; }
     .snooze-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
     .snooze-choices .btn { justify-content: center; gap: 4px; padding: 6px 4px; text-align: center; }
     .snooze-choices .spinner { width: 10px; height: 10px; }
@@ -413,6 +412,10 @@ export class AirAdviceSection extends LitElement {
       background-image: linear-gradient(45deg, transparent 50%, var(--secondary-text-color) 50%), linear-gradient(135deg, var(--secondary-text-color) 50%, transparent 50%);
       background-position: right 22px center, right 17px center;
       background-size: 5px 5px; background-repeat: no-repeat;
+    }
+    /* High contrast drops background images: the browser's own arrow then. */
+    @media (forced-colors: active) {
+      .field select { appearance: auto; -webkit-appearance: auto; background-image: none; padding-right: 16px; }
     }
     .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
@@ -1334,6 +1337,7 @@ export class AirAdviceSection extends LitElement {
         ${own ? html`<p class="hint"><ha-icon icon=${OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
+        ${admin && airing?.cool_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${this._t('Check that the SmartHomeShop sensor in this room is online.')}</span></p>` : nothing}
         ${assumed ? html`<p class="hint"><ha-icon icon="mdi:floor-plan"></ha-icon><span>${admin
           ? this._t('The floor plan shows no window here, so the advice assumes one. Change this in the settings if the room has none.')
           : this._t('The floor plan shows no window here, so the advice assumes one.')}</span></p>` : nothing}
@@ -1409,16 +1413,19 @@ export class AirAdviceSection extends LitElement {
       html`<p class="scope" id=${scope}><ha-icon icon="mdi:link-variant"></ha-icon><span>${this._t(text, values)}</span></p>`;
     const rooms = this._list(others);
     if (this._snoozeRoom === id) {
+      // An action pressed on another card only makes the hours wait: closing
+      // this row changes nothing on the server.
+      const pausing = this._pending[id]?.kind === 'pause';
       return html`
         <div class="snooze-row" role="group" aria-labelledby="air-pause-${id} ${heading}" aria-describedby=${others.length ? scope : nothing} @keydown=${(event: KeyboardEvent) => {
           if (event.key !== 'Escape') return;
           event.preventDefault();
-          // A pause on its way cannot be called back: the row stays until it is done.
-          if (!busy) this._closeSnooze(id);
+          // The pause chosen here cannot be called back: the row stays until it is done.
+          if (!pausing) this._closeSnooze(id);
         }}>
           <div class="snooze-head">
             <span id="air-pause-${id}">${this._t('Pause reminders for')}</span>
-            <button class="link" type="button" aria-disabled=${wait} @click=${() => !busy && this._closeSnooze(id)}>${this._t('Cancel')}</button>
+            <button class="link" type="button" aria-disabled=${pausing ? 'true' : 'false'} @click=${() => !pausing && this._closeSnooze(id)}>${this._t('Cancel')}</button>
           </div>
           ${others.length ? line('These buttons also count for {rooms}.', { rooms }) : nothing}
           <div class="snooze-choices" aria-busy=${busy ? 'true' : 'false'}>
@@ -1713,13 +1720,14 @@ export class AirAdviceSection extends LitElement {
                   </div>
                   ${noPhone ? html`<small class="phones-help" id="air-phones-help">${this._t('Tick at least one phone, or no messages are sent.')}</small>` : nothing}
                 ` : nothing}
-                <div class="field choices" role="group" aria-labelledby="air-notify-kinds">
+                <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby="air-notify-kinds-help">
                   <span class="label" id="air-notify-kinds">${this._t('Send a message for')}</span>
                   <div class="checks">
                     <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
                   </div>
+                  <small class="help" id="air-notify-kinds-help">${this._t('Aired enough also covers Cool enough, Airing time is over and Check the window. Close the window also covers Time to close the window.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-quiet-start">${this._t('Quiet from')}</label>
@@ -1782,6 +1790,8 @@ export class AirAdviceSection extends LitElement {
     const id = room.room_id;
     const settings = this._rooms[id];
     if (!settings) return html``;
+    // Another room forgets what it learned: one at a time, and it says which.
+    const elsewhere = Boolean(this._forgetting) && this._forgetting !== id;
     // Only a room with a window that opens can air another room, as the
     // settings stand now, unsaved changes included.
     const opens = (other: AirRoom): boolean => this._opens(other);
@@ -1919,12 +1929,13 @@ export class AirAdviceSection extends LitElement {
               ? this._t('Nothing learned for this room yet.')
               : this._t('This room starts learning again.')}</span>` : this._confirmReset === id ? html`
               <span class="muted" id="air-forget-${id}">${this._t('Forget how fast this room airs and cools down, and how fast CO2 and moisture build up in it? This happens right away, even if you do not save.')}</span>
-              <button class="btn danger" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
+              <button class="btn danger" type="button" aria-describedby="air-forget-${id}${elsewhere ? ` air-forget-busy-${id}` : ''}" ?disabled=${Boolean(this._forgetting)} @click=${() => this._forget(id)}>${this._t('Forget')}</button>
               <button class="btn forget-cancel" type="button" aria-describedby="air-forget-${id}" ?disabled=${this._forgetting === id} @click=${() => this._cancelReset(id)}>${this._t('Cancel')}</button>
             ` : html`
-              <button class="btn forget-start" type="button" @click=${() => this._startReset(id)}>${this._t('Forget what this room learned')}</button>
+              <button class="btn forget-start" type="button" aria-describedby=${elsewhere ? `air-forget-busy-${id}` : nothing} ?disabled=${Boolean(this._forgetting)} @click=${() => this._startReset(id)}>${this._t('Forget what this room learned')}</button>
             `}
           </div>
+          ${elsewhere && !this._forgotten.includes(id) ? html`<p class="muted forget-busy" id="air-forget-busy-${id}">${this._t('Forgetting what {room} learned. Wait a moment.', { room: this._roomName(this._forgetting) })}</p>` : nothing}
           ${this._forgetError === id ? html`<p class="status error forget-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._t('That did not work. Try again in a moment.')}</span></p>` : nothing}
         </div>
       </details>

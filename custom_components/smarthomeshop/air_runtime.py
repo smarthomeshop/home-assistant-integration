@@ -354,9 +354,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._unsubscribe: list[Any] = []
         # The notifications of the last update, sent next to the updates.
         self._sending: Any = None
-        # Messages still to take off the phones, per room: the phones that
-        # did not take the clear yet (None: every phone) and the tries so far.
-        self._clearing: dict[str, dict[str, Any]] = {}
+        # When the messages now on their way started out (`_remember`).
+        self._send_began: datetime | None = None
         # The one airing asked for each room at a shared window, from the last
         # update: an airing that starts follows it (`_window_requests`).
         self._plans: dict[str, dict[str, Any]] = {}
@@ -364,6 +363,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # noticed a few minutes late follows the plan of when it began.
         self._plan_history: dict[str, list[tuple[datetime, dict[str, Any] | None]]] = {}
         self.data = {}
+
+    @property
+    def _clearing(self) -> dict[str, dict[str, Any]]:
+        """Messages still to take off the phones, per room, kept over a restart.
+
+        Each has the phones that did not take the clear yet (None: every
+        phone), the tries so far and when it was asked (`at`).
+        """
+        home = self._runtime.get(HOME_KEY)
+        if not isinstance(home, dict):
+            home = self._runtime[HOME_KEY] = {}
+        clearing = home.get("clearing")
+        if not isinstance(clearing, dict):
+            clearing = home["clearing"] = {}
+        return clearing
 
     async def async_setup(self) -> None:
         """Load what was remembered and start following the rooms."""
@@ -484,6 +498,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # Nothing is planned while it is off.
             self._plans = {}
             self._plan_history = {}
+            # The messages of the rooms are still taken off the phones, and
+            # tried again on the next updates while it stays off.
+            self._start_notifications({}, {}, settings, dt_util.utcnow())
             return {}
 
         self._clear_turned_off(settings)
@@ -690,9 +707,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         now: datetime,
         answered: list[str] | None = None,
     ) -> None:
+        self._send_began = dt_util.utcnow()
         # Messages that no longer apply go first, so a new one is never
         # taken off right after it came.
-        withdrawn, _cleared = await asyncio.gather(
+        withdrawn, cleared = await asyncio.gather(
             self._withdraw(answered or []), self._clear_pending()
         )
         covered, also_for, plans = _window_requests(data, now)
@@ -782,7 +800,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return True
 
         results = await asyncio.gather(*(one(room_id, room) for room_id, room in data.items()))
-        if any(results) or withdrawn:
+        if any(results) or withdrawn or cleared:
             await self.store.async_set_air_runtime(self._runtime, immediate=True)
 
     def _answered(self, data: dict[str, dict[str, Any]]) -> list[str]:
@@ -859,7 +877,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             failed = [service for service, ok in zip(phones, sent) if not ok]
             tries = int(pending.get("tries") or 0) + 1
             if failed and tries < NOTIFY_TRIES:
-                self._clearing[room_id] = {"to": failed, "tries": tries}
+                self._clearing[room_id] = {"to": failed, "tries": tries, "at": pending.get("at")}
             else:
                 self._clearing.pop(room_id, None)
 
@@ -871,6 +889,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> None:
         """Note a message as sent, also in a room state an update replaced meanwhile."""
         if kind == "showing":
+            pending = self._clearing.get(room_id)
+            if pending is not None and self._asked_while_sending(pending):
+                # Asked to take it off while this message was on its way (the
+                # airing ended, or Pause was pressed): it goes with the next
+                # update, so nothing new is showing.
+                return
             # A new message on the phones: what was still to clear is gone.
             self._clearing.pop(room_id, None)
         for target in (state, self._runtime.get(room_id)):
@@ -879,6 +903,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 if not isinstance(notified, dict):
                     notified = target["notified"] = {}
                 notified[kind] = value
+
+    def _asked_while_sending(self, pending: dict[str, Any]) -> bool:
+        """Whether a clear was asked after the messages now on their way started out."""
+        at = dt_util.parse_datetime(str(pending.get("at") or ""))
+        return self._send_began is not None and at is not None and at > self._send_began
 
     def _handle_event(self, event: dict[str, Any], room: dict[str, Any]) -> None:
         kind = event["type"]
@@ -1119,7 +1148,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             state["notified"].pop("showing", None)
             state["notified"].pop("withdraw", None)
         if settings["notify"]["enabled"]:
-            self._clearing[room_id] = {"to": None, "tries": 0}
+            self._clearing[room_id] = {"to": None, "tries": 0, "at": dt_util.utcnow().isoformat()}
         else:
             self._clearing.pop(room_id, None)
 

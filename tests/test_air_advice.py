@@ -464,15 +464,20 @@ def test_an_airing_nothing_can_judge_is_open_ended():
     assert timed["state"] == "airing"
     assert timed["cool_unknown"] is False
     assert airing_progress(20, 20, warm, quiet, cooling=True)["state"] == "aired_enough"
-    # A request that also asked for fresh air: the CO2 still decides, and
-    # the card says the temperature is gone.
+    # Stuffy as well when the window opened: the CO2 decides once the
+    # temperature is gone, and the card says so.
     stuffy = Conditions(temperature=27, humidity=50, co2=1400, outdoor_temperature=18)
     still = Conditions(humidity=50, co2=1200, outdoor_temperature=18)
-    progress = airing_progress(
-        10, None, stuffy, still, cooling=True, time_constant=8, targets={"co2": 800}
-    )
+    progress = airing_progress(10, None, stuffy, still, cooling=True, time_constant=8)
     assert progress["state"] == "airing"
     assert progress["cool_unknown"] is True
+    fresh = Conditions(humidity=50, co2=600, outdoor_temperature=18)
+    progress = airing_progress(30, None, stuffy, fresh, cooling=True, time_constant=8)
+    assert progress["state"] == "aired_enough"
+    assert progress["cool_unknown"] is True
+    # While the temperature is reported, the CO2 does not end it.
+    warm_fresh = Conditions(temperature=26, humidity=50, co2=600, outdoor_temperature=18)
+    assert airing_progress(30, None, stuffy, warm_fresh, cooling=True, time_constant=8)["state"] == "airing"
 
 
 def test_an_airing_is_enough_when_its_time_is_up():

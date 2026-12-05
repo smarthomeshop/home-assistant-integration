@@ -696,7 +696,8 @@ def airing_progress(
     decides, without calling the air fresh), and whether nothing at all can
     tell when it is done (`open_ended`). An airing to cool down whose
     temperature is not reported any more is done as far as the advice can
-    tell (`cool_unknown`): the window is for the user to check.
+    tell (`cool_unknown`): the window is for the user to check, once the CO2
+    is fresh when the room was stuffy as the window opened.
 
     The measurements decide when an airing has done its work. The clock only
     decides for what no sensor can check, and for the limits: in the heating
@@ -739,9 +740,12 @@ def airing_progress(
     # A target whose sensor stopped reporting during the airing.
     unmeasured = False
     co2_target = targets.get("co2")
+    # Cooling ends on the temperature, not on fresh air. Once the temperature
+    # is not reported any more, a room that was stuffy when the window opened
+    # still waits for its CO2 to be fresh.
     if (
         co2_target is None
-        and not cooling
+        and (not cooling or now.temperature is None)
         and start.co2 is not None
         and start.co2 >= settings.co2_good
     ):

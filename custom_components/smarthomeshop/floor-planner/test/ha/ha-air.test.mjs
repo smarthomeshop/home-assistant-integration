@@ -183,6 +183,11 @@ test('cooling whose temperature went quiet asks to check the window', () => {
         hall: { text: 'Temperature unknown, check the windows in Kitchen', tone: 'warn' },
         held: { text: 'Temperature unknown here, keep open for Bathroom', tone: 'active' },
     });
+    // The smallest form of a room without a window names no window there.
+    const tiny = roomNotesWithShort(planned({ hall: advice({ state: 'aired_enough', airing: quiet }) },
+        { hall: { has_window: false, via_names: ['Kitchen'], route_windows: 2 } }), 'en', NOW).hall;
+    assert.equal(tiny.short, 'Check the windows in Kitchen');
+    assert.equal(tiny.tiny, 'Close when cool');
 });
 
 test('a shared window stays open for the room that still needs it', () => {
@@ -434,7 +439,7 @@ test('a long line has a short form that keeps what to do', () => {
         checkVia: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, cool_unknown: true } }), rooms],
     };
     const actions = {
-        en: /^(Air|Keep|Close|Leave|Time to close|Check)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen|Controleer)/, de: /([Ll]üften|lassen|schließen|Zeit zum Schließen|prüfen)/,
+        en: /^(Air|Keep|Close|Leave|Time to close|Check)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen|Controleer|Dicht als)/, de: /([Ll]üften|lassen|schließen|Schließen|Zeit zum Schließen|prüfen)/,
         fr: /^(Aérez|Laissez|N'ouvrez|Fermez|Il est temps de fermer|Vérifiez)/, es: /^(Ventila|Déjala|Deja|No abras|Cierra|Hora de cerrar|Revisa)/,
     };
     for (const language of Object.keys(actions)) {

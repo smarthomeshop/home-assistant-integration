@@ -425,7 +425,7 @@ def _coordinator(monkeypatch, rooms, settings=None, snapshots=None, states=(), s
     coordinator._tracked = set()
     coordinator._remove_state_listener = None
     coordinator._sending = None
-    coordinator._clearing = {}
+    coordinator._send_began = None
     coordinator._plans = {}
     coordinator._plan_history = {}
     coordinator.tracked_calls = []
@@ -2042,7 +2042,11 @@ def test_a_phone_that_misses_taking_a_message_off_is_tried_again(monkeypatch):
     coordinator.hass.failing = {"mobile_app_phone"}
     asyncio.run(coordinator.async_snooze(["bedroom", "bathroom"], 1.0))
     assert cleared() == []
-    assert coordinator._clearing["bedroom"] == {"to": ["mobile_app_phone"], "tries": 1}
+    assert coordinator._clearing["bedroom"]["to"] == ["mobile_app_phone"]
+    assert coordinator._clearing["bedroom"]["tries"] == 1
+    # Kept with the rest of the runtime, so a restart does not lose it.
+    saved, _immediate = coordinator.store.saved[-1]
+    assert saved["_home"]["clearing"]["bedroom"]["to"] == ["mobile_app_phone"]
     # Back on the next update: taken off, once.
     coordinator.hass.failing = set()
     _update(coordinator)
@@ -2062,15 +2066,61 @@ def test_a_phone_that_keeps_missing_a_clear_is_tried_three_times(monkeypatch):
         assert coordinator._clearing["bedroom"]["tries"] == tries
     _update(coordinator)
     assert "bedroom" not in coordinator._clearing
-    # A new message of the room drops a clear still to send: it would take
-    # the new message off.
+    # A new message of the room, sent after the clear was asked, drops a
+    # clear still to send: it would take the new message off.
     coordinator._clear_notification("bedroom", coordinator.store.get_air_settings())
+    coordinator._send_began = datetime.now(UTC) + timedelta(seconds=1)
     coordinator._remember("bedroom", None, "showing", "recommend")
     assert "bedroom" not in coordinator._clearing
     # With notifications off nothing is queued.
     off = {**coordinator.store.get_air_settings(), "notify": {"enabled": False}}
     coordinator._clear_notification("bedroom", off)
     assert coordinator._clearing == {}
+
+
+def test_a_clear_asked_while_a_message_was_on_its_way_still_goes(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    settings = coordinator.store.get_air_settings()
+    # A message started out before the airing ended: when it arrives, the
+    # clear asked meanwhile stays, and the message does not count as showing.
+    coordinator._send_began = datetime(2000, 1, 1, tzinfo=UTC)
+    coordinator._clear_notification("bedroom", settings)
+    coordinator._remember("bedroom", None, "showing", "enough")
+    assert "bedroom" in coordinator._clearing
+    assert "showing" not in coordinator._runtime["bedroom"]["notified"]
+    # A clear asked before the message started out is dropped by it.
+    coordinator._send_began = datetime(2999, 1, 1, tzinfo=UTC)
+    coordinator._remember("bedroom", None, "showing", "enough")
+    assert "bedroom" not in coordinator._clearing
+    assert coordinator._runtime["bedroom"]["notified"]["showing"] == "enough"
+
+
+def test_turning_the_advice_off_takes_its_messages_off_the_phones(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 1500.0)
+    _update(coordinator)
+    assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bedroom: time to air"]
+
+    def cleared():
+        return sorted(
+            call[2]["data"]["tag"]
+            for call in coordinator.hass.calls
+            if call[2].get("message") == "clear_notification"
+        )
+
+    coordinator.hass.calls.clear()
+    coordinator.hass.failing = {"mobile_app_phone"}
+    coordinator.store.settings = {**coordinator.store.settings, "enabled": False}
+    assert _update(coordinator) == {}
+    assert cleared() == []
+    assert coordinator._clearing["bedroom"]["tries"] == 1
+    # Still off, and the phone is back: taken off then, once.
+    coordinator.hass.failing = set()
+    _update(coordinator)
+    assert "shs-air-bedroom" in cleared()
+    assert coordinator._clearing == {}
+    _update(coordinator)
+    assert cleared().count("shs-air-bedroom") == 1
 
 
 def test_a_request_pause_pressed_on_the_window_room_keeps_its_longer_own_pause(monkeypatch):
