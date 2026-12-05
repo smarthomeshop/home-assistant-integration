@@ -424,6 +424,7 @@ def _coordinator(monkeypatch, rooms, settings=None, snapshots=None, states=(), s
     coordinator._tracked = set()
     coordinator._remove_state_listener = None
     coordinator._sending = None
+    coordinator._plans = {}
     coordinator.tracked_calls = []
     monkeypatch.setattr(air_runtime, "area_window_entities", lambda _hass, area_id: [])
     monkeypatch.setattr(
@@ -967,6 +968,10 @@ def test_the_buttons_of_a_notification_do_their_work(monkeypatch):
     )
     asyncio.run(tasks.pop())
     assert coordinator._runtime["bedroom"]["last_aired"] is not None
+    # The refreshes after the buttons send nothing new.
+    for task in tasks:
+        if inspect.iscoroutine(task):
+            task.close()
     finished = [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
     assert finished == [
         {
@@ -978,6 +983,8 @@ def test_the_buttons_of_a_notification_do_their_work(monkeypatch):
             "state": "air",
             "reason": "co2",
             "minutes": coordinator.data["bedroom"]["minutes"],
+            # No window shared with another room.
+            "shared_minutes": None,
             # Marked by hand: how long the window was open is not known.
             "aired_minutes": 0,
             "source": "manual",
@@ -1311,6 +1318,21 @@ def test_one_window_gets_one_request_to_air(monkeypatch):
     assert coordinator.hass.calls[0][2]["message"].endswith(
         "Keep the door to Bathroom open too, so it is aired as well."
     )
+    # On the cards, Mark as aired and Pause reminders count for both rooms too.
+    assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
+    assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+    # "Pause 1 hour" on that message pauses both rooms.
+    tasks: list = []
+    coordinator.hass.async_create_task = tasks.append
+    coordinator._notification_action(SimpleNamespace(data={"action": f"{ACTION_SNOOZE}bedroom"}))
+    asyncio.run(tasks.pop())
+    assert coordinator._runtime["bedroom"]["snoozed_until"] is not None
+    assert coordinator._runtime["bathroom"]["snoozed_until"] is not None
+    # The refresh after the pause sends nothing while paused.
+    for task in tasks:
+        if inspect.iscoroutine(task):
+            task.close()
+    coordinator.hass.async_create_task = lambda task, name=None: task
     # "Aired" on that message records the airing of both rooms.
     asyncio.run(coordinator._mark_from_phone("bedroom"))
     assert coordinator._runtime["bedroom"]["airings_today"] == 1
@@ -1322,6 +1344,72 @@ def test_a_room_behind_a_fresh_room_still_asks_for_air(monkeypatch):
     _update(coordinator)
     titles = [call[2]["title"] for call in coordinator.hass.calls]
     assert titles == ["Bathroom: time to air"]
+    # The bedroom does not ask: Mark as aired on the bathroom is for it alone.
+    assert coordinator.asked_with("bathroom") == ["bathroom"]
+    assert coordinator.asked_with("bedroom") == ["bedroom"]
+
+
+def test_a_room_asking_on_its_own_stays_within_the_limit_of_the_room_with_the_window(monkeypatch):
+    # Heating on: the bathroom needs long, the bedroom whose window it needs
+    # may only be aired a few minutes before it cools too far.
+    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 600.0)
+    data = _update(coordinator)
+    bathroom, bedroom = data["bathroom"], data["bedroom"]
+    assert bedroom["recommended"] is False
+    assert bathroom["minutes"] > bedroom["limit_minutes"]
+    assert bedroom["limit_reason"] == "temperature"
+    shared = bedroom["limit_minutes"]
+    [message] = [call[2]["message"] for call in coordinator.hass.calls]
+    assert f"for only {shared} minutes and keep the door open: longer would cool Bedroom too far." in message
+    assert bathroom["shared"]["minutes"] == bathroom["shared_minutes"] == shared
+    assert bathroom["shared"]["limit_room"] == "Bedroom"
+    # The bedroom's window is opened for it: its airing follows the same plan.
+    assert bedroom["shared"]["minutes"] == shared
+    assert coordinator._plans["bedroom"]["minutes"] == coordinator._plans["bathroom"]["minutes"] == shared
+
+
+def test_an_airing_at_a_shared_window_follows_the_time_of_its_one_message(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"bedroom": {"window_entities": ["binary_sensor.bedroom_window"]}}},
+        snapshots={
+            "bathroom": _snapshot(co2=2400.0, occupied=True),
+            "bedroom": _snapshot(co2=1300.0, occupied=True),
+        },
+        states=[State("binary_sensor.bedroom_window", "off")],
+        services=["mobile_app_phone"],
+    )
+    data = _update(coordinator)
+    shared = data["bedroom"]["shared"]["minutes"]
+    # The bathroom needs longer than the bedroom may be aired while heating.
+    assert data["bathroom"]["minutes"] > shared
+    assert f"for only {shared} minutes" in coordinator.hass.calls[0][2]["message"]
+    coordinator.hass.states.set(State("binary_sensor.bedroom_window", "on"))
+    data = _update(coordinator)
+    # Both airings plan the time of the message, and close for the same limit.
+    for room_id in ("bedroom", "bathroom"):
+        assert data[room_id]["airing"]["planned_minutes"] == shared
+        assert coordinator._runtime[room_id]["session"]["limited_by"] == "temperature"
+    # Not asking any more: no plan for the next airing.
+    assert coordinator._plans == {}
+
+
+def test_rooms_without_air_advice_are_not_marked_paused_or_reset(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW]), _room("attic", 4100, windows=[_WINDOW])],
+        settings={"rooms": {"attic": {"enabled": False}}},
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True), "attic": _snapshot()},
+    )
+    _update(coordinator)
+    assert asyncio.run(coordinator.async_mark_aired(["attic"])) == []
+    assert asyncio.run(coordinator.async_snooze(["attic", "bedroom"], 1.0)) == ["bedroom"]
+    assert asyncio.run(coordinator.async_reset_learning(["attic"])) == []
+    assert coordinator._known_rooms(None) == ["bedroom"]
+    # With the air advice switched off at home, no room has it.
+    coordinator.store.settings = {**coordinator.store.settings, "enabled": False}
+    assert coordinator._known_rooms(None) == []
 
 
 def test_a_room_that_cannot_dry_further_does_not_close_a_shared_window():
@@ -1461,21 +1549,35 @@ def test_one_request_for_two_rooms_asks_for_the_longer_time_and_counts_for_both(
     assert coordinator._runtime["bathroom"]["notified"]["recommend"]
 
 
-def test_while_heating_one_request_lasts_at_most_twice_the_time_of_the_window_room(monkeypatch):
+def test_while_heating_one_request_stays_within_the_limit_of_every_room_at_the_window(monkeypatch):
     # Cold outside, heating on: the window stays open for the bathroom, but
-    # closes after twice the bedroom's own time at the latest.
+    # no longer than the bedroom may be aired without cooling too far.
     coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0)
     data = _update(coordinator)
+    bedroom, bathroom = data["bedroom"], data["bathroom"]
     assert coordinator.outdoor["heating"] is True
-    assert data["bedroom"]["limited_by"] is None
-    assert data["bathroom"]["minutes"] > 2 * data["bedroom"]["minutes"]
+    assert bedroom["limited_by"] is None
+    shared = min(
+        max(bedroom["minutes"], bathroom["minutes"]),
+        bedroom["limit_minutes"],
+        bathroom["limit_minutes"],
+    )
+    assert bedroom["minutes"] < shared < bathroom["minutes"]
     message = coordinator.hass.calls[0][2]["message"]
-    shared = max(10, 2 * data['bedroom']['minutes'])
-    assert f"{shared} minutes" in message
+    assert f"for only {shared} minutes: longer would cool the room too far." in message
     assert "Keep the door to Bathroom open too" in message
-    # Both cards say the same time as the message.
-    assert data["bedroom"]["shared_minutes"] == shared
-    assert data["bathroom"]["shared_minutes"] == shared
+    # Both cards say the same time as the message, and why.
+    assert bedroom["shared"]["minutes"] == bathroom["shared"]["minutes"] == shared
+    assert bedroom["shared_minutes"] == bathroom["shared_minutes"] == shared
+    assert bedroom["shared"]["limit_room"] is None
+    assert bathroom["shared"]["limit_room"] == "Bedroom"
+    assert bedroom["shared"]["rooms"] == ["Bathroom"]
+    assert bathroom["shared"]["rooms"] == ["Bedroom"]
+    # Without heating the window stays open for as long as the bathroom needs.
+    coordinator = _behind_the_bedroom(monkeypatch, 2400.0, 1300.0, heating={"mode": "off"})
+    data = _update(coordinator)
+    assert data["bedroom"]["shared"]["minutes"] == data["bathroom"]["minutes"]
+    assert data["bedroom"]["shared"]["limited_by"] is None
 
 
 def _one_request(monkeypatch, bedroom, bathroom):
@@ -1508,10 +1610,51 @@ def test_while_heating_a_room_behind_without_a_time_keeps_the_time_of_the_window
     assert "cool" not in message
 
 
+def test_a_window_room_in_the_plan_of_a_hallway_says_the_time_of_that_plan(monkeypatch):
+    # The hall is aired through the bedroom and the kitchen; the kitchen does
+    # not ask, so the hall asks on its own and the bedroom sends its own
+    # message, with the same time as the hall.
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator._runtime = {"bedroom": {}, "kitchen": {}, "hall": {}}
+    window = {"has_window": True, "via": [], "state": "air", "reason": "co2", "limited_by": None, "heating": False}
+    data = {
+        "bedroom": {**window, "room_id": "bedroom", "room_name": "Bedroom", "recommended": True, "co2": 1300.0, "minutes": 5},
+        "kitchen": {**window, "room_id": "kitchen", "room_name": "Kitchen", "recommended": False, "state": "ok", "co2": 600.0, "minutes": 4},
+        "hall": {
+            "room_id": "hall", "room_name": "Hall", "has_window": False, "via": ["bedroom", "kitchen"],
+            "via_names": ["Bedroom", "Kitchen"], "recommended": True, "state": "air", "reason": "co2",
+            "co2": 2000.0, "minutes": 12, "limited_by": None, "heating": False,
+        },
+    }
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    now = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    asyncio.run(coordinator._send_notifications(data, {}, settings, now))
+    messages = {call[2]["title"]: call[2]["message"] for call in coordinator.hass.calls}
+    assert "about 12 minutes" in messages["Bedroom: time to air"]
+    assert "about 12 minutes" in messages["Hall: time to air"]
+    # Each card names only the rooms at its own window.
+    assert data["bedroom"]["shared"]["rooms"] == ["Hall"]
+    assert data["kitchen"]["shared"]["rooms"] == ["Hall"]
+    assert data["hall"]["shared"]["rooms"] == ["Bedroom", "Kitchen"]
+    assert data["bedroom"]["shared"]["asked"] == ["hall"]
+
+
+def test_a_room_behind_the_window_with_the_shorter_limit_keeps_the_one_request_short(monkeypatch):
+    # The bathroom would cool too far after 4 minutes: the window closes then
+    # for every room, so the message says 4 and why.
+    [message] = _one_request(monkeypatch, {}, {"minutes": 12, "limit_minutes": 4, "limit_reason": "temperature"})
+    assert "for only 4 minutes: longer would cool Bathroom too far." in message
+
+
 def test_a_window_room_whose_time_is_kept_short_keeps_it_in_the_one_request(monkeypatch):
     # Kept short to keep the warmth in: the window closes then for its sake.
-    [message] = _one_request(monkeypatch, {"heating": True, "limited_by": "temperature", "state": "air_briefly"}, {"minutes": 12})
-    assert "for only 5 minutes" in message
+    [message] = _one_request(
+        monkeypatch,
+        {"heating": True, "limited_by": "temperature", "state": "air_briefly", "limit_minutes": 5, "limit_reason": "temperature"},
+        {"minutes": 12},
+    )
+    assert "for only 5 minutes: longer would cool the room too far." in message
     # Not kept short, no heating: as long as the room that needs it longest.
     [message] = _one_request(monkeypatch, {}, {"minutes": 12})
     assert "about 12 minutes" in message
@@ -1546,8 +1689,16 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     assert "for as long as it stays cooler outside" in message
     assert "minutes" not in message
     assert message.endswith("Keep the door to Bathroom open too, so it cools down as well.")
-    # The cards keep their own sentences: no shared time.
-    assert "shared_minutes" not in data["bedroom"]
+    # The cards say the same: no time, for as long as it is cooler outside.
+    for room_id in ("bedroom", "bathroom"):
+        assert data[room_id]["shared"]["minutes"] is None
+        assert data[room_id]["shared"]["cooling"] is True
+        assert data[room_id]["shared_minutes"] is None
+    # The card of the bedroom asks to keep the door open so the bathroom cools.
+    assert data["bedroom"]["shared"]["rooms_cool"] is True
+    assert data["bathroom"]["shared"]["rooms_cool"] is False
+    # An airing that starts keeps its own way to end: no plan with a time.
+    assert coordinator._plans == {}
 
 
 def test_a_room_behind_a_window_waits_while_that_room_warms_up(monkeypatch):

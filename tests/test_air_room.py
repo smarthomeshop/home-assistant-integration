@@ -689,6 +689,42 @@ def test_hours_without_readings_do_not_count_for_the_day_humidity():
     assert room.state["day_humidity"]["value"] == pytest.approx(expected, rel=1e-6)
 
 
+def test_a_day_average_from_before_a_long_gap_no_longer_counts():
+    from custom_components.smarthomeshop.air_physics import absolute_humidity
+
+    room = Room(humidity=55.0)
+    # A full day of readings, from three days ago.
+    room.state["day_humidity"] = {"value": 14.0, "at": (START - timedelta(days=3)).isoformat(), "observed": 24 * 60}
+    room.step()
+    # It starts again from now: no mould risk on readings that old.
+    assert room.state["day_humidity"]["value"] == pytest.approx(absolute_humidity(20.0, 55.0), rel=1e-6)
+    assert room.state["day_humidity"]["observed"] == 0
+    assert room.result["day_hours"] is None
+    assert room.result["mould_level"] is None
+    # Twenty hours ago: only its last four hours still lie within the past day,
+    # too few to judge the mould risk on.
+    room = Room(humidity=55.0)
+    room.state["day_humidity"] = {"value": 14.0, "at": (START - timedelta(hours=20)).isoformat(), "observed": 24 * 60}
+    room.step()
+    assert room.state["day_humidity"]["observed"] == pytest.approx(4 * 60 - 1 + 15)
+    assert room.result["mould_level"] is None
+
+
+def test_an_airing_asked_together_with_another_room_follows_the_one_plan():
+    alone = Room(co2=1500.0, occupied=True)
+    alone.step()
+    own = alone.result["minutes"]
+    alone.step(window_open=True)
+    assert alone.result["airing"]["planned_minutes"] == own
+    # One message for this room and the room aired through its window, kept
+    # short by the warmth of a room at that window.
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True, plan={"minutes": own + 5, "limited_by": "temperature"})
+    assert room.result["airing"]["planned_minutes"] == own + 5
+    assert room.state["session"]["limited_by"] == "temperature"
+
+
 def test_a_day_average_kept_from_before_counts_as_a_whole_day():
     room = Room(humidity=55.0)
     room.state["day_humidity"] = {"value": 9.0, "at": START.isoformat()}

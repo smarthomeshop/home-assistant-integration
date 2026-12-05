@@ -2479,6 +2479,18 @@ var airCopy = {
 };
 var airText = (language) => airCopy[String(language ?? "").split("-")[0].toLowerCase()] ?? airCopy.en;
 var fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+var airList = (names, language) => {
+  if (names.length < 2 || typeof Intl.ListFormat !== "function") return names.join(", ");
+  try {
+    return new Intl.ListFormat(String(language || "en"), { type: "conjunction" }).format(names);
+  } catch {
+    return names.join(", ");
+  }
+};
+var plannedMinutes = (advice) => {
+  const shared = advice.shared;
+  return shared && (shared.minutes != null || shared.cooling) ? shared.minutes : advice.minutes;
+};
 var shortOf = {
   air: "airOpen",
   brief: "briefOpen",
@@ -2492,8 +2504,6 @@ var shortOf = {
   waitUnknown: "airLater",
   later: "airLater",
   laterVia: "later",
-  warmVia: "airLater",
-  warmViaMany: "airLater",
   keepClosed: "keepShut",
   noWindow: "doorOpen",
   enoughOwn: "close",
@@ -2540,15 +2550,15 @@ var tinyOf = {
   coolViaMany: "timeToClose",
   humidViaMany: "timeToClose"
 };
-function roomNote(advice, plan, text, now) {
+function roomNote(advice, plan, text, now, list2) {
   if (!advice) return null;
   const airing = advice.airing;
-  const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(", ") : "";
+  const rooms = !plan?.has_window && plan?.via_names?.length ? list2(plan.via_names) : "";
   const many = (plan?.route_windows ?? 1) > 1 ? "Many" : "";
-  const note = (key, tone, values = {}) => {
+  const note = (key, tone, values = {}, shortKey = shortOf[key]) => {
     const form = (name) => name ? fill(text[name], values) : "";
     const result = { text: fill(text[key], values), tone };
-    const short = form(shortOf[key]);
+    const short = form(shortKey);
     if (short && short.length < result.text.length) result.short = short;
     const tiny = form(tinyOf[key]);
     if (tiny && tiny.length < (result.short ?? result.text).length) result.tiny = tiny;
@@ -2562,7 +2572,7 @@ function roomNote(advice, plan, text, now) {
       if (later && !plan?.route_missing) return rooms ? note("laterVia", "info", { rooms }) : note("later", "info");
       if (Date.parse(advice.snoozed_until ?? "") > now) return null;
       if (!advice.recommended) return null;
-      const minutes = advice.minutes == null ? null : advice.shared_minutes ?? advice.minutes;
+      const minutes = plannedMinutes(advice);
       const brief = advice.state === "air_briefly" && minutes === advice.minutes;
       const tone = brief ? "warn" : "urgent";
       if (plan?.route_missing) return note("noWindow", tone);
@@ -2574,7 +2584,7 @@ function roomNote(advice, plan, text, now) {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
         const held = airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
-        return note(held, "active", { rooms: airing.waiting_for.join(", ") });
+        return note(held, "active", { rooms: list2(airing.waiting_for) });
       }
       if (airing?.extended) return note("more", "active");
       return airing?.planned_minutes ? note("airing", "active", { elapsed, planned: airing.planned_minutes }) : note("airingOpen", "active", { elapsed });
@@ -2593,7 +2603,8 @@ function roomNote(advice, plan, text, now) {
       return note(advice.outdoor_humidity_assumed ? "waitUnknown" : "wait", "info");
     case "warming_up":
       if (advice.warm_up_via && advice.warm_up_rooms?.length) {
-        return note(advice.warm_up_rooms.length > 1 ? "warmViaMany" : "warmVia", "info", { rooms: advice.warm_up_rooms.join(", ") });
+        const minutes = advice.warm_up_minutes;
+        return note(advice.warm_up_rooms.length > 1 ? "warmViaMany" : "warmVia", "info", { rooms: list2(advice.warm_up_rooms), minutes }, minutes ? "airIn" : "airLater");
       }
       return advice.warm_up_minutes ? note("warm", "info", { minutes: advice.warm_up_minutes }) : note("warmOpen", "info");
     default:
@@ -2610,10 +2621,11 @@ function airNotesSpoken(rooms, notes) {
 function airRoomNotes(overview, language, now = Date.now()) {
   if (!overview?.settings?.enabled || overview.available === false) return {};
   const text = airText(language);
+  const list2 = (names) => airList(names, language);
   const notes = {};
   for (const room of overview.rooms ?? []) {
     if (room.settings?.enabled === false) continue;
-    const note = roomNote(room.advice, room.plan, text, now);
+    const note = roomNote(room.advice, room.plan, text, now, list2);
     if (note) notes[room.room_id] = note;
   }
   return notes;

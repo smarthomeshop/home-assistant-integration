@@ -30,6 +30,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_hot": "it is warmer outside.",
         "why_dry": "the room is already dry.",
         "why_cold": "longer would cool the room too far.",
+        "why_cold_for": "longer would cool {room} too far.",
         "enough": "The air is fresh again. You can close {the_window}.",
         "enough_co2": "CO2 is down to {co2} ppm. You can close {the_window}.",
         "enough_time": "The planned airing time is over. You can close {the_window}.",
@@ -84,6 +85,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_hot": "buiten is het warmer.",
         "why_dry": "de kamer is al droog.",
         "why_cold": "langer koelt de kamer te ver af.",
+        "why_cold_for": "langer koelt {room} te ver af.",
         "enough": "De lucht is weer fris. Je kunt {the_window} dichtdoen.",
         "enough_co2": "CO2 is gezakt naar {co2} ppm. Je kunt {the_window} dichtdoen.",
         "enough_time": "De geplande luchttijd is voorbij. Je kunt {the_window} dichtdoen.",
@@ -138,6 +140,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_hot": "draußen ist es wärmer.",
         "why_dry": "der Raum ist bereits trocken.",
         "why_cold": "länger würde den Raum zu stark auskühlen.",
+        "why_cold_for": "länger würde {room} zu stark auskühlen.",
         "enough": "Die Luft ist wieder frisch. Sie können {the_window} schließen.",
         "enough_co2": "CO2 ist auf {co2} ppm gesunken. Sie können {the_window} schließen.",
         "enough_time": "Die geplante Lüftungszeit ist vorbei. Sie können {the_window} schließen.",
@@ -192,6 +195,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_hot": "il fait plus chaud dehors.",
         "why_dry": "la pièce est déjà sèche.",
         "why_cold": "plus longtemps refroidirait trop la pièce.",
+        "why_cold_for": "plus longtemps refroidirait trop {room}.",
         "enough": "L'air est de nouveau frais. Vous pouvez fermer {the_window}.",
         "enough_co2": "Le CO2 est descendu à {co2} ppm. Vous pouvez fermer {the_window}.",
         "enough_time": "La durée d'aération prévue est écoulée. Vous pouvez fermer {the_window}.",
@@ -218,10 +222,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} dans {via}",
         "keep_door": "laissez la porte ouverte",
         "keep_doors": "laissez les portes ouvertes",
-        "also_one": "Laissez aussi la porte de {rooms} ouverte, pour l'aérer en même temps.",
-        "also_many": "Laissez aussi les portes de {rooms} ouvertes, pour les aérer en même temps.",
-        "also_cool_one": "Laissez aussi la porte de {rooms} ouverte, pour la rafraîchir en même temps.",
-        "also_cool_many": "Laissez aussi les portes de {rooms} ouvertes, pour les rafraîchir en même temps.",
+        "also_one": "Laissez aussi la porte de {rooms} ouverte, pour aérer aussi cette pièce.",
+        "also_many": "Laissez aussi les portes de {rooms} ouvertes, pour aérer aussi ces pièces.",
+        "also_cool_one": "Laissez aussi la porte de {rooms} ouverte, pour rafraîchir aussi cette pièce.",
+        "also_cool_many": "Laissez aussi les portes de {rooms} ouvertes, pour rafraîchir aussi ces pièces.",
     },
     "es": {
         "recommend_title": "{room}: hora de ventilar",
@@ -246,6 +250,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "why_hot": "fuera hace más calor.",
         "why_dry": "la habitación ya está seca.",
         "why_cold": "más tiempo enfriaría demasiado la habitación.",
+        "why_cold_for": "más tiempo enfriaría demasiado {room}.",
         "enough": "El aire vuelve a estar fresco. Puedes cerrar {the_window}.",
         "enough_co2": "El CO2 ha bajado a {co2} ppm. Puedes cerrar {the_window}.",
         "enough_time": "El tiempo de ventilación previsto ha terminado. Puedes cerrar {the_window}.",
@@ -272,10 +277,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "in_room": "{what} en {via}",
         "keep_door": "deja la puerta abierta",
         "keep_doors": "deja las puertas abiertas",
-        "also_one": "Deja también abierta la puerta de {rooms} para ventilarla a la vez.",
-        "also_many": "Deja también abiertas las puertas de {rooms} para ventilarlas a la vez.",
-        "also_cool_one": "Deja también abierta la puerta de {rooms} para refrescarla a la vez.",
-        "also_cool_many": "Deja también abiertas las puertas de {rooms} para refrescarlas a la vez.",
+        "also_one": "Deja también abierta la puerta de {rooms} para ventilar también esa habitación.",
+        "also_many": "Deja también abiertas las puertas de {rooms} para ventilar también esas habitaciones.",
+        "also_cool_one": "Deja también abierta la puerta de {rooms} para refrescar también esa habitación.",
+        "also_cool_many": "Deja también abiertas las puertas de {rooms} para refrescar también esas habitaciones.",
     },
 }
 
@@ -443,8 +448,16 @@ def build_message(
         if round(minutes) == 1
         else text["duration_many"].format(minutes=_number(minutes))
     )
-    if room.get("state") == "air_briefly" and not room.get("raised"):
-        if room.get("limited_by") == "dry_air":
+    # Kept short for the warmth of a room at a shared window, this one or another.
+    cut_for = room.get("cut_for")
+    if cut_for or (room.get("state") == "air_briefly" and not room.get("raised")):
+        if cut_for:
+            short = (
+                text["why_cold"]
+                if cut_for == room.get("room_name")
+                else text["why_cold_for"].format(room=cut_for)
+            )
+        elif room.get("limited_by") == "dry_air":
             short = text["why_dry"]
         elif room.get("limited_by") == "temperature":
             short = text["why_cold"]

@@ -186,7 +186,8 @@ room itself, and as entities of the room.
   advice to air for it, follow the average of the last day: one hot shower
   does not raise it. In the first day the risk waits for six hours of
   readings and then says how many hours it is based on; time without readings
-  does not count. A room that is dry again is not asked to air for a risk of
+  does not count, and readings from more than a day ago drop out, so after a
+  day without readings the risk starts again. A room that is dry again is not asked to air for a risk of
   earlier that day; when the risk is still high while the room is dry, the
   card says where it comes from. Tap the mould risk on a card to read what it
   means and what lowers it. Tell it how well your home is insulated.
@@ -300,19 +301,31 @@ the messages, and the settings say so. Quiet hours keep the night silent: an
 when they end, if it still applies. Only when the window was opened less than
 an hour ago it comes right away, so a window you just opened is not forgotten.
 A room does not ask again within the time you set, and a room without a way
-to air it gets no message to open a window. Rooms aired through the same
-window send one message: when every room that a room without a window is
-aired through asks for air itself, that room stays silent and their message
-asks you to keep the door to it open too (**Aired** on it counts for those
-rooms as well), for as long as the room that needs it longest. When the time
-of the room with the window is kept short to keep the warmth in, or by the
-longest airing, the message keeps that time, because the window closes then
-for that room's sake; while you heat, it is at most twice that room's own
-time, or 10 minutes when that is longer. A room behind it that needs cooling
-makes the message say to keep the window open while it is cooler outside. A
-message counts as sent once a phone has it. A phone that did not accept it is
-tried again on the next two updates, as long as the message still applies;
-the phones that got it are not sent it twice.
+to air it gets no message to open a window. A message counts as sent once a
+phone has it. A phone that did not accept it is tried again on the next two
+updates, as long as the message still applies; the phones that got it are not
+sent it twice.
+
+Rooms aired through the same window get one request:
+
+- **One message.** When every room that a room without a window is aired
+  through asks for air itself, that room stays silent and their message asks
+  you to keep the door to it open too. A room without a window that asks on
+  its own names the window it needs.
+- **One time.** The time is that of the room that needs it longest, but no
+  longer than any room at that window may be aired. While you heat, the room
+  that would cool down too far first sets the end, and the message names it
+  ("longer would cool Bedroom too far"); otherwise the longest airing does. A
+  room that needs cooling makes it open-ended: keep the window open while it
+  is cooler outside.
+- **The same everywhere.** The cards, Live Home, the entities and the airing
+  that starts when you open the window follow that time, so the window does
+  not close earlier than the message said. The card of the room with the
+  window asks to keep the door to the other rooms open too, and a room whose
+  time another room keeps short says which room.
+- **For all of them.** **Aired** and **Pause 1 hour** on the message, and
+  **Mark as aired** and **Pause reminders** on the card of any room it asks
+  for, count for every room it asks for.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -329,7 +342,10 @@ the clock ended an airing because its sensor stopped reporting or the outdoor
 humidity was unknown, **Cool enough** after airing to cool down, **Air when
 cooler outside** for the hint without an outdoor temperature, and **Wait
 before airing** for a room without a window while a room it is aired through
-warms up (its `warm_up_rooms` attribute names them).
+warms up (its `warm_up_rooms` attribute names them). When the room shares a
+window with other rooms, the `shared_minutes` attribute of **Air advice** and
+**Recommended airing time** holds the time of their one request; the state of
+**Recommended airing time** stays the room's own time.
 These are off at first and you can turn them on in the entity settings:
 **Airing need**, **Recommended airing time**, **Humidity at the wall**,
 **Absolute humidity**, **Dew point**, **Airing time today**, **Airings
@@ -341,14 +357,16 @@ the action fails when that leaves nothing), `smarthomeshop.pause_air_advice`
 pauses the advice of the rooms you name or of every room, and
 `smarthomeshop.reset_air_learning` makes the rooms you name, or every room,
 start learning again. Resetting is for administrators and automations. All
-three fail when the devices or rooms you name have no air advice.
+three leave out the rooms without air advice (switched off for the home or
+for that room), and fail when that leaves nothing.
 
 For your own automations the event `smarthomeshop_air_advice` fires with a
 `type` of `airing_recommended`, `airing_started`, `aired_enough`,
 `close_window` or `airing_finished`, together with the `room_id` and
 `room_name`, and the `state`, `reason` and `minutes` the room shows after the
-change, also for an airing you mark or end by hand. `minutes` is always the
-advised time. `airing_started` and `airing_finished` tell the `source`
+change, also for an airing you mark or end by hand. `minutes` is the room's
+own advised time; `shared_minutes` is the time of the one request when the
+room shares a window with other rooms, and empty otherwise. `airing_started` and `airing_finished` tell the `source`
 (`window`, `detected` or `manual`); `close_window` tells the `close_reason`
 (`cooled`, `limit`, `long`, `heat` or `humid`); `airing_finished` also tells
 how long the window was open in `aired_minutes`, whether the airing `counted`

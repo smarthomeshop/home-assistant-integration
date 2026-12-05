@@ -201,17 +201,17 @@
         "name": "Consejo de ventilación",
         "state": {
           "ok": "El aire está bien",
-          "air": "Ventilar ahora",
-          "air_briefly": "Ventilar brevemente",
-          "wait": "Esperar para ventilar",
-          "keep_closed": "Mantener las ventanas cerradas",
+          "air": "Ventila ahora",
+          "air_briefly": "Ventila brevemente",
+          "wait": "Espera para ventilar",
+          "keep_closed": "Mantén las ventanas cerradas",
           "airing": "Ventilando",
           "aired_enough": "Ya está ventilado",
           "airing_time_over": "Tiempo de ventilación cumplido",
-          "close_window": "Cerrar la ventana",
+          "close_window": "Cierra la ventana",
           "warming_up": "Calentándose tras ventilar",
           "cool_enough": "Ya está fresco",
-          "air_when_cooler": "Ventilar cuando haga más fresco fuera"
+          "air_when_cooler": "Ventila cuando haga más fresco fuera"
         }
       },
       "air_need": {
@@ -233,7 +233,7 @@
         "name": "Riesgo de moho",
         "state": {
           "low": "Bajo",
-          "raised": "Elevado",
+          "raised": "Moderado",
           "high": "Alto"
         }
       },

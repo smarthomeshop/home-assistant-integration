@@ -224,11 +224,16 @@ def step_room(
     opening: Opening | None = None,
     slowdown: float = 1.0,
     wait_until: datetime | None = None,
+    plan: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
     `wait_until` is for a room aired through other rooms: their windows are
     not opened again before then, because those rooms warm up after airing.
+
+    `plan` is the one airing asked for the rooms at a shared window: an
+    airing that starts follows its time and what kept it short, so the
+    window closes when the message said, for every room at it.
 
     Returns the new state to keep, the advice to show and a list of events:
     `airing_recommended`, `airing_started`, `aired_enough`, `close_window`
@@ -403,13 +408,17 @@ def step_room(
                 # cooling request stays a cooling airing.
                 was_recommended=state["recommended_since"] is not None,
             )
+        planned, limited_by = basis.minutes, basis.limited_by
+        if plan and plan.get("minutes") is not None and basis.minutes is not None:
+            # Asked together with the other rooms at this window: one time.
+            planned, limited_by = plan["minutes"], plan.get("limited_by")
         session = {
             "started": started.isoformat(),
             "source": source,
-            "planned_minutes": basis.minutes,
+            "planned_minutes": planned,
             "reason": basis.reason,
             "targets": dict(basis.targets),
-            "limited_by": basis.limited_by,
+            "limited_by": limited_by,
             "start": {
                 "co2": first.get("co2"),
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
@@ -782,7 +791,10 @@ def _day_humidity(
     average covers only the hours there are, each counting the same. A gap
     without readings, such as a restart or a sensor that went quiet, counts
     for no more than a short while: the reading after it does not stand for
-    the whole gap, and the hours only grow with time that was measured.
+    the whole gap, and the hours only grow with time that was measured. Readings
+    from before the past day no longer count: after a long gap only the part
+    of the record that still lies within the past day stays, and after a gap
+    of a day the average starts again.
     """
     record = state.get("day_humidity")
     record = record if isinstance(record, dict) else {}
@@ -799,9 +811,15 @@ def _day_humidity(
             else DAY_HUMIDITY_MINUTES
         )
     observed = float(observed)
+    # The whole record lies before the past day.
+    expired = False
+    if previous is not None:
+        gap = max(0.0, (now - previous).total_seconds() / 60)
+        expired = gap >= DAY_HUMIDITY_MINUTES
+        observed = max(0.0, min(observed, DAY_HUMIDITY_MINUTES - gap))
     if absolute is None:
-        return (value, observed / 60) if _is_number(value) else (None, None)
-    if not _is_number(value) or previous is None:
+        return (value, observed / 60) if _is_number(value) and not expired else (None, None)
+    if not _is_number(value) or previous is None or expired:
         value, observed = absolute, 0.0
     else:
         step = min(max(0.0, (now - previous).total_seconds() / 60), DAY_HUMIDITY_GAP_MINUTES)

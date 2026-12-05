@@ -116,11 +116,28 @@ export const airText = language => airCopy[String(language ?? '').split('-')[0].
 
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 
+// Room names as the language joins them: "Kitchen and Hall", "Keuken en Hal".
+export const airList = (names, language) => {
+    if (names.length < 2 || typeof Intl.ListFormat !== 'function') return names.join(', ');
+    try {
+        return new Intl.ListFormat(String(language || 'en'), { type: 'conjunction' }).format(names);
+    } catch {
+        return names.join(', ');
+    }
+};
+
+// The time a room is aired for: the one plan of a window it shares with
+// other rooms, else its own. None to cool down, while it is cooler outside.
+const plannedMinutes = advice => {
+    const shared = advice.shared;
+    return shared && (shared.minutes != null || shared.cooling) ? shared.minutes : advice.minutes;
+};
+
 // The short form of a line, for a room too small on screen to show all of
 // it: always what to do, never only what is going on.
 const shortOf = {
     air: 'airOpen', brief: 'briefOpen', via: 'viaOpen', more: 'keepIt', airing: 'airingNow', airingOpen: 'airingNow', warm: 'airIn', warmOpen: 'airLater',
-    wait: 'airLater', waitUnknown: 'airLater', later: 'airLater', laterVia: 'later', warmVia: 'airLater', warmViaMany: 'airLater', keepClosed: 'keepShut',
+    wait: 'airLater', waitUnknown: 'airLater', later: 'airLater', laterVia: 'later', keepClosed: 'keepShut',
     noWindow: 'doorOpen',
     enoughOwn: 'close', coolOwn: 'close', timeUpOwn: 'close', enoughOwnMany: 'closeMany', coolOwnMany: 'closeMany', timeUpOwnMany: 'closeMany',
     held: 'keepFor', heldTime: 'keepFor', heldCool: 'keepFor', heldHumid: 'keepFor',
@@ -141,19 +158,19 @@ const tinyOf = {
 };
 
 // One colour per state, the same as on the dashboard cards.
-function roomNote(advice, plan, text, now) {
+function roomNote(advice, plan, text, now, list) {
     if (!advice) return null;
     const airing = advice.airing;
     // A room without a window says where to open and close one.
-    const rooms = !plan?.has_window && plan?.via_names?.length ? plan.via_names.join(', ') : '';
+    const rooms = !plan?.has_window && plan?.via_names?.length ? list(plan.via_names) : '';
     // Every window that counts in the advised time is closed again.
     const many = (plan?.route_windows ?? 1) > 1 ? 'Many' : '';
     // A note by the name of its line, with its short form and the action
     // alone, each only when it is shorter than the one before.
-    const note = (key, tone, values = {}) => {
+    const note = (key, tone, values = {}, shortKey = shortOf[key]) => {
         const form = name => name ? fill(text[name], values) : '';
         const result = { text: fill(text[key], values), tone };
-        const short = form(shortOf[key]);
+        const short = form(shortKey);
         if (short && short.length < result.text.length) result.short = short;
         const tiny = form(tinyOf[key]);
         if (tiny && tiny.length < (result.short ?? result.text).length) result.tiny = tiny;
@@ -171,8 +188,8 @@ function roomNote(advice, plan, text, now) {
             // Paused advice stays off the plan as well.
             if (Date.parse(advice.snoozed_until ?? '') > now) return null;
             if (!advice.recommended) return null;
-            // Rooms that share a window say the time of its one message.
-            const minutes = advice.minutes == null ? null : advice.shared_minutes ?? advice.minutes;
+            // Rooms that share a window say the time of its one request.
+            const minutes = plannedMinutes(advice);
             // Kept open longer for a room behind its window: not brief any more.
             const brief = advice.state === 'air_briefly' && minutes === advice.minutes;
             const tone = brief ? 'warn' : 'urgent';
@@ -188,7 +205,7 @@ function roomNote(advice, plan, text, now) {
             // gets, cool, or fresh.
             if (airing?.waiting_for?.length) {
                 const held = airing.unmeasured || airing.timed ? 'heldTime' : airing.humid ? 'heldHumid' : airing.cooling ? 'heldCool' : 'held';
-                return note(held, 'active', { rooms: airing.waiting_for.join(', ') });
+                return note(held, 'active', { rooms: list(airing.waiting_for) });
             }
             if (airing?.extended) return note('more', 'active');
             return airing?.planned_minutes
@@ -216,8 +233,10 @@ function roomNote(advice, plan, text, now) {
             return note(advice.outdoor_humidity_assumed ? 'waitUnknown' : 'wait', 'info');
         case 'warming_up':
             // Aired through rooms that warm up first: it waits for them.
+            // The short form says when, as the room's own warm-up does.
             if (advice.warm_up_via && advice.warm_up_rooms?.length) {
-                return note(advice.warm_up_rooms.length > 1 ? 'warmViaMany' : 'warmVia', 'info', { rooms: advice.warm_up_rooms.join(', ') });
+                const minutes = advice.warm_up_minutes;
+                return note(advice.warm_up_rooms.length > 1 ? 'warmViaMany' : 'warmVia', 'info', { rooms: list(advice.warm_up_rooms), minutes }, minutes ? 'airIn' : 'airLater');
             }
             return advice.warm_up_minutes ? note('warm', 'info', { minutes: advice.warm_up_minutes }) : note('warmOpen', 'info');
         default:
@@ -239,10 +258,11 @@ export function airRoomNotes(overview, language, now = Date.now()) {
     // Old advice is worse than none: an update that failed shows nothing.
     if (!overview?.settings?.enabled || overview.available === false) return {};
     const text = airText(language);
+    const list = names => airList(names, language);
     const notes = {};
     for (const room of overview.rooms ?? []) {
         if (room.settings?.enabled === false) continue;
-        const note = roomNote(room.advice, room.plan, text, now);
+        const note = roomNote(room.advice, room.plan, text, now, list);
         if (note) notes[room.room_id] = note;
     }
     return notes;

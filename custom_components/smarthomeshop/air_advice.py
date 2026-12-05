@@ -147,6 +147,11 @@ class Advice:
     outdoor_humidity_assumed: bool = False
     minutes: int | None = None
     limited_by: str | None = None
+    # The longest this room may be aired now, and why: "maximum" (the
+    # setting) or "temperature" (the warmth it may lose while heating).
+    # Rooms that share a window keep their one airing within it.
+    limit_minutes: int | None = None
+    limit_reason: str | None = None
     time_constant: float | None = None
     absolute_humidity: float | None = None
     outdoor_absolute_humidity: float | None = None
@@ -176,6 +181,8 @@ class Advice:
             "outdoor_humidity_assumed": self.outdoor_humidity_assumed,
             "minutes": self.minutes,
             "limited_by": self.limited_by,
+            "limit_minutes": self.limit_minutes,
+            "limit_reason": self.limit_reason,
             "time_constant": _rounded(self.time_constant, 1),
             "absolute_humidity": _rounded(self.absolute_humidity, 1),
             "outdoor_absolute_humidity": _rounded(self.outdoor_absolute_humidity, 1),
@@ -495,6 +502,19 @@ def _duration(
     if time_constant is None:
         return None, None
     temperature = conditions.temperature
+    outdoor = conditions.outdoor_temperature
+    longest, longest_reason = float(settings.max_minutes), "maximum"
+    if conditions.heating and temperature is not None and outdoor is not None:
+        limit = minutes_until_drop(
+            temperature,
+            outdoor,
+            settings.max_temperature_drop,
+            time_constant * model.thermal_factor,
+        )
+        if limit is not None and limit < longest:
+            longest, longest_reason = limit, "temperature"
+    advice.limit_minutes = max(1, math.floor(longest + 1e-6))
+    advice.limit_reason = longest_reason
     fractions: list[float] = []
     fresh_air_fraction: float | None = None
     targets: dict[str, float] = {}
@@ -560,19 +580,8 @@ def _duration(
         return None, None
 
     limited_by: str | None = None
-    if minutes > settings.max_minutes:
-        minutes, limited_by = settings.max_minutes, "maximum"
-
-    outdoor = conditions.outdoor_temperature
-    if conditions.heating and temperature is not None and outdoor is not None:
-        limit = minutes_until_drop(
-            temperature,
-            outdoor,
-            settings.max_temperature_drop,
-            time_constant * model.thermal_factor,
-        )
-        if limit is not None and minutes > limit:
-            minutes, limited_by = limit, "temperature"
+    if minutes > longest:
+        minutes, limited_by = longest, longest_reason
 
     if (
         conditions.humidity is not None
@@ -767,8 +776,10 @@ def airing_progress(
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
         "timed": timed and enough and not close_reason,
-        # No reading and no planned time can tell when this airing is done.
-        "open_ended": not checks and planned_minutes is None,
+        # No reading and no planned time can tell when this airing is done,
+        # also when the one reading it counted on stopped reporting.
+        "open_ended": planned_minutes is None
+        and (not checks or (unmeasured and len(checks) == 1)),
     }
 
 

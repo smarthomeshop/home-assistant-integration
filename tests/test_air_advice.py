@@ -391,6 +391,12 @@ def test_an_airing_nothing_can_judge_is_open_ended():
     assert airing_progress(4, 8, blank, blank)["open_ended"] is False
     start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=6)
     assert airing_progress(2, None, start, start, time_constant=4)["open_ended"] is False
+    # Cooling on a summer evening, and the temperature sensor goes quiet:
+    # nothing tells any more when the room is cool enough.
+    warm = Conditions(temperature=27, humidity=50, outdoor_temperature=18)
+    quiet = Conditions(humidity=50, outdoor_temperature=18)
+    assert airing_progress(10, None, warm, warm, cooling=True)["open_ended"] is False
+    assert airing_progress(10, None, warm, quiet, cooling=True)["open_ended"] is True
 
 
 def test_an_airing_is_enough_when_its_time_is_up():

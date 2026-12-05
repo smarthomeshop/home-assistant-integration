@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { airNotesSpoken, airRoomNotes as roomNotesWithShort, airText } from '../../src/ha/ha-air.js';
+import { airList, airNotesSpoken, airRoomNotes as roomNotesWithShort, airText } from '../../src/ha/ha-air.js';
 
 // The lines as shown; their short forms are checked on their own.
 const airRoomNotes = (...args) => Object.fromEntries(Object.entries(roomNotesWithShort(...args)).map(([id, { text, tone }]) => [id, { text, tone }]));
@@ -186,10 +186,13 @@ test('after a cut short airing the room says when it can be aired again', () => 
     const waiting = advice({ state: 'warming_up', warm_up_minutes: 9, warm_up_via: true, warm_up_rooms: ['Küche'] });
     const shown = roomNotesWithShort(planned({ bad: waiting }, { bad: { has_window: false, via_names: ['Küche', 'Flur'], route_windows: 1 } }), 'de', NOW);
     assert.equal(shown.bad.text, 'Warten, bis Küche wieder warm ist');
-    assert.equal(shown.bad.short, 'Später lüften');
+    // Short: when to air, as its own warm-up says.
+    assert.equal(shown.bad.short, 'In 9 Min. lüften');
+    const unknown = roomNotesWithShort(planned({ bad: { ...waiting, warm_up_minutes: null } }, { bad: { has_window: false, via_names: ['Küche'], route_windows: 1 } }), 'de', NOW);
+    assert.equal(unknown.bad.short, 'Später lüften');
     // Two rooms take the plural, in every language that has one.
     const both = { ...waiting, warm_up_rooms: ['Küche', 'Flur'] };
-    const plural = { nl: 'Wacht tot Küche, Flur weer warm zijn', de: 'Warten, bis Küche, Flur wieder warm sind', fr: 'Attendez que Küche, Flur se réchauffent', es: 'Espera a que Küche, Flur se calienten' };
+    const plural = { nl: 'Wacht tot Küche en Flur weer warm zijn', de: 'Warten, bis Küche und Flur wieder warm sind', fr: 'Attendez que Küche et Flur se réchauffent', es: 'Espera a que Küche y Flur se calienten' };
     for (const [language, text] of Object.entries(plural)) {
         assert.equal(roomNotesWithShort(planned({ bad: both }, { bad: { has_window: false, via_names: ['Küche', 'Flur'], route_windows: 1 } }), language, NOW).bad.text, text);
     }
@@ -198,8 +201,9 @@ test('after a cut short airing the room says when it can be aired again', () => 
 });
 
 test('rooms that share a window show the time of its one message on the plan', () => {
-    const shared = advice({ state: 'air_briefly', recommended: true, minutes: 2, shared_minutes: 9 });
-    const notes = airRoomNotes(planned({ bed: shared, bath: advice({ state: 'air', recommended: true, minutes: 4, shared_minutes: 9 }) }, {
+    const plan = (minutes, extra = {}) => ({ minutes, limited_by: null, limit_room: null, cut: false, rooms: [], asked: ['bed', 'bath'], cooling: false, ...extra });
+    const shared = advice({ state: 'air_briefly', recommended: true, minutes: 2, shared: plan(9) });
+    const notes = airRoomNotes(planned({ bed: shared, bath: advice({ state: 'air', recommended: true, minutes: 4, shared: plan(9) }) }, {
         bed: { has_window: true, via_names: [] },
         bath: { has_window: false, via_names: ['Bedroom'] },
     }), 'en', NOW);
@@ -207,6 +211,24 @@ test('rooms that share a window show the time of its one message on the plan', (
         bed: { text: 'Air now, 9 min', tone: 'urgent' },
         bath: { text: 'Air via Bedroom, 9 min', tone: 'urgent' },
     });
+    // A room behind it cools down: the window stays open while it is cooler
+    // outside, on both notes, as on the cards and the phone.
+    const cooling = plan(null, { cooling: true });
+    const cool = airRoomNotes(planned({ bed: advice({ state: 'air', recommended: true, minutes: 5, shared: cooling }), bath: advice({ state: 'air', recommended: true, reason: 'cooling', minutes: null, outdoor_temperature: 18, shared: cooling }) }, {
+        bed: { has_window: true, via_names: [] },
+        bath: { has_window: false, via_names: ['Bedroom'] },
+    }), 'en', NOW);
+    assert.equal(cool.bed.text, airText('en').airOpen);
+    assert.equal(cool.bath.text, airText('en').viaOpen.replace('{rooms}', 'Bedroom'));
+    // A plan without a time keeps the room's own time.
+    const own = airRoomNotes(planned({ bed: advice({ state: 'air_briefly', recommended: true, minutes: 2, shared: plan(null) }) }, { bed: { has_window: true, via_names: [] } }), 'en', NOW);
+    assert.equal(own.bed.tone, 'warn');
+});
+
+test('room names on the plan are joined as the language does', () => {
+    assert.equal(airList(['Kitchen', 'Hall'], 'en'), 'Kitchen and Hall');
+    assert.equal(airList(['Keuken', 'Hal', 'Zolder'], 'nl-NL'), 'Keuken, Hal en Zolder');
+    assert.equal(airList(['Bad'], 'de'), 'Bad');
 });
 
 test('closing asks for every window that was opened', () => {
@@ -341,8 +363,8 @@ test('a long line has a short form that keeps what to do', () => {
         held: { has_window: true, via_names: [], route_windows: 1 },
         plain: { has_window: true, via_names: [], route_windows: 1 },
     }), 'fr', NOW);
-    // The rooms stay whole, even though their names are joined with a comma.
-    assert.equal(notes.via.short, 'Aérez par Kitchen, Hall');
+    // The rooms stay whole, joined as the language does.
+    assert.equal(notes.via.short, 'Aérez par Kitchen et Hall');
     // What to do, not only what is going on.
     assert.equal(notes.humid.short, 'Fermez la fenêtre');
     assert.equal(notes.held.short, 'Laissez ouvert pour Bathroom');

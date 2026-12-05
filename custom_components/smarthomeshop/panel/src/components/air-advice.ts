@@ -9,11 +9,13 @@ import {
   airMouldNote,
   airHeadline,
   airLimit,
+  airList,
   airMoment,
   airPaused,
   airReason,
   airReplacedLabel,
   airReplacedPercent,
+  airShared,
   airSnoozed,
   airUrgency,
   HUMIDITY_REQUEST_POINTS,
@@ -247,7 +249,7 @@ export class AirAdviceSection extends LitElement {
     .status.info { background: color-mix(in srgb, #0ea5e9 10%, transparent); }
     .status.info ha-icon { color: #0284c7; }
     .room-name:focus { outline: none; }
-    .room-name:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
+    .room-name:focus-visible, .forget-done:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
     .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
@@ -293,6 +295,7 @@ export class AirAdviceSection extends LitElement {
     .snooze-choices .btn { justify-content: center; padding: 6px 4px; text-align: center; }
     .link { padding: 4px 2px; border: 0; background: transparent; color: var(--shs-primary); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
     .link:hover { text-decoration: underline; }
+    :host([dark]) .link { color: #93a5fb; }
     .error { margin: 0 0 12px; color: var(--error-color, #ef4444); font-size: 12.5px; }
 
     .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, 0.56); }
@@ -377,6 +380,7 @@ export class AirAdviceSection extends LitElement {
       .icon-btn, .dialog-close { width: 40px; height: 40px; flex-basis: 40px; }
       details.room-settings summary { flex-wrap: wrap; }
       details.room-settings summary .muted { flex-basis: 100%; margin-left: 26px; }
+      /* Read out, not shown: the same as .sr-only, at phone width only. */
       .outdoor .wide { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
       .outdoor .narrow { display: inline; }
     }
@@ -412,7 +416,16 @@ export class AirAdviceSection extends LitElement {
   }
 
   private _p(phrase: AirPhrase | null): string {
-    return phrase ? this._t(phrase[0], phrase[1]) : '';
+    if (!phrase) return '';
+    const [source, variables = {}] = phrase;
+    const filled: Record<string, string | number> = {};
+    for (const [key, item] of Object.entries(variables)) filled[key] = Array.isArray(item) ? this._list(item) : item;
+    return this._t(source, filled);
+  }
+
+  /** Room names joined as the language does: "Kitchen and Hall". */
+  private _list(names: string[]): string {
+    return airList(names, this.hass?.language || 'en');
   }
 
   private _number = (value: number, digits: number): string =>
@@ -678,6 +691,16 @@ export class AirAdviceSection extends LitElement {
     this._changedRooms.add(roomId);
     this._dirty = true;
     this._confirmDiscard = false;
+  }
+
+  /**
+   * A room back to a window of its own is no longer aired through another
+   * room: the room chosen for that goes too, or it would still win over the
+   * window from the floor plan once saved.
+   */
+  private _setWindowMode(room: AirRoom, mode: AirRoomSettings['window_mode']): void {
+    const own = mode === 'window' || (mode === 'auto' && room.plan.windows > 0);
+    this._setRoom(room.room_id, own ? { window_mode: mode, via_room_ids: [] } : { window_mode: mode });
   }
 
   private async _save(): Promise<void> {
@@ -957,6 +980,7 @@ export class AirAdviceSection extends LitElement {
       ? airEffect(advice, room.plan)
       : null;
     const limit = this._p(airLimit(advice, overview.settings.max_temperature_drop, this._number));
+    const shared = this._p(airShared(advice, room.plan));
     const mould = advice?.mould_level === 'high' || advice?.mould_level === 'raised' ? advice.mould_level : '';
     const mouldOpen = Boolean(mould) && this._mouldOpen.includes(room.room_id);
     const lastAired = airMoment(advice?.last_aired, this._now);
@@ -964,7 +988,7 @@ export class AirAdviceSection extends LitElement {
       ? airMoment(advice.next_airing, this._now)
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
-    const through = !room.plan.has_window && room.plan.via_names.length ? room.plan.via_names.join(', ') : '';
+    const through = !room.plan.has_window && room.plan.via_names.length ? this._list(room.plan.via_names) : '';
     const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null));
     // No window in the floor plan and no way to one: the advice guesses one.
     const assumed = room.plan.route_source === 'assumed' && !airing;
@@ -980,6 +1004,7 @@ export class AirAdviceSection extends LitElement {
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
           : this._p(airHeadline(advice, room.plan, admin))}</p>
+        ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${assumed ? html`<p class="hint"><ha-icon icon="mdi:floor-plan"></ha-icon><span>${admin
           ? this._t('The floor plan shows no window here, so the advice assumes one. Change this in the settings if the room has none.')
@@ -1407,6 +1432,23 @@ export class AirAdviceSection extends LitElement {
     const contactMode = settings.contact_mode ?? (settings.window_entities.length ? 'chosen' : 'auto');
     const names = new Map(overview.options.contacts.map(contact => [contact.entity_id, contact.name]));
     const areaNames = room.plan.area_contacts.map(entityId => names.get(entityId) || entityId);
+    // The contacts that count for this room as the settings stand now: its
+    // own, and for a room without a window those of the rooms it is aired
+    // through.
+    const counted = (other: AirRoom): string[] => {
+      const chosen = this._rooms[other.room_id] ?? other.settings;
+      const mode = chosen.contact_mode ?? (chosen.window_entities.length ? 'chosen' : 'auto');
+      if (mode === 'none') return [];
+      return mode === 'chosen' ? chosen.window_entities : other.plan.area_contacts;
+    };
+    const ownCount = counted(room).length;
+    // A room ticked under "Aired through" wins over the doors in the plan.
+    const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.via;
+    const viaRooms = windowless
+      ? viaIds.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other))
+      : [];
+    const viaWith = viaRooms.filter(other => counted(other).length);
+    const viaNames = viaWith.flatMap(other => counted(other).map(entityId => names.get(entityId) || entityId));
     const facts = [
       room.plan.area_m2 != null ? `${this._number(room.plan.area_m2, Number.isInteger(room.plan.area_m2) ? 0 : 1)} m\u00b2` : '',
       room.plan.volume_m3 != null ? `${this._number(room.plan.volume_m3, 0)} m\u00b3` : '',
@@ -1429,7 +1471,7 @@ export class AirAdviceSection extends LitElement {
           </div>
           <div class="field">
             <label for="air-window-${id}">${this._t('Window')}</label>
-            <select id="air-window-${id}" aria-describedby="air-window-${id}-help" @change=${(event: Event) => this._setRoom(id, { window_mode: value(event) as AirRoomSettings['window_mode'] })}>
+            <select id="air-window-${id}" aria-describedby="air-window-${id}-help" @change=${(event: Event) => this._setWindowMode(room, value(event) as AirRoomSettings['window_mode'])}>
               <option value="auto" ?selected=${settings.window_mode === 'auto'}>${this._t('From the floor plan')}</option>
               <option value="window" ?selected=${settings.window_mode === 'window'}>${this._t('A window that opens')}</option>
               <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
@@ -1442,7 +1484,7 @@ export class AirAdviceSection extends LitElement {
               <small class="help" id="air-via-${id}-help">${room.plan.route_missing && !settings.via_room_ids.length
                 ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
                 : !settings.via_room_ids.length && room.plan.via_names.length
-                  ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: room.plan.via_names.join(', ') })
+                  ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: this._list(room.plan.via_names) })
                   : this._t('Leave blank to follow the doors in the floor plan.')}</small>
               <div class="checks">
                 ${others.map(other => html`
@@ -1462,16 +1504,18 @@ export class AirAdviceSection extends LitElement {
             <select id="air-contacts-${id}" aria-describedby="air-contacts-${id}-help" @change=${(event: Event) => this._setRoom(id, { contact_mode: value(event) as AirRoomSettings['contact_mode'] })}>
               <option value="auto" ?selected=${contactMode === 'auto'}>${this._t('From the room\'s area')}</option>
               <option value="chosen" ?selected=${contactMode === 'chosen'}>${this._t('Choose contacts')}</option>
-              <option value="none" ?selected=${contactMode === 'none'}>${this._t('No contacts')}</option>
+              <option value="none" ?selected=${contactMode === 'none'}>${this._t(windowless ? 'No own contacts' : 'No contacts')}</option>
             </select>
             <small class="help" id="air-contacts-${id}-help">
               ${contactMode === 'auto' ? html`<span class="line">${areaNames.length
                 ? html`${this._t('Used now')}: <span data-i18n-ignore>${areaNames.join(', ')}</span>`
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
-              ${windowless && room.plan.via_names.length ? html`<span class="line">${this._t('The window contacts of {rooms} count for this room too.', { rooms: room.plan.via_names.join(', ') })}</span>` : nothing}
-              <span class="line">${contactMode === 'chosen' && !contacts.length
-                ? this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')
-                : this._t('Without a contact the airing is recognised from the measurements.')}</span>
+              ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}: <span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}
+              ${contactMode === 'chosen' && !contacts.length
+                ? html`<span class="line">${this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</span>`
+                : !ownCount && !viaNames.length
+                  ? html`<span class="line">${this._t('Without a contact the airing is recognised from the measurements.')}</span>`
+                  : nothing}
             </small>
           </div>
           ${contactMode === 'chosen' && contacts.length ? html`

@@ -8,12 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import State
-from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.smarthomeshop import air_websocket
 from custom_components.smarthomeshop.air_runtime import (
     AIR_ADVICE_COORDINATOR,
     AirAdviceCoordinator,
+    WindowStillOpen,
 )
 from custom_components.smarthomeshop.air_settings import normalise_air_settings
 from custom_components.smarthomeshop.const import DOMAIN
@@ -307,6 +307,22 @@ def test_everyone_at_home_can_mark_a_room_as_aired_or_pause_it(hass):
     ]
 
 
+def test_mark_aired_and_pause_on_a_card_count_for_the_whole_request(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    asked = ["bedroom", "bathroom"]
+    coordinator.data = {
+        "bedroom": {"state": "air", "recommended": True, "shared": {"minutes": 9, "asked": asked}},
+        "bathroom": {"state": "air", "recommended": True, "shared": {"minutes": 9, "asked": asked}},
+    }
+    visitor = _Connection(admin=False)
+    assert _call(air_websocket.ws_mark_aired, hass, visitor, room_id="bathroom").result
+    assert _call(air_websocket.ws_snooze_air, hass, visitor, room_id="bedroom", hours=1.0).result
+    assert coordinator.calls == [
+        ("aired", ["bathroom", "bedroom"]),
+        ("snooze", ["bedroom", "bathroom"], 1.0),
+    ]
+
+
 def test_marking_an_unknown_room_is_an_error(hass):
     connection = _call(air_websocket.ws_mark_aired, hass, _Connection(), room_id="gone")
     assert connection.error == ("not_found", "Room not found")
@@ -383,7 +399,7 @@ def test_mark_aired_says_when_the_window_is_still_open(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
 
     async def still_open(room_ids):
-        raise HomeAssistantError("open")
+        raise WindowStillOpen("open")
 
     coordinator.async_mark_aired = still_open
     connection = _call(air_websocket.ws_mark_aired, hass, _Connection(admin=False), room_id="bedroom")
@@ -395,7 +411,7 @@ def test_ending_an_airing_says_when_the_window_is_still_open(hass):
     coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
 
     async def still_open(room_id, aired):
-        raise HomeAssistantError("open")
+        raise WindowStillOpen("open")
 
     coordinator.async_end_airing = still_open
     connection = _call(air_websocket.ws_end_airing, hass, _Connection(), room_id="bedroom", aired=True)

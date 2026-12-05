@@ -8,7 +8,6 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -23,6 +22,7 @@ from .air_geometry import (
 from .air_runtime import (
     AIR_ADVICE_COORDINATOR,
     AirAdviceCoordinator,
+    WindowStillOpen,
     area_window_entities,
     find_weather_entity,
     mobile_notify_services,
@@ -229,8 +229,9 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
     try:
-        done = await coordinator.async_mark_aired([msg["room_id"]])
-    except HomeAssistantError:
+        # For every room the request asked to air with it.
+        done = await coordinator.async_mark_aired(coordinator.asked_with(msg["room_id"]))
+    except WindowStillOpen:
         # The window is still open: that airing counts by itself once it closes.
         connection.send_error(msg["id"], "window_open", "The window is still open")
         return
@@ -256,7 +257,7 @@ async def ws_end_airing(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         return
     try:
         ended = await coordinator.async_end_airing(msg["room_id"], msg["aired"])
-    except HomeAssistantError:
+    except WindowStillOpen:
         # A window contact reports it open right now: the airing goes on.
         connection.send_error(msg["id"], "window_open", "The window is still open")
         return
@@ -282,7 +283,8 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
-    room_ids = [msg["room_id"]] if msg.get("room_id") else None
+    # A pause is for every room the request asked to air with it.
+    room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
     await coordinator.async_snooze(room_ids, msg["hours"])
     connection.send_result(msg["id"], air_overview(hass, connection.user.is_admin))
 

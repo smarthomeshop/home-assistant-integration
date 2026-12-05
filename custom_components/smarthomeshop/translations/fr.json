@@ -201,17 +201,17 @@
         "name": "Conseil d'aération",
         "state": {
           "ok": "L'air est bon",
-          "air": "Aérer maintenant",
-          "air_briefly": "Aérer brièvement",
-          "wait": "Attendre avant d'aérer",
-          "keep_closed": "Garder les fenêtres fermées",
+          "air": "Aérez maintenant",
+          "air_briefly": "Aérez brièvement",
+          "wait": "Attendez avant d'aérer",
+          "keep_closed": "Gardez les fenêtres fermées",
           "airing": "Aération en cours",
           "aired_enough": "Assez aéré",
           "airing_time_over": "Temps d'aération écoulé",
-          "close_window": "Fermer la fenêtre",
+          "close_window": "Fermez la fenêtre",
           "warming_up": "Se réchauffe après l'aération",
           "cool_enough": "Assez frais",
-          "air_when_cooler": "Aérer quand il fera plus frais dehors"
+          "air_when_cooler": "Aérez quand il fera plus frais dehors"
         }
       },
       "air_need": {

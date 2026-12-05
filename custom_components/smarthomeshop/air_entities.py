@@ -108,7 +108,7 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         attributes=(
             "reason", "effect", "blocked", "limited_by", "minutes", "humidity_after",
             "has_window", "via_names", "co2_estimated", "outdoor_humidity_assumed",
-            "warm_up_minutes", "warm_up_rooms",
+            "warm_up_minutes", "warm_up_rooms", "shared_minutes",
         ),
     ),
     # The values below explain the advice. They are there for automations and
@@ -120,7 +120,7 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
         lambda advice: advice.get("minutes"),
         device_class=SensorDeviceClass.DURATION,
         unit=UnitOfTime.MINUTES,
-        attributes=("limited_by",),
+        attributes=("limited_by", "shared_minutes"),
         enabled=False,
     ),
     AirSensor(
