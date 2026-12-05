@@ -2245,7 +2245,10 @@ var airCopy = {
     airIn: "Over {minutes} min luchten",
     openFor: "Raam openzetten voor {rooms}, {minutes} min",
     openForOpen: "Raam openzetten voor {rooms}",
-    openWindow: "Raam openzetten"
+    openWindow: "Raam openzetten",
+    openForMany: "Ramen openzetten voor {rooms}, {minutes} min",
+    openForOpenMany: "Ramen openzetten voor {rooms}",
+    openWindows: "Ramen openzetten"
   },
   en: {
     humid: "No longer drying, close the window",
@@ -2306,7 +2309,10 @@ var airCopy = {
     airIn: "Air in {minutes} min",
     openFor: "Open the window for {rooms}, {minutes} min",
     openForOpen: "Open the window for {rooms}",
-    openWindow: "Open the window"
+    openWindow: "Open the window",
+    openForMany: "Open the windows for {rooms}, {minutes} min",
+    openForOpenMany: "Open the windows for {rooms}",
+    openWindows: "Open the windows"
   },
   de: {
     humid: "Trocknet nicht mehr, Fenster schließen",
@@ -2367,7 +2373,10 @@ var airCopy = {
     airIn: "In {minutes} Min. lüften",
     openFor: "Fenster öffnen für {rooms}, {minutes} Min.",
     openForOpen: "Fenster öffnen für {rooms}",
-    openWindow: "Fenster öffnen"
+    openWindow: "Fenster öffnen",
+    openForMany: "Fenster öffnen für {rooms}, {minutes} Min.",
+    openForOpenMany: "Fenster öffnen für {rooms}",
+    openWindows: "Fenster öffnen"
   },
   fr: {
     humid: "N'assèche plus, fermez la fenêtre",
@@ -2428,7 +2437,10 @@ var airCopy = {
     airIn: "Aérez dans {minutes} min",
     openFor: "Ouvrez la fenêtre pour {rooms}, {minutes} min",
     openForOpen: "Ouvrez la fenêtre pour {rooms}",
-    openWindow: "Ouvrez la fenêtre"
+    openWindow: "Ouvrez la fenêtre",
+    openForMany: "Ouvrez les fenêtres pour {rooms}, {minutes} min",
+    openForOpenMany: "Ouvrez les fenêtres pour {rooms}",
+    openWindows: "Ouvrez les fenêtres"
   },
   es: {
     humid: "Ya no seca, cierra la ventana",
@@ -2489,7 +2501,10 @@ var airCopy = {
     airIn: "Ventila en {minutes} min",
     openFor: "Abre la ventana para {rooms}, {minutes} min",
     openForOpen: "Abre la ventana para {rooms}",
-    openWindow: "Abre la ventana"
+    openWindow: "Abre la ventana",
+    openForMany: "Abre las ventanas para {rooms}, {minutes} min",
+    openForOpenMany: "Abre las ventanas para {rooms}",
+    openWindows: "Abre las ventanas"
   }
 };
 var airLanguage = (language) => {
@@ -2527,6 +2542,8 @@ var shortOf = {
   noWindow: "doorOpen",
   openFor: "openForOpen",
   openForOpen: "openWindow",
+  openForMany: "openForOpenMany",
+  openForOpenMany: "openWindows",
   enoughOwn: "close",
   coolOwn: "close",
   timeUpOwn: "close",
@@ -2552,6 +2569,7 @@ var shortOf = {
 };
 var tinyOf = {
   openFor: "openWindow",
+  openForMany: "openWindows",
   via: "airOpen",
   viaOpen: "airOpen",
   laterVia: "airLater",
@@ -2588,10 +2606,12 @@ function roomNote(advice, plan, text, now, list2) {
   };
   const closeNote = (own, through, tone) => rooms ? note(through + many, tone, { rooms }) : note(own, tone);
   const shared = advice.shared;
-  if (plan?.has_window && !airing && ["ok", "unknown", "keep_closed", "wait"].includes(advice.state) && shared?.rooms?.length && shared.asked?.length) {
+  const pausedAlone = ["air", "air_briefly"].includes(advice.state) && Boolean(advice.snoozed_until) && !advice.recommended;
+  if (plan?.has_window && !airing && (["ok", "unknown", "keep_closed", "wait"].includes(advice.state) || pausedAlone) && shared?.rooms?.length && shared.asked?.length) {
     const names = list2(shared.rooms);
-    return shared.minutes == null ? note("openForOpen", "urgent", { rooms: names }) : note("openFor", "urgent", { rooms: names, minutes: shared.minutes });
+    return shared.minutes == null ? note(`openForOpen${many}`, "urgent", { rooms: names }) : note(`openFor${many}`, "urgent", { rooms: names, minutes: shared.minutes });
   }
+  if (["keep_closed", "wait"].includes(advice.state) && advice.paused_request && Date.parse(advice.snoozed_until ?? "") > now) return null;
   switch (advice.state) {
     case "air":
     case "air_briefly": {

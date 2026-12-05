@@ -118,6 +118,7 @@ def _coordinator(rooms=("bathroom", "bedroom")):
         return call
 
     coordinator.async_mark_aired = answer("aired", rooms)
+    coordinator.has_advice = lambda room_id: room_id in rooms
 
     async def end_airing(room_id, aired):
         coordinator.calls.append(("end", room_id, aired))
@@ -333,6 +334,21 @@ def test_marking_an_unknown_room_is_an_error(hass):
 def test_a_pause_that_reaches_no_room_says_so(hass):
     connection = _call(air_websocket.ws_snooze_air, hass, _Connection(), room_id="gone", hours=1.0)
     assert connection.error == ("not_found", "No room with air advice to pause")
+
+
+def test_a_card_of_a_room_whose_advice_was_turned_off_acts_for_no_other_room(hass):
+    coordinator = hass.data[DOMAIN][AIR_ADVICE_COORDINATOR]
+    until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    # The attic was paused with the bedroom, then its advice was turned off.
+    coordinator._runtime = {
+        "attic": {"snoozed_until": until, "paused_with": ["bedroom"]},
+        "bedroom": {"snoozed_until": until, "paused_with": ["attic"]},
+    }
+    connection = _call(air_websocket.ws_mark_aired, hass, _Connection(), room_id="attic")
+    assert connection.error == ("not_found", "Room not found")
+    connection = _call(air_websocket.ws_snooze_air, hass, _Connection(), room_id="attic", hours=0.0)
+    assert connection.error == ("not_found", "No room with air advice to pause")
+    assert coordinator.calls == []
 
 
 def test_forgetting_a_room_without_air_advice_says_so(hass):

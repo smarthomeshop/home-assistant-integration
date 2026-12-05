@@ -642,6 +642,7 @@ def airing_progress(
     outdoor_absolute: float | None = None,
     cooling: bool = False,
     brief: str | None = None,
+    co2_measured: bool = False,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -666,6 +667,9 @@ def airing_progress(
     An airing advised briefly (`brief`: "humid", "hot" or "dry", why it was
     kept short) ends at its planned time, also when the air is not fresh yet:
     longer would make the room more humid, warmer or too dry.
+
+    `co2_measured`: the CO2 target was judged by a reading during this
+    airing, also when the sensor missed its start.
     """
     settings = settings or AirSettings()
     targets = targets or {}
@@ -707,8 +711,8 @@ def airing_progress(
         reached = now.co2 <= co2_target + 50
         checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
         sensed = True
-    elif targets.get("co2") is not None and start.co2 is not None:
-        # The sensor measured the start and went quiet since.
+    elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
+        # The sensor measured the start or the airing, and went quiet since.
         unmeasured = True
     elif targets.get("co2") is not None:
         # Never measured, only estimated from presence: the time decides, as

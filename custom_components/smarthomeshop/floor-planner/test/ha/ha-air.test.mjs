@@ -461,6 +461,24 @@ test('the room whose window a request needs says to open it for the rooms behind
     const alone = overview({ guest: advice({ shared, snoozed_until: '2026-01-10T13:00:00Z' }) });
     for (const room of alone.rooms) room.plan = { has_window: true, via_names: [] };
     assert.equal(roomNotesWithShort(alone, 'en', NOW).guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
+    // Also when it would ask itself but was paused on its own.
+    const asking = overview({ guest: advice({ state: 'air', recommended: false, minutes: 6, shared, snoozed_until: '2026-01-10T13:00:00Z' }) });
+    for (const room of asking.rooms) room.plan = { has_window: true, via_names: [] };
+    assert.equal(roomNotesWithShort(asking, 'en', NOW).guest.text, 'Open the window for Bijkeuken and Gastentoilet, 9 min');
+    // More than one window at that room: the windows, in every language.
+    const many = overview({ guest: advice({ shared }) });
+    for (const room of many.rooms) room.plan = { has_window: true, via_names: [], route_windows: 2 };
+    const manyNotes = roomNotesWithShort(many, 'en', NOW);
+    assert.equal(manyNotes.guest.text, 'Open the windows for Bijkeuken and Gastentoilet, 9 min');
+    assert.equal(manyNotes.guest.tiny, 'Open the windows');
+    assert.equal(roomNotesWithShort(many, 'nl', NOW).guest.text, 'Ramen openzetten voor Bijkeuken en Gastentoilet, 9 min');
+    assert.equal(roomNotesWithShort(many, 'fr', NOW).guest.text, 'Ouvrez les fenêtres pour Bijkeuken et Gastentoilet, 9 min');
+    assert.equal(roomNotesWithShort(many, 'es', NOW).guest.text, 'Abre las ventanas para Bijkeuken y Gastentoilet, 9 min');
+    // Paused together with that request, while it would keep closed itself:
+    // off the plan, as its card says Paused.
+    const held = overview({ guest: advice({ state: 'keep_closed', paused_request: true, snoozed_until: '2026-01-10T13:00:00Z' }) });
+    for (const room of held.rooms) room.plan = { has_window: true, via_names: [] };
+    assert.equal(roomNotesWithShort(held, 'en', NOW).guest, undefined);
     // Closing at the end of a brief airing is routine.
     const brief = airRoomNotes(overview({ a: advice({ state: 'close_window', close_reason: 'brief', airing: { elapsed_minutes: 7, planned_minutes: 6 } }) }), 'en', NOW);
     assert.deepEqual(brief, { a: { text: 'Time to close', tone: 'warn' } });

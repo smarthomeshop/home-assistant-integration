@@ -864,6 +864,48 @@ def test_a_co2_sensor_that_missed_the_start_still_judges_the_airing():
     assert room.result["state"] == "aired_enough"
 
 
+def test_co2_that_rises_during_an_airing_judges_it_too():
+    # Aired for the humidity at 600 ppm, then people come in and the CO2
+    # rises: the dry air alone does not make it aired enough.
+    room = Room(co2=600.0, humidity=75.0, occupied=None)
+    room.step()
+    room.step(window_open=True)
+    assert room.state["session"]["targets"].get("co2") is None
+    planned = room.result["airing"]["planned_minutes"]
+    for _ in range(math.ceil(planned) + 2):
+        room.step(co2=1450.0, humidity=55.0)
+    assert room.state["session"]["targets"]["co2"] is not None
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["extended"] is True
+    room.step(co2=650.0, humidity=55.0)
+    assert room.result["state"] == "aired_enough"
+
+    # Low all the time: the humidity decides, as before.
+    room = Room(co2=600.0, humidity=75.0, occupied=None)
+    room.step()
+    room.step(window_open=True)
+    for _ in range(math.ceil(planned) + 2):
+        room.step(co2=620.0, humidity=55.0)
+    assert room.state["session"]["targets"].get("co2") is None
+    assert room.result["state"] == "aired_enough"
+
+
+def test_a_co2_sensor_that_came_back_and_went_quiet_does_not_call_the_air_fresh():
+    room = Room(co2=1500.0, humidity=75.0, occupied=None)
+    room.step()
+    room.step(11, co2=None)
+    room.step(window_open=True)
+    room.step(co2=1450.0, humidity=55.0)
+    assert room.state["session"]["co2_measured"] is True
+    planned = room.result["airing"]["planned_minutes"]
+    # Quiet again, for longer than a reading is held, and past the planned time.
+    room.step(11, co2=None, humidity=55.0)
+    for _ in range(math.ceil(planned)):
+        room.step(co2=None, humidity=55.0)
+    assert room.result["state"] in ("aired_enough", "close_window")
+    assert room.result["airing"]["unmeasured"] is True
+
+
 def test_a_held_co2_reading_at_the_start_is_not_learned_from():
     def finished(held: bool) -> dict:
         room = Room(co2=1500.0, occupied=True)

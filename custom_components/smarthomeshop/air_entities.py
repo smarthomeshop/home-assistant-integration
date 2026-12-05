@@ -114,6 +114,9 @@ class AirSensor:
     enabled: bool = True
     # Kept while the room has no measurements, like the time it was last aired.
     lasting: bool = False
+    # Also known while the room has no measurements of its own: the window a
+    # request needs here, or an airing that follows the time of its request.
+    shared: bool = False
 
 
 AIR_SENSORS: tuple[AirSensor, ...] = (
@@ -128,6 +131,7 @@ AIR_SENSORS: tuple[AirSensor, ...] = (
             "has_window", "via_names", "co2_estimated", "outdoor_humidity_assumed",
             "warm_up_minutes", "warm_up_rooms", "shared_minutes",
         ),
+        shared=True,
     ),
     # The values below explain the advice. They are there for automations and
     # graphs, so they start switched off to keep the room device tidy.
@@ -281,6 +285,18 @@ class SmartHomeShopAirSensor(_AirEntity, SensorEntity):
         self._attr_entity_registry_enabled_default = description.enabled
         if description.diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def available(self) -> bool:
+        if super().available:
+            return True
+        advice = self._advice
+        return bool(
+            self._description.shared
+            and self.coordinator.last_update_success
+            and advice
+            and (window_needed(advice) or advice.get("airing"))
+        )
 
     @property
     def native_value(self) -> Any:
@@ -448,6 +464,10 @@ def setup_air_entities(
             if key[0] in rooms:
                 continue
             entity = known.pop(key)
+            if entity.hass is None:
+                # Never added (switched off in its entity settings): nothing
+                # to remove here; for a deleted room its entry goes below.
+                continue
             if key[0] in existing:
                 # The advice is off for this room or the home: the entity goes,
                 # its registry entry stays (shown as unavailable).

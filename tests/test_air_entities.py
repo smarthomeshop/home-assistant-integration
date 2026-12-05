@@ -9,6 +9,7 @@ from custom_components.smarthomeshop import air_entities
 from custom_components.smarthomeshop.air_entities import (
     ADVICE_OPTIONS,
     AIR_SENSORS,
+    SmartHomeShopAirSensor,
     SmartHomeShopMarkAiredButton,
 )
 from custom_components.smarthomeshop.const import DOMAIN
@@ -73,6 +74,36 @@ def test_a_window_room_that_a_request_needs_says_window_needed():
     assert _advice_value({"state": "ok", "has_window": True, "shared": {**shared, "asked": []}}) == "ok"
 
 
+def test_the_advice_of_a_window_room_without_readings_is_available():
+    shared = {"rooms": ["Bathroom"], "asked": ["bathroom"], "minutes": 9}
+    advice = {"state": "unknown", "available": False, "has_window": True, "shared": shared, "airing": None}
+    coordinator = SimpleNamespace(data={"bedroom": advice}, last_update_success=True)
+
+    def sensor(key):
+        entity = object.__new__(SmartHomeShopAirSensor)
+        entity.coordinator = coordinator
+        entity._room_id = "bedroom"
+        entity._description = next(item for item in AIR_SENSORS if item.key == key)
+        entity._lasting = entity._description.lasting
+        return entity
+
+    # The only sensor is in the bathroom: the bedroom's advice is still known.
+    assert sensor("air_advice").available is True
+    assert sensor("air_advice").native_value == "window_needed"
+    # Its measurements are not.
+    assert sensor("air_dew_point").available is False
+    # An airing that follows the time of its request is known too.
+    advice["shared"] = {**shared, "asked": []}
+    advice["airing"] = {"started": "2026-01-10T12:00:00+00:00"}
+    assert sensor("air_advice").available is True
+    # Nothing asked and no airing: nothing to say without readings.
+    advice["airing"] = None
+    assert sensor("air_advice").available is False
+    coordinator.last_update_success = False
+    advice["shared"] = shared
+    assert sensor("air_advice").available is False
+
+
 def test_a_room_that_waits_for_another_room_says_wait_and_which_room():
     waiting = {"state": "warming_up", "warm_up_via": True, "warm_up_rooms": ["Bedroom"], "warm_up_minutes": 11}
     assert _advice_value(waiting) == "wait"
@@ -116,6 +147,7 @@ def test_switching_the_advice_off_keeps_the_entities_in_the_registry(monkeypatch
     class Button:
         def __init__(self, room):
             self.unique_id = f"{DOMAIN}_room_{room['id']}_air_mark_aired"
+            self.hass = hass
 
         def update_room(self, room):
             pass
@@ -173,5 +205,15 @@ def test_switching_the_advice_off_keeps_the_entities_in_the_registry(monkeypatch
     rooms.pop()
     syncs[0]()
     assert removed[-1] == (f"{DOMAIN}_room_bedroom_air_mark_aired", True)
+
+    # An entity that was never added (switched off in its entity settings)
+    # has nothing to remove when the advice goes off.
+    rooms.append({"id": "attic", "name": "Attic"})
+    syncs[0]()
+    added[-1].hass = None
+    count = len(removed)
+    settings["rooms"] = {"attic": {"enabled": False}}
+    syncs[0]()
+    assert len(removed) == count
     assert cleared[-1] == f"{DOMAIN}_room_bedroom_air_mark_aired"
     assert devices[-1] == "bedroom"

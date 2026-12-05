@@ -317,8 +317,8 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     many: ['Close the windows now so the room stays warm. Air again a little later.', 'Close the windows in {rooms} now so the room stays warm. Air again a little later.'],
   },
   maximum: {
-    one: ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in.', 'This airing has reached the maximum of {minutes} minutes. Close the window in {rooms} now to keep the warmth in.'],
-    many: ['This airing has reached the maximum of {minutes} minutes. Close the windows now to keep the warmth in.', 'This airing has reached the maximum of {minutes} minutes. Close the windows in {rooms} now to keep the warmth in.'],
+    one: ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in. Air again a little later.', 'This airing has reached the maximum of {minutes} minutes. Close the window in {rooms} now to keep the warmth in. Air again a little later.'],
+    many: ['This airing has reached the maximum of {minutes} minutes. Close the windows now to keep the warmth in. Air again a little later.', 'This airing has reached the maximum of {minutes} minutes. Close the windows in {rooms} now to keep the warmth in. Air again a little later.'],
   },
   brief: {
     one: ['The planned time is over. Close the window now.', 'The planned time is over. Close the window in {rooms} now.'],
@@ -590,8 +590,13 @@ const NOT_ASKING = ['ok', 'unknown', 'keep_closed', 'wait'];
  * needs its window for the rooms aired through it.
  */
 const windowAsked = (advice: AirAdvice | null, route: AirRoute | null): boolean =>
-  Boolean(advice && route?.has_window && !advice.airing && NOT_ASKING.includes(advice.state)
+  Boolean(advice && route?.has_window && !advice.airing
+    && (NOT_ASKING.includes(advice.state) || pausedAlone(advice))
     && advice.shared?.rooms?.length && advice.shared.asked?.length);
+
+/** It would ask itself, but its own reminders are paused: it does not ask in a request. */
+const pausedAlone = (advice: AirAdvice): boolean =>
+  ADVISING.includes(advice.state) && Boolean(advice.snoozed_until) && !advice.recommended;
 
 /**
  * Its window is needed now. Only rooms that are not paused ask in a request,
@@ -621,6 +626,10 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
   switch (advice.state) {
     case 'ok':
       return ['The air in this room itself is fine.'];
+    case 'air':
+    case 'air_briefly':
+      // Paused on its own: the request of the rooms behind it is on.
+      return ['This room needs fresh air too; only its own reminders are paused.'];
     case 'keep_closed':
       // Why, as its own headline would say: warmer outside, or cooler but
       // not by enough to help.

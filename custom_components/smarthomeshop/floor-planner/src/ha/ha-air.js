@@ -26,6 +26,7 @@ const airCopy = {
         timeUpOwn: 'Luchttijd is om, raam dichtdoen', timeUpOwnMany: 'Luchttijd is om, ramen dichtdoen', airLater: 'Later luchten', keepShut: 'Dicht laten', warmVia: 'Wacht tot {rooms} weer warm is', warmViaMany: 'Wacht tot {rooms} weer warm zijn',
         doorOpen: 'Deur open laten', airIn: 'Over {minutes} min luchten',
         openFor: 'Raam openzetten voor {rooms}, {minutes} min', openForOpen: 'Raam openzetten voor {rooms}', openWindow: 'Raam openzetten',
+        openForMany: 'Ramen openzetten voor {rooms}, {minutes} min', openForOpenMany: 'Ramen openzetten voor {rooms}', openWindows: 'Ramen openzetten',
     },
     en: {
         humid: 'No longer drying, close the window', humidMany: 'No longer drying, close the windows', humidVia: 'No longer drying, close the window in {rooms}', humidViaMany: 'No longer drying, close the windows in {rooms}',
@@ -48,6 +49,7 @@ const airCopy = {
         timeUpOwn: 'Airing time is over, close the window', timeUpOwnMany: 'Airing time is over, close the windows', airLater: 'Air later', keepShut: 'Keep closed', warmVia: 'Wait for {rooms} to warm up', warmViaMany: 'Wait for {rooms} to warm up',
         doorOpen: 'Leave the door open', airIn: 'Air in {minutes} min',
         openFor: 'Open the window for {rooms}, {minutes} min', openForOpen: 'Open the window for {rooms}', openWindow: 'Open the window',
+        openForMany: 'Open the windows for {rooms}, {minutes} min', openForOpenMany: 'Open the windows for {rooms}', openWindows: 'Open the windows',
     },
     de: {
         humid: 'Trocknet nicht mehr, Fenster schließen', humidMany: 'Trocknet nicht mehr, Fenster schließen', humidVia: 'Trocknet nicht mehr, Fenster in {rooms} schließen', humidViaMany: 'Trocknet nicht mehr, Fenster in {rooms} schließen',
@@ -70,6 +72,7 @@ const airCopy = {
         timeUpOwn: 'Lüftungszeit ist um, Fenster schließen', timeUpOwnMany: 'Lüftungszeit ist um, Fenster schließen', airLater: 'Später lüften', keepShut: 'Geschlossen lassen', warmVia: 'Warten, bis {rooms} wieder warm ist', warmViaMany: 'Warten, bis {rooms} wieder warm sind',
         doorOpen: 'Tür offen lassen', airIn: 'In {minutes} Min. lüften',
         openFor: 'Fenster öffnen für {rooms}, {minutes} Min.', openForOpen: 'Fenster öffnen für {rooms}', openWindow: 'Fenster öffnen',
+        openForMany: 'Fenster öffnen für {rooms}, {minutes} Min.', openForOpenMany: 'Fenster öffnen für {rooms}', openWindows: 'Fenster öffnen',
     },
     fr: {
         humid: "N'assèche plus, fermez la fenêtre", humidMany: "N'assèche plus, fermez les fenêtres", humidVia: "N'assèche plus, fermez la fenêtre dans {rooms}", humidViaMany: "N'assèche plus, fermez les fenêtres dans {rooms}",
@@ -92,6 +95,7 @@ const airCopy = {
         timeUpOwn: "Temps d'aération écoulé, fermez la fenêtre", timeUpOwnMany: "Temps d'aération écoulé, fermez les fenêtres", airLater: 'Aérez plus tard', keepShut: "N'ouvrez pas", warmVia: 'Attendez que {rooms} se réchauffe', warmViaMany: 'Attendez que {rooms} se réchauffent',
         doorOpen: 'Laissez la porte ouverte', airIn: 'Aérez dans {minutes} min',
         openFor: 'Ouvrez la fenêtre pour {rooms}, {minutes} min', openForOpen: 'Ouvrez la fenêtre pour {rooms}', openWindow: 'Ouvrez la fenêtre',
+        openForMany: 'Ouvrez les fenêtres pour {rooms}, {minutes} min', openForOpenMany: 'Ouvrez les fenêtres pour {rooms}', openWindows: 'Ouvrez les fenêtres',
     },
     es: {
         humid: 'Ya no seca, cierra la ventana', humidMany: 'Ya no seca, cierra las ventanas', humidVia: 'Ya no seca, cierra la ventana en {rooms}', humidViaMany: 'Ya no seca, cierra las ventanas en {rooms}',
@@ -114,6 +118,7 @@ const airCopy = {
         timeUpOwn: 'Tiempo de ventilación cumplido, cierra la ventana', timeUpOwnMany: 'Tiempo de ventilación cumplido, cierra las ventanas', airLater: 'Ventila más tarde', keepShut: 'No abras', warmVia: 'Espera a que {rooms} se caliente', warmViaMany: 'Espera a que {rooms} se calienten',
         doorOpen: 'Deja la puerta abierta', airIn: 'Ventila en {minutes} min',
         openFor: 'Abre la ventana para {rooms}, {minutes} min', openForOpen: 'Abre la ventana para {rooms}', openWindow: 'Abre la ventana',
+        openForMany: 'Abre las ventanas para {rooms}, {minutes} min', openForOpenMany: 'Abre las ventanas para {rooms}', openWindows: 'Abre las ventanas',
     },
 };
 
@@ -150,7 +155,7 @@ const shortOf = {
     air: 'airOpen', brief: 'briefOpen', via: 'viaOpen', more: 'keepIt', airing: 'airingNow', airingOpen: 'airingNow', warm: 'airIn', warmOpen: 'airLater',
     wait: 'airLater', waitUnknown: 'airLater', later: 'airLater', laterVia: 'later', keepClosed: 'keepShut',
     noWindow: 'doorOpen',
-    openFor: 'openForOpen', openForOpen: 'openWindow',
+    openFor: 'openForOpen', openForOpen: 'openWindow', openForMany: 'openForOpenMany', openForOpenMany: 'openWindows',
     enoughOwn: 'close', coolOwn: 'close', timeUpOwn: 'close', enoughOwnMany: 'closeMany', coolOwnMany: 'closeMany', timeUpOwnMany: 'closeMany',
     held: 'keepFor', heldTime: 'keepFor', heldCool: 'keepFor', heldHumid: 'keepFor',
     humid: 'close', humidMany: 'closeMany',
@@ -163,7 +168,7 @@ const shortOf = {
 // in the list a screen reader gets. A room aired through another one has no
 // window of its own, so it is told it is time to close, not to close a window.
 const tinyOf = {
-    openFor: 'openWindow',
+    openFor: 'openWindow', openForMany: 'openWindows',
     via: 'airOpen', viaOpen: 'airOpen', laterVia: 'airLater',
     held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt',
     closeVia: 'timeToClose', enoughVia: 'timeToClose', timeToCloseVia: 'timeToClose', timeUpVia: 'timeToClose', coolVia: 'timeToClose', humidVia: 'timeToClose',
@@ -193,15 +198,19 @@ function roomNote(advice, plan, text, now, list) {
     // Not asking itself, but a request needs its window for the rooms aired
     // through it: open it there, for them, as its card says. Only rooms that
     // are not paused ask in a request, so it is on, whatever the pause of
-    // this room itself.
+    // this room itself, also when it would ask itself but was paused alone.
     const shared = advice.shared;
-    if (plan?.has_window && !airing && ['ok', 'unknown', 'keep_closed', 'wait'].includes(advice.state)
+    const pausedAlone = ['air', 'air_briefly'].includes(advice.state) && Boolean(advice.snoozed_until) && !advice.recommended;
+    if (plan?.has_window && !airing && (['ok', 'unknown', 'keep_closed', 'wait'].includes(advice.state) || pausedAlone)
         && shared?.rooms?.length && shared.asked?.length) {
         const names = list(shared.rooms);
         return shared.minutes == null
-            ? note('openForOpen', 'urgent', { rooms: names })
-            : note('openFor', 'urgent', { rooms: names, minutes: shared.minutes });
+            ? note(`openForOpen${many}`, 'urgent', { rooms: names })
+            : note(`openFor${many}`, 'urgent', { rooms: names, minutes: shared.minutes });
     }
+    // Fine itself, paused together with the request it holds: off the plan,
+    // as the other rooms of that request, and as its card says Paused.
+    if (['keep_closed', 'wait'].includes(advice.state) && advice.paused_request && Date.parse(advice.snoozed_until ?? '') > now) return null;
     switch (advice.state) {
         case 'air':
         case 'air_briefly': {

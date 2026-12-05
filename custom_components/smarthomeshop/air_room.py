@@ -585,13 +585,18 @@ def step_room(
         if (
             co2 is not None
             and not session.get("cooling")
-            and first.get("co2") is None
             and (targets or {}).get("co2") is None
+            and (first.get("co2") is None or co2 >= limits.co2_good)
         ):
-            # The CO2 sensor had nothing at the start and reports again: from
-            # now on its readings judge the airing, as they would have.
+            # The CO2 sensor had nothing at the start and reports again, or the
+            # CO2 rose during an airing for something else (people came in):
+            # from now on its readings judge the airing too.
             targets = {**(targets or {}), "co2": fresh_co2_target(limits)}
             session["targets"] = targets
+        if co2 is not None and (targets or {}).get("co2") is not None:
+            # Measured during this airing: should the sensor go quiet later,
+            # the planned time decides without calling the air fresh.
+            session["co2_measured"] = True
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -608,6 +613,7 @@ def step_room(
             outdoor_absolute=outdoor_absolute,
             cooling=bool(session.get("cooling")),
             brief=session.get("brief"),
+            co2_measured=bool(session.get("co2_measured")),
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]

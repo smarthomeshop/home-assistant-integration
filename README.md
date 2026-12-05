@@ -179,8 +179,9 @@ room itself, and as entities of the room.
 In short, each room card shows one of these:
 
 - **Air now** or **Air briefly**, with the minutes and which window to open.
-- **Window needed**, on a room that does not ask to be aired itself but whose
-  window another room needs: open it for that room.
+- **Window needed**, on a room whose window another room needs while it does
+  not ask to be aired itself (or its own reminders are paused): open it for
+  that room.
 - **Airing**, with what is left, and then **Aired enough** (or **Cool
   enough**), **Airing time is over**, **Time to close** or **Close the
   window**, with the reason.
@@ -224,8 +225,7 @@ The details:
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
   up. When the air is still stale it asks you to keep the window open a little
-  longer, except while you heat: then it asks you to close the window and air
-  again a bit later. When a sensor stops reporting during an airing, or the
+  longer, within the limits under **How long an airing lasts**. When a sensor stops reporting during an airing, or the
   outdoor humidity is unknown so nothing shows the room got drier, the room
   says the planned time is over instead of calling the air fresh. An airing
   to cool the room ends when the room is cool enough, not on CO2, and says
@@ -240,15 +240,23 @@ The details:
   humidity; the settings show the exact level. When the advice is to air only
   briefly (the air outside is more humid, or warmer on a hot day), the room
   asks you to close the window when those minutes are up and says why, even
-  when the CO2 is not down yet. The advice plans an airing of at most 30
-  minutes. When the air is not fresh yet once the planned time is up: while
-  you heat, an airing planned at those 30 minutes ends then, and the message
-  says so and asks to air again a little later; a shorter one may go on to
-  twice its planned time. Without heating, the room asks you to keep the
-  window open until the air is fresh. A room without its own readings
-  follows the time of the request it is aired in, and says when that time is
-  over. When the CO2 sensor missed the start of an airing, its next reading
-  still decides when the air is fresh.
+  when the CO2 is not down yet.
+- **How long an airing lasts.** The advice plans at most 30 minutes. When the
+  air is not fresh yet at the end of the planned time:
+  - While you heat, an airing planned at those 30 minutes, or kept short so
+    the room does not cool down too much, ends then. The message says so and
+    asks you to air again a little later.
+  - While you heat, any other airing may go on to twice its planned time, and
+    to at least 10 minutes. It ends earlier when the room has cooled down by
+    the most you allow.
+  - Without heating, the room asks you to keep the window open until the air
+    is fresh.
+  - An airing advised only briefly ends at its planned time, as above.
+
+  A room without its own readings follows the time of the request it is
+  aired in, and says when that time is over. When the CO2 sensor missed the
+  start of an airing, or the CO2 rises during an airing for humidity, its
+  readings still decide when the air is fresh.
 - **Warming up.** When an airing had to stop early so the room would not cool
   down too far, the room warms up first: for about 20 minutes, or until it is
   within half a degree of where it started. Then it asks again, with a shorter
@@ -365,20 +373,25 @@ join the same request too:
   short by the brief airing of another room at that window. A room whose
   window the request needs shows **Window needed** on its card, with the
   rooms behind it, the minutes and the doors to keep open, and below that how
-  its own air is, also when it would keep its windows closed itself and why.
+  its own air is, also when it would keep its windows closed itself and why,
+  or when it needs fresh air too but its own reminders are paused.
   In Live Home it says to open the window for those rooms.
 - **For all of them.** **Aired** and **Pause 1 hour** on any message of the
   request, **Mark as aired** and **Pause reminders** on the card of any room
   in it (including the room whose window the request needs), and the **Mark
-  as aired** button entity of such a room, count for every room that asks in
-  it. The card says which rooms, and a message names the rooms its buttons
-  count for that it does not name already. While one of them is busy, the
-  cards of the other rooms in the request wait for it. After a tap the card
-  says which rooms were recorded or paused, and when the advice of the room
-  was turned off in the meantime, it says that. Rooms paused together resume
-  together, and the room whose window they need shows **Paused** with them.
-  A room with a window that was paused on its own still shows **Window
-  needed** when a room behind it asks, as that room's request is not paused.
+  as aired** button entity of such a room, count for every room in it: the
+  rooms that ask and the room whose window they need. The card says which
+  rooms, and a message names the rooms its buttons count for that it does not
+  name already. While one of them is busy, every card of the request waits
+  for it and says what is being done, for example "Recording the airing for
+  Bijkeuken, Gastentoilet, and Gastenkamer...". After a tap the card says
+  which rooms were recorded or paused, and which of them still need fresh air
+  when their sensors still ask. When the advice of the room was turned off in
+  the meantime, it says "Air advice was turned off for this room." Rooms
+  paused together resume together, and the room whose window they need shows
+  **Paused** with them. A room with a window that was paused on its own still
+  shows **Window needed** when a room behind it asks, also when it asks for
+  air itself, as that room's request is not paused.
 
 **Send a test message** in the settings shows which phones get the messages
 right now, by the name they have in the app, with the settings as they are on
@@ -399,7 +412,9 @@ before airing** for a room without a window while a room it is aired through
 warms up (its `warm_up_rooms` attribute names them), and **Window needed** for
 a room that does not ask itself while a request needs its window for the
 rooms aired through it (**Airing recommended** stays off there, as the room
-itself does not ask). When the room shares a
+itself does not ask; a room that asks but whose own reminders are paused
+shows it too). **Air advice** stays available as **Window needed** and during
+an airing, also in a room without readings of its own. When the room shares a
 window with other rooms, the `shared_minutes` attribute of **Air advice** and
 **Recommended airing time** holds the time of their one request; the state of
 **Recommended airing time** stays the room's own time. A room that would air

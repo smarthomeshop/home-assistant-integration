@@ -717,13 +717,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     if other in covered:
                         self._remember(other, None, "recommend", now.isoformat())
                 # "Aired" and "Pause" on this message count for every room
-                # the request asks to air, as on the cards.
-                asked = (plans.get(room_id) or {}).get("asked") or []
+                # the request asks to air and the window it needs, as on the cards.
+                others = _request_rooms(data, plans.get(room_id) or {}, room_id)
                 for target in (state, self._runtime.get(room_id)):
                     if isinstance(target, dict):
-                        target.setdefault("notified", {})["also_for"] = [
-                            other for other in asked if other != room_id
-                        ]
+                        target.setdefault("notified", {})["also_for"] = others
             if room_id in speakers:
                 # Another room speaks for this window, when its message says
                 # the same; otherwise this room says it itself.
@@ -1014,6 +1012,10 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """The room and the rooms its last request asked to keep the doors open to."""
         notified = (self._runtime.get(room_id) or {}).get("notified") or {}
         return [room_id, *(str(other) for other in notified.get("also_for") or [] if other != room_id)]
+
+    def has_advice(self, room_id: str) -> bool:
+        """Whether the room has air advice: switched on, at home and for the room."""
+        return bool(self._known_rooms([room_id]))
 
     def asked_with(self, room_id: str) -> list[str]:
         """The room and the rooms one request asks to air with it right now.
@@ -1307,16 +1309,17 @@ def window_needed(room: dict[str, Any]) -> bool:
     """A room with a window that does not ask itself, while a request needs that window.
 
     Only rooms that are not paused ask in a request, so the request is on,
-    whatever the pause of this room itself. The same test as on its card.
+    whatever the pause of this room itself. A room that would ask itself but
+    was paused on its own does not ask either: its pause does not hide the
+    window the others need. The same test as on its card.
     """
     shared = room.get("shared") or {}
-    return bool(
-        room.get("has_window")
-        and not room.get("airing")
-        and room.get("state") in ("ok", "unknown", "keep_closed", "wait")
-        and shared.get("rooms")
-        and shared.get("asked")
-    )
+    if not (room.get("has_window") and not room.get("airing") and shared.get("rooms") and shared.get("asked")):
+        return False
+    state = room.get("state")
+    if state in ("ok", "unknown", "keep_closed", "wait"):
+        return True
+    return state in ("air", "air_briefly") and bool(room.get("snoozed_until")) and not room.get("recommended")
 
 
 def _action_rooms(
@@ -1328,7 +1331,8 @@ def _action_rooms(
     """The rooms Mark as aired and Pause or Resume on a room's card count for.
 
     A room that asks for air, or whose window a request needs for the rooms
-    aired through it: every room that request asks to air, also when this
+    aired through it: every room that request asks to air, and the rooms
+    whose window it needs (that window is the one opened), also when this
     room was paused on its own. Else a paused room: the rooms paused together
     with it that are still paused. Otherwise the room alone.
     """
@@ -1340,7 +1344,21 @@ def _action_rooms(
         return [room_id, *together]
     if not shown.get("recommended") and not (shown.get("has_window") and shared.get("rooms")):
         return [room_id]
-    return [room_id, *(str(other) for other in shared.get("asked") or [] if other != room_id)]
+    return [room_id, *_request_rooms(data, shared, room_id)]
+
+
+def _request_rooms(
+    data: dict[str, dict[str, Any]], plan: dict[str, Any], room_id: str
+) -> list[str]:
+    """The other rooms of a request: those it asks to air, then the rooms
+    whose window it needs. Aired and Pause count for all of them."""
+    asked = [str(other) for other in plan.get("asked") or [] if other != room_id]
+    windows = [
+        str(other)
+        for other in plan.get("members") or []
+        if other != room_id and other not in asked and window_needed(data.get(other) or {})
+    ]
+    return [*asked, *windows]
 
 
 def _window_requests(
@@ -1493,6 +1511,8 @@ def _window_requests(
                     for other in sharing
                 ),
                 "asked": list(asking),
+                # Every room of the request, for the rooms whose window it needs.
+                "members": list(members),
                 "cooling": cooling,
             }
             data[member]["shared_minutes"] = minutes

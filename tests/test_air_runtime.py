@@ -26,6 +26,7 @@ from custom_components.smarthomeshop.air_runtime import (
     phone_names,
     read_outdoor,
     room_contacts,
+    window_needed,
     window_state,
 )
 from custom_components.smarthomeshop.air_settings import normalise_air_settings
@@ -791,6 +792,36 @@ def test_a_phone_that_keeps_failing_is_tried_three_times_and_the_others_keep_the
     assert [call[1] for call in coordinator.hass.calls] == ["mobile_app_phone", "mobile_app_phone"]
 
 
+def test_a_request_that_grows_goes_to_every_phone_again(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone", "mobile_app_tablet"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings({"notify": {**_NOTIFY, "cooldown_minutes": 60}})
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "air", "reason": "co2",
+        "co2": 1500.0, "minutes": 6, "recommended": True,
+        "recommended_since": "2026-01-10T11:58:00+00:00", "asked_ids": [],
+    }
+    state: dict = {}
+    coordinator.hass.failing = {"mobile_app_tablet"}
+    start = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    tried = _count_tries(monkeypatch, coordinator)
+
+    def update(minutes):
+        when = start + timedelta(minutes=minutes)
+        return asyncio.run(coordinator._notify_recommendation(room, state, settings, when))
+
+    assert update(0) is True
+    assert tried == ["mobile_app_phone", "mobile_app_tablet"]
+    state["notified"]["also_for"] = []
+    # Before the tablet is reached, the bathroom behind the window starts to
+    # ask: the new message goes to both, the phone that had the old one too.
+    room["asked_ids"] = ["bathroom"]
+    coordinator.hass.failing = set()
+    assert update(1) is True
+    assert tried[2:] == ["mobile_app_phone", "mobile_app_tablet"]
+    assert "partly" not in state["notified"]
+
+
 def test_a_message_no_phone_takes_is_given_up_after_three_tries(monkeypatch):
     coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
@@ -1358,10 +1389,10 @@ def test_a_room_behind_a_fresh_room_still_asks_for_air(monkeypatch):
     data = _update(coordinator)
     titles = [call[2]["title"] for call in coordinator.hass.calls]
     assert titles == ["Bathroom: time to air"]
-    # The bedroom does not ask: Mark as aired on the bathroom is for it alone.
-    assert coordinator.asked_with("bathroom") == ["bathroom"]
-    # Its window is what the bathroom needs: Mark as aired on the bedroom
-    # counts for the bathroom too, and the card says so.
+    # The bedroom does not ask, but its window is the one the bathroom needs:
+    # Mark as aired on the bathroom counts for the bedroom too.
+    assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+    # And Mark as aired on the bedroom counts for the bathroom, as the card says.
     assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
     assert data["bedroom"]["action_room_ids"] == ["bathroom"]
     assert data["bedroom"]["action_rooms"] == ["Bathroom"]
@@ -1664,8 +1695,9 @@ def test_a_window_room_in_the_plan_of_a_hallway_says_the_time_of_that_plan(monke
     # One request: the buttons count for both rooms that ask, wherever pressed.
     for room_id in data:
         assert data[room_id]["shared"]["asked"] == ["bedroom", "hall"]
-    assert coordinator._spoken_for("bedroom") == ["bedroom", "hall"]
-    assert coordinator._spoken_for("hall") == ["hall", "bedroom"]
+    # And for the kitchen, whose window the hall needs as well.
+    assert coordinator._spoken_for("bedroom") == ["bedroom", "hall", "kitchen"]
+    assert coordinator._spoken_for("hall") == ["hall", "bedroom", "kitchen"]
 
 
 def _windowless(room_id, name, co2, minutes, via=("bedroom",)):
@@ -1715,8 +1747,9 @@ def test_two_rooms_without_a_window_aired_through_one_room_make_one_request(monk
     assert data["bathroom"]["shared"]["rooms"] == ["Toilet"]
     assert data["toilet"]["shared"]["rooms"] == ["Bathroom"]
     assert data["bedroom"]["shared"]["rooms"] == ["Bathroom", "Toilet"]
-    # Aired and Pause on that message count for both rooms.
-    assert coordinator._spoken_for("bathroom") == ["bathroom", "toilet"]
+    # Aired and Pause on that message count for both rooms, and for the
+    # bedroom whose window it opens.
+    assert coordinator._spoken_for("bathroom") == ["bathroom", "toilet", "bedroom"]
     # The toilet heard it too: it does not send its own right after.
     assert coordinator._runtime["toilet"]["notified"]["recommend"] == now.isoformat()
 
@@ -1736,7 +1769,7 @@ def test_a_room_that_needs_two_windows_speaks_for_a_room_that_needs_one_of_them(
     assert "Open a window in Bedroom and Study for about 11 minutes" in messages["Hall: time to air"]
     assert messages["Hall: time to air"].endswith("Keep the door to Bathroom open too, so it is aired as well.")
     assert {room["shared"]["minutes"] for room in data.values()} == {11}
-    assert coordinator._spoken_for("hall") == ["hall", "bathroom"]
+    assert coordinator._spoken_for("hall") == ["hall", "bathroom", "bedroom", "study"]
 
 
 def test_a_hallway_between_two_asking_rooms_joins_their_one_request(monkeypatch):
@@ -1817,6 +1850,43 @@ def test_a_window_room_paused_on_its_own_is_still_needed_by_a_request(monkeypatc
     # request, not for the bedroom's own pause.
     assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
     assert data["bedroom"]["action_rooms"] == ["Bathroom"]
+
+
+def test_every_card_and_message_of_a_request_counts_for_the_window_it_needs(monkeypatch):
+    # The bedroom is fine itself; the bathroom behind it asks for its window.
+    coordinator = _behind_the_bedroom(monkeypatch, 1500.0, 600.0)
+    data = _update(coordinator)
+    # Mark as aired or Pause on the bathroom's card counts for the bedroom,
+    # whose window is the one opened.
+    assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+    assert data["bathroom"]["action_rooms"] == ["Bedroom"]
+    # So do Aired and Pause 1 hour on the bathroom's message.
+    assert coordinator._spoken_for("bathroom") == ["bathroom", "bedroom"]
+    asyncio.run(coordinator.async_snooze(coordinator._spoken_for("bathroom"), 1.0))
+    data = _update(coordinator)
+    # The whole request is paused, on both cards.
+    assert data["bedroom"]["paused_request"] is True
+    assert data["bathroom"]["paused_request"] is True
+    assert coordinator.asked_with("bathroom") == ["bathroom", "bedroom"]
+
+
+def test_a_window_room_that_asks_itself_and_was_paused_alone_is_still_needed(monkeypatch):
+    coordinator = _behind_the_bedroom(monkeypatch, 600.0, 1500.0)
+    _update(coordinator)
+    asyncio.run(coordinator.async_snooze(["bedroom"], 2.0))
+    # The bathroom asks later, and is not paused.
+    coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bathroom"] = _snapshot(co2=1500.0, occupied=True)
+    data = _update(coordinator)
+    assert data["bedroom"]["state"] in ("air", "air_briefly")
+    assert data["bedroom"]["recommended"] is False
+    assert data["bedroom"]["shared"]["asked"] == ["bathroom"]
+    # Its own pause does not hide the window the bathroom needs.
+    assert window_needed(data["bedroom"]) is True
+    assert coordinator.asked_with("bedroom") == ["bedroom", "bathroom"]
+    # Not paused, it asks itself: no window needed, it opens it anyway.
+    asyncio.run(coordinator.async_snooze(["bedroom"], 0.0))
+    data = _update(coordinator)
+    assert window_needed(data["bedroom"]) is False
 
 
 def test_a_room_paused_on_its_own_resumes_on_its_own(monkeypatch):

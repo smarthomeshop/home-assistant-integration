@@ -717,6 +717,15 @@ test('the room whose window a request needs says so while it does not ask itself
   assert.equal(airWindowIsNeeded(pausedAlone, window), true);
   assert.equal(airSnoozed(pausedAlone, NOW, window), false);
   assert.deepEqual(airBadge(pausedAlone, NOW, window), { label: 'Window needed', tone: 'urgent' });
+  // Also when it would ask itself: its own pause does not hide the window.
+  const askingAlone = advice({ ...fresh, state: 'air', recommended: false, minutes: 6, snoozed_until: '2026-01-10T13:00:00Z' });
+  assert.equal(airWindowIsNeeded(askingAlone, window), true);
+  assert.equal(airSnoozed(askingAlone, NOW, window), false);
+  assert.deepEqual(airBadge(askingAlone, NOW, window), { label: 'Window needed', tone: 'urgent' });
+  assert.deepEqual(airHeadline(askingAlone, window, true)[0], 'Open the window here for about {minutes} minutes to air {rooms}.');
+  assert.deepEqual(airWindowOwn(askingAlone, window), ['This room needs fresh air too; only its own reminders are paused.']);
+  // Not paused, it asks itself and opens the window anyway.
+  assert.equal(airWindowIsNeeded(advice({ ...askingAlone, recommended: true, snoozed_until: null }), window), false);
   // Paused together with that request: nobody asks, so nothing is shared;
   // the pause holds the request back, so it is paused like the rooms behind it.
   const pausedWith = advice({ state: 'ok', recommended: false, snoozed_until: '2026-01-10T13:00:00Z', paused_request: true, action_rooms: ['Bijkeuken', 'Gastentoilet'] });
@@ -743,7 +752,7 @@ test('a brief airing and the longest airing time close with their own words', ()
   assert.deepEqual(airLimit(fromOther, 2), ['Kept short because the air in {room} is already dry.', { room: 'Bathroom' }]);
   // Ended by the maximum: it was planned at exactly that time.
   const longest = advice({ state: 'close_window', recommended: false, close_reason: 'limit', airing: { ...airing, planned_minutes: 30, limited_by: 'maximum' } });
-  assert.deepEqual(airHeadline(longest, window, true), ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in.', { minutes: 30 }]);
+  assert.deepEqual(airHeadline(longest, window, true), ['This airing has reached the maximum of {minutes} minutes. Close the window now to keep the warmth in. Air again a little later.', { minutes: 30 }]);
   const longer = advice({ ...longest, airing: { ...longest.airing, planned_minutes: 45 } });
   assert.deepEqual(airHeadline(longer, window, true)[1], { minutes: 45 });
 });

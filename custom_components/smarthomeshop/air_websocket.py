@@ -228,6 +228,11 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
         return
+    if not coordinator.has_advice(msg["room_id"]):
+        # Its advice was turned off in the meantime: the rooms it was paused
+        # or asked with are not recorded in its name.
+        connection.send_error(msg["id"], "not_found", "Room not found")
+        return
     try:
         # For every room the request asked to air with it.
         done = await coordinator.async_mark_aired(coordinator.asked_with(msg["room_id"]))
@@ -283,6 +288,9 @@ async def ws_snooze_air(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     coordinator = _coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_ready", "Air advice is not running")
+        return
+    if msg.get("room_id") and not coordinator.has_advice(msg["room_id"]):
+        connection.send_error(msg["id"], "not_found", "No room with air advice to pause")
         return
     # A pause is for every room the request asked to air with it.
     room_ids = coordinator.asked_with(msg["room_id"]) if msg.get("room_id") else None
