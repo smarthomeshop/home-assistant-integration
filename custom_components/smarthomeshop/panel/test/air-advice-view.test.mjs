@@ -6,8 +6,9 @@ import {
   airCoolBlind,
   airDiagnosis,
   airGone,
-  airHumidityFine,
+  airJudgedOn,
   airStanding,
+  airWaitsForSensor,
   airTooFewReadings,
   airEffect,
   airHeadline,
@@ -83,9 +84,11 @@ test('the badge follows the state and how urgent it is', () => {
   assert.deepEqual(airBadge(advice({ need: 95 }), NOW), { label: 'Air now', tone: 'urgent' });
   assert.deepEqual(airBadge(advice({ state: 'air_briefly' }), NOW), { label: 'Air briefly', tone: 'warn' });
   assert.equal(airBadge(advice({ state: 'ok' }), NOW).label, 'Air is fine');
-  // CO2 and a humidity without a temperature: only the CO2 is judged.
+  // CO2 and a humidity without a temperature, or no humidity at all: only the CO2 is judged.
   assert.equal(airBadge(advice({ state: 'ok', temperature: null }), NOW).label, 'CO2 is fine');
-  assert.equal(airBadge(advice({ state: 'ok', temperature: null, co2: null }), NOW).label, 'Air is fine');
+  assert.equal(airBadge(advice({ state: 'ok', humidity: null }), NOW).label, 'CO2 is fine');
+  // No CO2: only the humidity is judged.
+  assert.equal(airBadge(advice({ state: 'ok', co2: null }), NOW).label, 'Humidity is fine');
   assert.equal(airBadge(advice({ state: 'wait' }), NOW).label, 'Wait before airing');
   assert.equal(airBadge(advice({ state: 'keep_closed' }), NOW).label, 'Keep windows closed');
   assert.equal(airBadge(advice({ state: 'airing' }), NOW).tone, 'active');
@@ -450,6 +453,17 @@ test('every sentence is translated in every language', () => {
       sources.add(airBadge(standing, NOW).label);
     }
     collect(airStanding(advice({ co2_estimated: true, co2_standing: true }), admin));
+    // A CO2 sensor of the room that is quiet, with its last reading or an estimate since.
+    for (const last of [true, false]) {
+      collect(airStanding(advice({ co2_estimated: true, co2_standing: true, co2_sensor_silent: true, co2_last_reading: last }), admin));
+    }
+  }
+  // What a room that asks for nothing is judged on: both, its humidity or its CO2.
+  for (const readings of [{}, { co2: null }, { humidity: null }]) {
+    const fine = advice({ state: 'ok', recommended: false, reason: null, minutes: null, ...readings });
+    sources.add(airBadge(fine, NOW).label);
+    collect(airHeadline(fine, window));
+    collect(airWindowOwn({ ...fine, shared: plan() }, window));
   }
   for (const reason of ['co2', 'humidity', 'mould', 'cooling']) {
     collect(airReason(advice({ reason })));
@@ -1430,18 +1444,121 @@ test('an estimate that stands still while nobody knows who is in the room says s
   // A reading of the sensor itself is never called an estimate that stands.
   assert.equal(airReason(advice({ co2: 1480, co2_estimated: true, co2_held: true, co2_standing: true }))[0], 'CO2 was {value} ppm at the last reading.');
   assert.equal(airReason(advice({ co2: 1480, co2_standing: true }))[0], 'CO2 is {value} ppm.');
-  // The chip under it calls the number the last estimate, not a current one.
+  // The chip under it calls the number the last estimate, or the last reading of a sensor that is quiet, not a current one.
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
-  assert.match(source, /advice\.co2_estimated && !advice\.co2_held \? html` <small>\$\{this\._t\(advice\.co2_standing \? 'last estimate' : 'estimated'\)\}<\/small>`/);
+  assert.match(source, /advice\.co2_estimated && !advice\.co2_held \? html` <small>\$\{this\._t\(advice\.co2_standing \? \(advice\.co2_last_reading \? 'last reading' : 'last estimate'\) : 'estimated'\)\}<\/small>`/);
   // The line is drawn right under the number it explains, for administrators and others in their own words.
   assert.match(source, /const standing = this\._p\(airStanding\(advice, admin\)\);/);
   assert.match(source, /\$\{reason \? html`<p class="why">\$\{reason\}<\/p>` : nothing\}\n\s+\$\{standing \? html`<p class="hint" data-standing><ha-icon icon="mdi:access-point-network-off"><\/ha-icon><span>\$\{standing\}<\/span><\/p>` : nothing\}/);
 });
 
+test('a room whose CO2 sensor went quiet says so, not that its use is unknown', () => {
+  // The room has a CO2 sensor that stopped: its last reading stands, and is called that.
+  const quiet = advice({ co2: 1500, co2_estimated: true, co2_standing: true, co2_sensor_silent: true, co2_last_reading: true });
+  assert.deepEqual(airReason(quiet), ['CO2 was {value} ppm at the last reading.', { value: 1500 }]);
+  const why = airStanding(quiet);
+  const whyUser = airStanding(quiet, false);
+  assert.deepEqual(why, ['No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. Check them in Home Assistant.']);
+  assert.deepEqual(whyUser, ['No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. An administrator can check them.']);
+  // Aired since, or estimated on from that reading while the room was in use: an estimate again, of a room whose sensor is quiet.
+  const moved = { ...quiet, co2: 900, co2_last_reading: false };
+  assert.deepEqual(airReason(moved), ['CO2 was last estimated at {value} ppm.', { value: 900 }]);
+  const kept = airStanding(moved);
+  const keptUser = airStanding(moved, false);
+  assert.deepEqual(kept, ['No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. Check them in Home Assistant.']);
+  assert.deepEqual(keptUser, ['No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. An administrator can check them.']);
+  // A room without a CO2 sensor keeps the sentence about its use, whatever the number.
+  assert.match(airStanding({ ...quiet, co2_sensor_silent: false, co2_last_reading: false })[0], /^Whether this room is in use is not known now/);
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const phrase of [why, whyUser, kept, keptUser]) assert.ok(PANEL_TRANSLATIONS[language][phrase[0]], `${language}: ${phrase[0]}`);
+    assert.notEqual(panelText({ language }, 'last reading'), 'last reading');
+  }
+  // Fine on its humidity: the same line, no other sensor asked for.
+  const fine = { ...quiet, state: 'ok', recommended: false, reason: null, minutes: null, co2: 620 };
+  assert.deepEqual(airBadge(fine, NOW), { label: 'Humidity is fine', tone: 'good' });
+  assert.deepEqual(airStanding(fine), why);
+  assert.equal(airDiagnosis(fine, window), null);
+
+  // Without advice it still reports something: it says what it reports, as any room with too few, and under it that its CO2 sensor is what is quiet.
+  const warm = { ...fine, available: false, humidity: null };
+  assert.equal(airWaitsForSensor(warm), false);
+  assert.deepEqual(airBadge(warm, NOW), { label: 'Not enough measurements', tone: 'muted' });
+  assert.deepEqual(airHeadline(warm, window), ['This room reports only its temperature.']);
+  const silent = airDiagnosis(warm, window);
+  assert.deepEqual(silent, { icon: 'mdi:access-point-network-off', text: ['No CO2 comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.'] });
+  for (const language of ['nl', 'de', 'fr', 'es']) assert.ok(PANEL_TRANSLATIONS[language][silent.text[0]], language);
+  assert.deepEqual(airDiagnosis(warm, window, false).text, ['An administrator can check its sensors.']);
+  assert.equal(airStanding(warm), null);
+  // The same once the number was moved: the sensor is as quiet.
+  assert.deepEqual(airDiagnosis({ ...warm, co2_last_reading: false }, window), silent);
+  // A room without a CO2 sensor is not told that one is quiet.
+  assert.deepEqual(airDiagnosis({ ...warm, co2_sensor_silent: false, co2_last_reading: false }, window).text, ['Check the SmartHomeShop sensors of this room in Home Assistant.']);
+  // A humidity without its temperature is what is said first: both are the sensors to check.
+  const damp = { ...fine, available: false, temperature: null };
+  assert.deepEqual(airHeadline(damp, window), ['This room reports its humidity but not its temperature.']);
+  assert.equal(airDiagnosis(damp, window).icon, 'mdi:thermometer-off');
+  assert.match(airDiagnosis(damp, window).text[0], /^The humidity can only be judged together with the temperature\./);
+  // Nothing of it reports: its sensors are linked, so they are the ones to check.
+  const offline = { ...fine, state: 'unknown', available: false, temperature: null, humidity: null, co2: null, co2_estimated: false, co2_last_reading: false };
+  assert.equal(airWaitsForSensor(offline), true);
+  assert.deepEqual(airHeadline(offline, window), ['No measurements from this room right now.']);
+  assert.deepEqual(airDiagnosis(offline, window).text, ['Check the SmartHomeShop sensors of this room in Home Assistant.']);
+});
+
+test('a room that asks for nothing says what it is judged on', () => {
+  const fine = advice({ state: 'ok', recommended: false, reason: null, need: 0, minutes: null, co2: 640 });
+  // Its CO2 and its humidity are both judged: the air as a whole is fine.
+  assert.equal(airJudgedOn(fine), 'air');
+  assert.deepEqual(airBadge(fine, NOW), { label: 'Air is fine', tone: 'good' });
+  assert.deepEqual(airHeadline(fine, window), ['No need to air right now.']);
+  assert.deepEqual(airWindowOwn({ ...fine, shared: plan() }, window), ['The air in this room itself is fine.']);
+  // An estimate that moves is a verdict like a reading, and so is a reading held for a moment.
+  assert.equal(airJudgedOn({ ...fine, co2_estimated: true }), 'air');
+  assert.equal(airJudgedOn({ ...fine, co2_held: true }), 'air');
+  // No CO2 at all, or one that stands still: the humidity alone.
+  for (const co2 of [{ co2: null }, { co2_estimated: true, co2_standing: true }]) {
+    const humid = { ...fine, ...co2 };
+    assert.equal(airJudgedOn(humid), 'humidity');
+    assert.deepEqual(airBadge(humid, NOW), { label: 'Humidity is fine', tone: 'good' });
+    assert.deepEqual(airHeadline(humid, window), ['No need to air for its humidity right now.']);
+    assert.deepEqual(airWindowOwn({ ...humid, shared: plan() }, window), ['The humidity in this room itself is fine.']);
+  }
+  // A room without any CO2 has no number to explain.
+  assert.equal(airStanding({ ...fine, co2: null }), null);
+  // No humidity, or one without its temperature: the CO2 alone.
+  for (const readings of [{ humidity: null }, { temperature: null }, { humidity: null, temperature: null }]) {
+    const stuffy = { ...fine, ...readings };
+    assert.equal(airJudgedOn(stuffy), 'co2');
+    assert.deepEqual(airBadge(stuffy, NOW), { label: 'CO2 is fine', tone: 'good' });
+    assert.deepEqual(airHeadline(stuffy, window), ['No need to air for its CO2 right now.']);
+    assert.deepEqual(airWindowOwn({ ...stuffy, shared: plan() }, window), ['The CO2 in this room itself is fine.']);
+  }
+});
+
+test('a pause is said before what a fine room is judged on', () => {
+  // A window room that is fine on its humidity, its CO2 an estimate that
+  // stands still; the request of the rooms behind it is paused with it.
+  const paused = advice({ state: 'ok', recommended: false, reason: null, minutes: null, co2: 640, co2_estimated: true, co2_standing: true, snoozed_until: '2026-01-10T13:00:00Z', paused_request: true, action_rooms: ['Bijkeuken', 'Gastentoilet'] });
+  assert.equal(airSnoozed(paused, NOW, window), true);
+  assert.deepEqual(airBadge(paused, NOW, window), { label: 'Paused', tone: 'muted' });
+  assert.equal(airUrgency(paused, NOW, window), airUrgency(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW));
+  // The same for a room judged on its CO2 alone, and for one that is fine as a whole.
+  assert.equal(airBadge({ ...paused, co2_estimated: false, co2_standing: false, temperature: null }, NOW, window).label, 'Paused');
+  assert.equal(airBadge({ ...paused, co2_estimated: false, co2_standing: false }, NOW, window).label, 'Paused');
+  // Resumed, or the pause over: what it is judged on again.
+  assert.deepEqual(airBadge({ ...paused, snoozed_until: null, paused_request: false }, NOW, window), { label: 'Humidity is fine', tone: 'good' });
+  assert.deepEqual(airBadge(paused, Date.parse('2026-01-10T13:30:00Z'), window), { label: 'Humidity is fine', tone: 'good' });
+  // A request that is not paused needs its window: that comes before both.
+  const needed = { ...paused, paused_request: false, shared: plan({ rooms: ['Bijkeuken'], asked: ['r38'] }) };
+  assert.equal(airWindowIsNeeded(needed, window), true);
+  assert.deepEqual(airBadge(needed, NOW, window), { label: 'Window needed', tone: 'urgent' });
+  assert.deepEqual(airWindowOwn(needed, window), ['The humidity in this room itself is fine.']);
+});
+
 test('a room with an estimate that stands still is never called fine as a whole', () => {
   // Nothing asks, humidity and temperature are judged: the verdict is on the humidity alone.
   const fine = advice({ state: 'ok', recommended: false, reason: null, need: 0, scores: { co2: 0, humidity: 0 }, minutes: null, co2: 640, co2_estimated: true, co2_standing: true });
-  assert.equal(airHumidityFine(fine), true);
+  assert.equal(airJudgedOn(fine), 'humidity');
   assert.equal(airTooFewReadings(fine), false);
   assert.deepEqual(airBadge(fine, NOW), { label: 'Humidity is fine', tone: 'good' });
   assert.notEqual(airBadge({ ...fine, co2_standing: false }, NOW).label, 'Humidity is fine');
@@ -1454,17 +1571,14 @@ test('a room with an estimate that stands still is never called fine as a whole'
   // In the list it stands with the rooms that ask nothing, before those without advice.
   assert.equal(airUrgency(fine, NOW), airUrgency(advice({ state: 'ok', recommended: false }), NOW));
   assert.ok(airUrgency(fine, NOW) < airUrgency(advice({ state: 'unknown', available: false }), NOW));
-  // A room that asks, is aired or has no advice is not this case, whatever stands still in it.
-  assert.equal(airHumidityFine(advice({ state: 'air', co2_standing: true })), false);
-  assert.equal(airHumidityFine(advice({ state: 'airing', co2_standing: true, airing: { elapsed_minutes: 3, planned_minutes: 5 } })), false);
-  assert.equal(airHumidityFine(advice({ state: 'ok', available: false, co2_standing: true })), false);
-  assert.equal(airHumidityFine(advice({ state: 'ok' })), false);
-  assert.equal(airHumidityFine(null), false);
+  // A room that asks or is aired says that, whatever stands still in it.
+  assert.equal(airBadge(advice({ co2_standing: true }), NOW).label, 'Air now');
+  assert.equal(airBadge(advice({ state: 'airing', co2_standing: true, airing: { elapsed_minutes: 3, planned_minutes: 5 } }), NOW).label, 'Airing');
 
   // Only a temperature next to the estimate: nothing of the room is judged, and the card says why.
   for (const readings of [{ humidity: null }, { temperature: null }, { temperature: null, humidity: null }]) {
     const unjudged = advice({ state: 'ok', recommended: false, reason: null, scores: { co2: 0 }, minutes: null, available: false, co2: 640, co2_estimated: true, co2_standing: true, ...readings });
-    assert.equal(airHumidityFine(unjudged), false);
+    assert.equal(airWaitsForSensor(unjudged), true);
     assert.deepEqual(airBadge(unjudged, NOW), { label: 'Not enough measurements', tone: 'muted' });
     assert.deepEqual(airHeadline(unjudged, window), ['Whether this room is in use is not known now, so its air is not judged.']);
     // The sensor it waits for is checked, not a sensor with CO2 or humidity added.

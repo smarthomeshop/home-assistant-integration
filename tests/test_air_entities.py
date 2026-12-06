@@ -47,9 +47,11 @@ def test_a_room_judged_on_its_co2_alone_says_so():
     fine = {"state": "ok", "co2": 760, "humidity": 66, "temperature": None}
     assert _advice_value(fine) == "co2_fine"
     assert "co2_fine" in ADVICE_OPTIONS
-    # With a temperature, or without a humidity, the air as a whole is judged.
+    # A room that reports no humidity at all is judged on its CO2 just the same.
+    assert _advice_value({**fine, "humidity": None}) == "co2_fine"
+    assert _advice_value({**fine, "humidity": None, "temperature": 20.5}) == "co2_fine"
+    # With a temperature next to its humidity, the air as a whole is judged.
     assert _advice_value({**fine, "temperature": 20.5}) == "ok"
-    assert _advice_value({**fine, "humidity": None}) == "ok"
 
 
 def test_a_room_whose_co2_estimate_stands_still_is_judged_on_its_humidity():
@@ -62,6 +64,10 @@ def test_a_room_whose_co2_estimate_stands_still_is_judged_on_its_humidity():
     # An estimate that moves judges the air as a whole, and so does a reading.
     assert _advice_value({**fine, "co2_standing": False}) == "ok"
     assert _advice_value({**fine, "co2_estimated": False, "co2_standing": False}) == "ok"
+    # A room with no CO2 at all is judged on its humidity too: nothing says
+    # more of its air than that.
+    bare = {**fine, "co2": None, "co2_estimated": False, "co2_standing": False}
+    assert _advice_value(bare) == "humidity_fine"
     # A room that asks says so, whatever stands still in it.
     assert _advice_value({**fine, "state": "air", "co2": 1480}) == "air"
     assert _advice_value({**fine, "state": "airing"}) == "airing"
@@ -102,8 +108,20 @@ def test_the_entity_says_time_to_close_and_paused_as_the_card_does():
     later, earlier = "2099-12-04T20:00:00+00:00", "2020-12-04T20:00:00+00:00"
     assert _advice_value({"state": "air", "snoozed_until": later}) == "paused"
     assert _advice_value({"state": "air_briefly", "snoozed_until": later, "minutes": 4}) == "paused"
-    assert _advice_value({"state": "ok", "snoozed_until": later, "paused_request": True}) == "paused"
-    assert _advice_value({"state": "ok", "snoozed_until": later}) == "ok"
+    fine = {"state": "ok", "co2": 640, "humidity": 48, "temperature": 20.5}
+    assert _advice_value({**fine, "snoozed_until": later, "paused_request": True}) == "paused"
+    assert _advice_value({**fine, "snoozed_until": later}) == "ok"
+    # The pause is said before what a fine room is judged on, as on its card.
+    for judged, one_sided in (
+        ("humidity_fine", {"co2_estimated": True, "co2_standing": True}),
+        ("humidity_fine", {"co2": None}),
+        ("co2_fine", {"temperature": None}),
+    ):
+        room = {**fine, **one_sided}
+        assert _advice_value({**room, "snoozed_until": later, "paused_request": True}) == "paused"
+        # Without a request behind it, or once the pause is over: what it is judged on.
+        assert _advice_value({**room, "snoozed_until": later}) == judged
+        assert _advice_value({**room, "snoozed_until": earlier, "paused_request": True}) == judged
     # A pause that ended, or a room being aired, shows what the room does.
     assert _advice_value({"state": "air", "snoozed_until": earlier}) == "air"
     assert _advice_value({"state": "airing", "snoozed_until": later, "airing": {}}) == "airing"
@@ -116,11 +134,17 @@ def test_a_window_room_that_a_request_needs_says_window_needed():
     for state in ("ok", "unknown", "keep_closed", "wait"):
         needed = {"state": state, "has_window": True, "shared": shared, "airing": None}
         assert _advice_value(needed) == "window_needed"
+    # The window that is needed is said before what a fine room is judged on.
+    standing = {"co2": 640, "co2_estimated": True, "co2_standing": True, "humidity": 48, "temperature": 20.5}
+    assert _advice_value({**standing, "state": "ok", "has_window": True, "shared": shared}) == "window_needed"
     # Without a window, while airing, asking itself or with nobody asking: its own state.
-    assert _advice_value({"state": "ok", "has_window": False, "shared": shared}) == "ok"
+    fine = {"co2": 640, "humidity": 48, "temperature": 20.5}
+    assert _advice_value({**fine, "state": "ok", "has_window": False, "shared": shared}) == "ok"
     assert _advice_value({"state": "airing", "has_window": True, "shared": shared, "airing": {}}) == "airing"
     assert _advice_value({"state": "air", "has_window": True, "shared": shared}) == "air"
-    assert _advice_value({"state": "ok", "has_window": True, "shared": {**shared, "asked": []}}) == "ok"
+    assert _advice_value({**fine, "state": "ok", "has_window": True, "shared": {**shared, "asked": []}}) == "ok"
+    nobody = {**standing, "state": "ok", "has_window": True, "shared": {**shared, "asked": []}}
+    assert _advice_value(nobody) == "humidity_fine"
 
 
 def test_the_advice_of_a_window_room_without_readings_is_available():

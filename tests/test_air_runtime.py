@@ -2526,16 +2526,35 @@ def test_an_estimate_stands_for_a_sensor_that_can_come_back_and_not_for_one_take
     built, room = estimate(snapshot, occupied=None, capable=0, sources=["binary_sensor.presence"])
     assert built > 450
     assert (room["co2"], room["co2_standing"]) == (built, True)
-    # A CO2 sensor that is linked and quiet keeps it just the same.
+    assert room["co2_sensor_silent"] is False
+    # A CO2 sensor that is linked and quiet keeps it just the same, and the
+    # room is told that this sensor is what is quiet.
     built, room = estimate(snapshot, occupied=None, capable=1, sources=[])
     assert (room["co2"], room["co2_standing"]) == (built, True)
+    assert (room["co2_sensor_silent"], room["co2_last_reading"]) == (True, False)
+
+    # CO2 sensors kept separate give the room no CO2 of its own, however
+    # many are linked: that is no CO2 sensor to wait for.
+    def kept_separate(sources):
+        result = snapshot(None, capable=2, sources=sources)
+        result["climate"]["co2"]["strategy"] = "separate"
+        return result
+
+    _built, room = estimate(kept_separate, sources=[])
+    assert (room["co2"], room["co2_standing"]) == (None, False)
+    assert room["state"] == "ok"
+    # With a presence sensor still linked the estimate stands for that
+    # one, and no CO2 sensor is called quiet.
+    built, room = estimate(kept_separate, sources=["binary_sensor.presence"])
+    assert (room["co2"], room["co2_standing"], room["co2_sensor_silent"]) == (built, True, False)
     # Nothing linked to the room measures CO2 or tells who is in it: nothing can bring it back.
     _built, room = estimate(snapshot, occupied=None, capable=0, sources=[])
     assert (room["co2"], room["co2_standing"]) == (None, False)
     assert room["state"] == "ok"
-    # A snapshot that does not say which sensors there are takes nothing away.
+    # A snapshot that does not say which sensors there are takes nothing
+    # away, and calls no sensor quiet.
     built, room = estimate(lambda: _snapshot(co2=None, occupied=None))
-    assert (room["co2"], room["co2_standing"]) == (built, True)
+    assert (room["co2"], room["co2_standing"], room["co2_sensor_silent"]) == (built, True, False)
 
     # Nor does one that is silent about one kind of sensor and counts none of the other.
     def silent_about(kind):

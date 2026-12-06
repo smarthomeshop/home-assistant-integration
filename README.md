@@ -202,16 +202,20 @@ In short, each room card shows one of these:
 - **Airing**, with what is left, and then **Aired enough** (or **Cool
   enough**), **Airing time is over**, **Time to close**, **Check the window**
   or **Close the window**, with the reason.
-- **Air is fine**, with when the next airing is due. A room with CO2 and a
-  humidity but no temperature shows **CO2 is fine**: its humidity cannot be
-  judged without the temperature. A room whose CO2 is only a last estimate
-  (see **Presence counts** below) shows **Humidity is fine**: its humidity is
-  judged, the air as a whole is not.
+- **Air is fine**, with when the next airing is due. The air as a whole is
+  only called fine when both the CO2 and the humidity of the room are judged.
+  A room that is judged on one of the two says which:
+  - **CO2 is fine** when it reports no humidity, or a humidity without the
+    temperature it takes to judge it.
+  - **Humidity is fine** when it has no CO2, or when its CO2 is a number that
+    stands still (see **Presence counts** below).
 - **Keep windows closed** or **Wait before airing**, when airing would not
   help now, **Air when cooler outside** as a hint without an outdoor
   temperature, and **Warming up after airing** after an airing that stopped to
   keep the warmth in.
-- **Paused** while you paused its reminders.
+- **Paused** while you paused its reminders, or those of a request that
+  needs its window. A paused room says so, whichever of **Air is fine**,
+  **CO2 is fine** or **Humidity is fine** it would show otherwise.
 - **No measurements** while its sensors report nothing, and **Not enough
   measurements** while they report only a temperature, or a humidity without
   the temperature it needs. The card says what the room reports and, under
@@ -221,10 +225,15 @@ In short, each room card shows one of these:
   **Air when cooler outside** or **Keep windows closed** in a hot room);
   otherwise the room shows **Not enough measurements**, never **Air is
   fine**. A room with CO2 and a humidity but no temperature still gets advice
-  for its CO2, and its card says that its humidity is not judged. A room left
-  with a last estimate and nothing else that is judged says that it is not
-  known whether the room is in use, and points to its sensors in Home
-  Assistant; nothing is to be linked in the floor plan there.
+  for its CO2, and its card says that its humidity is not judged. A room
+  whose sensors reported before and are quiet now keeps what it knew of its
+  CO2 (see **Presence counts** below). Its card points to those sensors in
+  Home Assistant instead of to the floor plan, as nothing is to be linked
+  there: a room without a CO2 sensor says that it is not known whether the
+  room is in use, and a room that reports nothing at all says just that.
+  When it is the room's CO2 sensor that went quiet while the room still
+  reports something else, the card says what it still reports, like any room
+  with too few measurements, and under it that no CO2 comes from its sensors.
 
 The details:
 
@@ -511,23 +520,34 @@ The details:
   estimate stands where it was, the card calls it the **last estimate** and
   says why it is kept and which sensors to check, and a room that asked for
   fresh air goes on asking until it is aired or the sensor reports again. An
-  airing still lowers the estimate. The same goes for a CO2 sensor that stops
-  reporting in a room nobody is known to be in: after its ten minutes the last
-  reading stands as the estimate, so a stuffy room does not turn fresh by
-  losing its sensor.
-  - **Never Air is fine.** A room with a last estimate that asks for nothing
-    shows **Humidity is fine** when its humidity and temperature are measured,
-    on its card and as the state of its **Air advice** sensor. With nothing
-    else that is judged it has no advice: the card shows **Not enough
-    measurements** and says that it is not known whether the room is in use.
-  - **Only while the room still reports.** The estimate stands while a
-    temperature or humidity of the room still comes in. When nothing of the
-    room reports any more, the room shows **No measurements** and asks for
-    nothing, as any room whose sensors are offline; what was estimated is
-    kept and counts again as soon as a sensor reports.
+  airing still lowers the estimate.
+  - **A CO2 sensor that stops reporting.** The same goes for a CO2 sensor
+    that goes quiet in a room nobody is known to be in: after its ten minutes
+    the last reading stands, so a stuffy room does not turn fresh by losing
+    its sensor. The card then says that no CO2 comes from the sensors of the
+    room and calls the number the **last reading**. Once an airing or
+    somebody in the room has moved that number, it is a last estimate.
+  - **Aired after the last reading.** A reading from before an airing does
+    not come back. When the room was aired after its CO2 sensor last
+    reported, by an open window or with **Mark as aired**, the estimate
+    starts at fresh air (about 520 ppm) instead of at that reading, and what
+    the sensor reads next counts at once.
+  - **Never Air is fine.** A room with a number that stands still and that
+    asks for nothing shows **Humidity is fine** when its humidity and
+    temperature are measured, on its card and as the state of its **Air
+    advice** sensor. With nothing else that is judged it has no advice and
+    shows **Not enough measurements**.
+  - **A room that reports nothing at all.** The number stands on the card
+    while a temperature or humidity of the room still comes in. When nothing
+    of the room reports any more, the room shows **No measurements** and asks
+    for nothing, as any room whose sensors are offline. What was estimated or
+    last read is kept meanwhile, an airing still lowers it, and it counts
+    again as soon as a sensor reports.
   - **A sensor taken out of the room.** When no sensor linked to the room
     measures CO2 or presence any more, nothing can bring the estimate up to
     date, so it is dropped and the room is judged on what it still measures.
+    CO2 sensors that are set to **Keep separate** in the room's settings give
+    the room no CO2 of its own, so they count as none here.
 - **Missed and faulty readings.** When a sensor misses a few readings, its
   last CO2, temperature or humidity value stands for ten minutes, so a stuffy
   room does not look fresh for a moment and an airing still ends on the
@@ -764,11 +784,12 @@ closed** (`keep_closed`), **Airing** (`airing`), **Aired enough**
 (`aired_enough`), **Close the window** (`close_window`) and **Warming up after
 airing** (`warming_up`). These states have a word of their own:
 
-- **CO2 is fine** (`co2_fine`) instead of **Air is fine**: a room with CO2
-  and a humidity but no temperature.
-- **Humidity is fine** (`humidity_fine`) instead of **Air is fine**: the
-  room's CO2 is a last estimate that stands still, so only its humidity is
-  judged.
+- **CO2 is fine** (`co2_fine`) instead of **Air is fine**: only the CO2 of
+  the room is judged. It reports no humidity, or a humidity without the
+  temperature it takes to judge it.
+- **Humidity is fine** (`humidity_fine`) instead of **Air is fine**: only
+  the humidity of the room is judged. It has no CO2, or its CO2 is a number
+  that stands still.
 - **Airing time is over** (`airing_time_over`) instead of **Aired enough**:
   the clock ended the airing, so nothing measured that the air is fresh. That
   is when a sensor stopped reporting, the outdoor humidity was unknown, the

@@ -46,6 +46,9 @@ MAX_STEP_MINUTES = 5.0
 SAMPLE_MINUTES = 20.0
 # An open window shorter than this is not an airing.
 MIN_AIRING_MINUTES = 2.0
+# Where an estimate starts for a room said to be aired: fresh, as far as
+# anyone knows.
+AIRED_CO2_PPM = OUTDOOR_CO2_PPM + 100
 # An airing whose window sensor stopped reporting is closed after this long.
 MAX_UNKNOWN_MINUTES = 720.0
 # Not followed for longer than this, with the advice off or Home Assistant
@@ -200,7 +203,7 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     state["airings_today"] += 1
     state["presence_minutes"] = 0.0
     if state["estimated_co2"] is not None:
-        state["estimated_co2"] = OUTDOOR_CO2_PPM + 100
+        state["estimated_co2"] = AIRED_CO2_PPM
     state["session"] = None
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
@@ -294,7 +297,7 @@ def step_room(
     sources: dict[str, list[str]] | None = None,
     detect: bool = True,
     day_start: datetime | None = None,
-    co2_sensor: bool = True,
+    co2_sensor: bool | None = None,
     presence_sensor: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
@@ -327,7 +330,8 @@ def step_room(
 
     `co2_sensor` and `presence_sensor` say whether a sensor linked to the room
     measures CO2 or tells who is in it, reporting or not. A sensor that is
-    quiet can come back; one that was taken out of the room cannot.
+    quiet can come back; one that was taken out of the room cannot. For the
+    CO2, None is for when nothing says which sensors the room has.
     """
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
@@ -483,6 +487,11 @@ def step_room(
     seen = state["co2_seen"] or {}
     seen_at = _parse(seen.get("at"))
     held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
+    # Aired since the sensor last reported: what it read is from before that
+    # airing, so it neither stands in for a missed reading nor is where an
+    # estimate starts.
+    last_aired = _parse(state["last_aired"])
+    aired_since = seen_at is not None and last_aired is not None and last_aired > seen_at
     co2_held = False
     co2_standing = False
     effective_co2: float | None = None
@@ -490,7 +499,12 @@ def step_room(
         state["estimated_co2"] = None
         state["co2_seen"] = {"value": co2, "at": now.isoformat()}
         effective_co2 = co2
-    elif held is not None and seen_at is not None and (now - seen_at).total_seconds() <= CO2_HOLD_MINUTES * 60:
+    elif (
+        held is not None
+        and seen_at is not None
+        and not aired_since
+        and (now - seen_at).total_seconds() <= CO2_HOLD_MINUTES * 60
+    ):
         # The sensor missed a reading or two: the last one still stands, so a
         # stuffy room does not look fresh for a moment.
         effective_co2 = held
@@ -506,26 +520,31 @@ def step_room(
         # Whether anything of the room itself still reports.
         alive = temperature is not None or humidity is not None
         estimate = state["estimated_co2"]
+        # Where an estimate starts once the sensor is quiet: its last
+        # reading, or fresh air when the room was aired since.
+        seed = None if held is None else (AIRED_CO2_PPM if aired_since else held)
         if people is not None:
             # Gone quiet: carry on from what it last measured, not from
             # fresh air.
-            estimate = estimate or held or OUTDOOR_CO2_PPM
-        elif not (co2_sensor or presence_sensor):
+            estimate = estimate or seed or OUTDOOR_CO2_PPM
+        elif co2_sensor is False and not presence_sensor:
             # No sensor of this room measures CO2 or tells who is in it any
             # more: nothing can come back, so nothing is kept to wait for.
             estimate = state["estimated_co2"] = None
-        elif estimate is None and held is not None and co2_sensor and alive:
+        elif estimate is None and seed is not None and co2_sensor is not False:
             # The CO2 sensor went quiet in a room nobody is known to be in:
             # that is no sign of fresh air, so its last reading is where the
             # estimate stands.
-            estimate = held
+            estimate = seed
         if estimate is None:
             # Never measured and nobody known to be in: nothing to go on.
             pass
         elif people is None and not aired and not alive:
             # Every reading of the room is gone, so its sensor is offline:
             # the room has no measurements, like any room whose sensor is.
-            # What was estimated is kept for when it reports again.
+            # What was estimated is kept for when it reports again, and an
+            # airing meanwhile still lowers it.
+            state["estimated_co2"] = round(estimate, 1)
             co2_standing = True
         else:
             # An airing recognised from the readings can still turn out to
@@ -561,6 +580,17 @@ def step_room(
             state["estimated_co2"] = round(estimate, 1)
             effective_co2 = estimate
             co2_standing = people is None and not aired
+    # An estimate stands still while a sensor linked to the room measures
+    # CO2: that sensor is what is quiet, whatever is known of who is in.
+    co2_sensor_silent = co2_standing and co2_sensor is True
+    # The number that stands is that sensor's last reading, untouched.
+    co2_last_reading = bool(
+        co2_sensor_silent
+        and effective_co2 is not None
+        and held is not None
+        and not aired_since
+        and round(effective_co2) == round(held)
+    )
 
     conditions = Conditions(
         temperature=temperature,
@@ -988,6 +1018,10 @@ def step_room(
             # not known. Without its number while nothing else of the room
             # reports either.
             "co2_standing": co2_standing,
+            # It stands because a CO2 sensor of the room is quiet, and
+            # whether the number is still that sensor's last reading.
+            "co2_sensor_silent": co2_sensor_silent,
+            "co2_last_reading": co2_last_reading,
             "occupied": occupied,
             "window_open": window_open,
             "heating": heating,

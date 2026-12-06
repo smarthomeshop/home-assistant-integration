@@ -757,9 +757,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             presence = snapshot.get("presence") or {}
             occupied = presence.get("occupied")
             # Whether a sensor linked to the room measures CO2 or tells who
-            # is in it, reporting or not. Taken as there until the rooms say.
-            capable = (climate.get("co2") or {}).get("capable_sources")
-            co2_sensor = capable is None or capable > 0
+            # is in it, reporting or not. Not known until the rooms say. A
+            # room that keeps its CO2 sensors separate never gets a CO2 of
+            # its own from them.
+            co2_source = climate.get("co2") or {}
+            capable = co2_source.get("capable_sources")
+            co2_sensor = (
+                None if capable is None else capable > 0 and co2_source.get("strategy") != "separate"
+            )
             presence_sensor = not all(key in presence for key in _PRESENCE_SOURCES) or any(
                 presence[key] for key in _PRESENCE_SOURCES
             )

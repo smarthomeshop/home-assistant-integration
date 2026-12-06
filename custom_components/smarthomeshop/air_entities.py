@@ -44,10 +44,10 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # time or limit of the airing, or once the outdoor air no longer dries the
 # room. "paused": a request held back by paused reminders. "check_window":
 # an airing to cool down whose temperature is not reported any more.
-# "co2_fine": nothing to do, judged on the CO2 alone because its humidity
-# cannot be judged without a temperature. "humidity_fine": nothing to do for
-# its humidity, while its CO2 is an estimate that stands still because nobody
-# knows whether the room is in use.
+# "co2_fine" and "humidity_fine": nothing to do, but the room is judged on
+# one of the two only. The air as a whole is called fine when both its CO2
+# and its humidity are judged: a humidity is not judged without a
+# temperature, and an estimate that stands still is no verdict on the CO2.
 # Shown as states of their own, so the entity says what the panel says.
 ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "airing_time_over",
@@ -115,18 +115,16 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     if _air_when_cooler(advice):
         # Also while its reminders are paused.
         return "air_when_cooler"
-    if state == "ok" and advice.get("co2_standing"):
-        # As on its card: its CO2 is an estimate that stands still, so only
-        # the humidity is judged and the air as a whole is not called fine.
-        return "humidity_fine"
-    if (
-        state == "ok"
-        and advice.get("co2") is not None
-        and advice.get("humidity") is not None
-        and advice.get("temperature") is None
-    ):
-        # As on its card: without a temperature only the CO2 is judged.
-        return "co2_fine"
+    if state == "ok":
+        # As on its card: the air as a whole is only called fine when both
+        # are judged. An estimate that stands still is no verdict on the
+        # CO2, and a humidity is not judged without a temperature.
+        co2 = advice.get("co2") is not None and not advice.get("co2_standing")
+        humidity = advice.get("humidity") is not None and advice.get("temperature") is not None
+        if not co2:
+            return "humidity_fine"
+        if not humidity:
+            return "co2_fine"
     shared = advice.get("shared") or {}
     own = advice.get("minutes")
     if (
