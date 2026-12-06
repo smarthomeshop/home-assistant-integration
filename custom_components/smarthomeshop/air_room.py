@@ -284,6 +284,7 @@ def step_room(
     earlier_plans: list[tuple[datetime, dict[str, Any] | None]] | None = None,
     sources: dict[str, list[str]] | None = None,
     detect: bool = True,
+    day_start: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
@@ -308,10 +309,18 @@ def step_room(
     change, a reading is not compared with one from other sensors. `detect`
     False is for a room without a way to air it: its readings do not start an
     airing, as there is no window to have opened.
+
+    `day_start` is the moment the day of `local_date` began. An airing found
+    to have ended before it, noticed late or after a gap, was yesterday's: it
+    counts and is learned from, but not in the counters of today.
     """
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
     _roll_day(state, local_date)
+
+    def today(moment: datetime) -> bool:
+        return day_start is None or moment >= day_start
+
     # A reading no room can have counts as missed: it does not end an airing
     # and is not learned from, and the last real reading stands in for it.
     # Each sensor's readings are checked before the room averages them
@@ -415,6 +424,7 @@ def step_room(
             {},
             previous,
             learn=False,
+            today=today(previous),
         )
     running = state["session"]
     if isinstance(running, dict) and not detect:
@@ -690,7 +700,7 @@ def step_room(
                     finished = now - timedelta(minutes=late)
                     ending = {key: last.get(key) for key in current}
             session = None
-            _finish(state, events, elapsed, ending, finished)
+            _finish(state, events, elapsed, ending, finished, today=today(finished))
 
     session = state["session"]
     airing: dict[str, Any] | None = None
@@ -935,13 +945,16 @@ def _finish(
     now: datetime,
     *,
     learn: bool = True,
+    today: bool = True,
 ) -> None:
     """Close the airing in progress and say so with an `airing_finished` event.
 
     It counts as an airing from two minutes on, or sooner when the advice
     itself asked for less than that. Learning needs two minutes or more, which
     `learn_from_airing` checks for itself. `learn` False is for an airing
-    whose end is not known: it counts, but nothing is learned from it.
+    whose end is not known: it counts, but nothing is learned from it. `today`
+    False is for an airing that ended before this day began: it is not added
+    to the counters of today.
     """
     session = state["session"] or {}
     state["session"] = None
@@ -1004,8 +1017,9 @@ def _finish(
     )
     state["presence_minutes"] *= 1 - replaced
     state["last_aired"] = now.isoformat()
-    state["airings_today"] += 1
-    state["minutes_today"] += elapsed
+    if today:
+        state["airings_today"] += 1
+        state["minutes_today"] += elapsed
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
     start_temperature = (session.get("start") or {}).get("temperature")

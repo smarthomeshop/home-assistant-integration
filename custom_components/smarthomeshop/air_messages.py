@@ -54,6 +54,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_maximum": "This airing has reached the maximum of {minutes} minutes. Close {the_window} now to keep the warmth in. Air again a little later.",
         "why_dry_for": "{room} is already dry.",
         "buttons_also": "The buttons \"{done}\" and \"{snooze}\" also count for {rooms}.",
+        "detected": "This airing was recognised from the measurements, not from a window contact. No window open? Tap \"I did not air\" on the room's card.",
         "open_title": "{room}: the window is still open",
         "still_open": "This airing counts by itself once the window is closed.",
         "test_title": "SmartHomeShop: test message",
@@ -118,6 +119,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_maximum": "Deze luchtbeurt heeft de maximale tijd van {minutes} minuten bereikt. Doe {the_window} nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
         "why_dry_for": "{room} is al droog.",
         "buttons_also": "De knoppen \"{done}\" en \"{snooze}\" gelden ook voor {rooms}.",
+        "detected": "Deze luchtbeurt is herkend aan de metingen, niet via een raamcontact. Stond er geen raam open? Tik dan op \"Ik heb niet gelucht\" op de kaart van de kamer.",
         "open_title": "{room}: het raam staat nog open",
         "still_open": "Deze luchtbeurt telt vanzelf mee zodra het raam dicht is.",
         "test_title": "SmartHomeShop: testbericht",
@@ -182,6 +184,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_maximum": "Diese Lüftung hat die Höchstdauer von {minutes} Minuten erreicht. Schließen Sie {the_window} jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
         "why_dry_for": "{room} ist bereits trocken.",
         "buttons_also": "Die Schaltflächen \"{done}\" und \"{snooze}\" gelten auch für {rooms}.",
+        "detected": "Dieses Lüften wurde an den Messwerten erkannt, nicht über einen Fensterkontakt. War kein Fenster offen? Tippen Sie auf der Karte des Raums auf \"Ich habe nicht gelüftet\".",
         "open_title": "{room}: das Fenster ist noch offen",
         "still_open": "Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
         "test_title": "SmartHomeShop: Testnachricht",
@@ -246,6 +249,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_maximum": "Cette aération a atteint la durée maximale de {minutes} minutes. Fermez {the_window} maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
         "why_dry_for": "l'air de {room} est déjà sec.",
         "buttons_also": "Les boutons \"{done}\" et \"{snooze}\" valent aussi pour {rooms}.",
+        "detected": "Cette aération a été reconnue grâce aux mesures, pas par un contact de fenêtre. Aucune fenêtre ouverte ? Touchez \"Je n'ai pas aéré\" sur la carte de la pièce.",
         "open_title": "{room} : la fenêtre est encore ouverte",
         "still_open": "Cette aération compte d'elle-même dès que la fenêtre est fermée.",
         "test_title": "SmartHomeShop : message de test",
@@ -310,6 +314,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_maximum": "Esta ventilación ha llegado al tiempo máximo de {minutes} minutos. Cierra {the_window} ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
         "why_dry_for": "el aire de {room} ya está seco.",
         "buttons_also": "Los botones \"{done}\" y \"{snooze}\" también cuentan para {rooms}.",
+        "detected": "Esta ventilación se ha reconocido por las mediciones, no por un contacto de ventana. ¿No había ninguna ventana abierta? Toca \"No he ventilado\" en la tarjeta de la habitación.",
         "open_title": "{room}: la ventana sigue abierta",
         "still_open": "Esta ventilación cuenta sola en cuanto cierres la ventana.",
         "test_title": "SmartHomeShop: mensaje de prueba",
@@ -386,6 +391,17 @@ def build_message(
     `kind` is "recommend", "enough" or "close"; `room` the advice of the room
     as the air runtime publishes it.
     """
+    title, message = _message(kind, room, language)
+    if kind in ("enough", "close") and (room.get("airing") or {}).get("source") == "detected":
+        # No window contact saw this airing: an open door between two rooms
+        # can look the same, so the message says how it was noticed and how
+        # to take it back, as the card does.
+        message = f"{message} {_TEXT[message_language(language)]['detected']}"
+    return title, message
+
+
+def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str, str]:
+    """Return the title and the text of a notification for what the room measures."""
     text = _TEXT[message_language(language)]
     name = str(room.get("room_name") or "Room")
     airing = room.get("airing") or {}

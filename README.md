@@ -330,27 +330,27 @@ The details:
   reports the window open right now, nothing is recorded and that airing
   counts by itself once the window closes. The **Aired** button on a phone
   then answers with a short message that says so. When an airing was
-  recognised from the measurements, its card says so, and the room offers
-  **Window is closed** and **I did not air** to correct it. A room whose
-  window contact stopped reporting offers **Window is closed**; while its
-  contact reports the window open again, the airing goes on. Both buttons act
-  only on the airing the card shows: when that one ended and a new one began
-  meanwhile, the new one goes on and the card says so. When a window contact
-  reported the airing since, **I did not air** leaves it alone and the card
-  says it goes on. **Window is closed** also ends the airings that window was
-  doing for other rooms: on a room with a window, those of the rooms aired
-  only through it; on a room aired through one other room, that room's airing
-  and those of the other rooms aired only through it. The card names them
-  under the button, and the button ends only those it named. A ticked contact
-  that Home Assistant no longer has, or that is disabled there, keeps the
-  window from counting as closed, so the room's card names it (a disabled one
-  by the name it still has) and links to the settings to untick it. When no
-  update came for 15 minutes during an airing (Home Assistant was off, or the
-  advice was switched off), the airing ends where it was last seen and the
-  room does not learn from it; a window still open starts a new one. An airing
-  in a room that loses its way to air it (the room it is aired through is set
-  to **No window that opens**, for example) ends at that moment, also without
-  learning from it.
+  recognised from the measurements, its card and the phone messages about it
+  say so, and the room offers **Window is closed** and **I did not air** to
+  correct it. A room whose window contact stopped reporting offers **Window is
+  closed**; while its contact reports the window open again, the airing goes
+  on. Both buttons act only on the airing the card shows: when that one ended
+  and a new one began meanwhile, the new one goes on and the card says so.
+  When a window contact reported the airing since, **I did not air** leaves it
+  alone and the card says it goes on. **Window is closed** also ends the
+  airings that window was doing for other rooms: on a room with a window,
+  those of the rooms aired only through it; on a room aired through one other
+  room, that room's airing and those of the other rooms aired only through it.
+  The card names them under the button, and the button ends only those it
+  named. A ticked contact that Home Assistant no longer has, or that is
+  disabled there, keeps the window from counting as closed, so the room's card
+  names it (a disabled one by the name it still has) and links to the settings
+  to untick it. When no update came for 15 minutes during an airing (Home
+  Assistant was off, or the advice was switched off), the airing ends where it
+  was last seen and the room does not learn from it; a window still open
+  starts a new one. An airing in a room that loses its way to air it (the room
+  it is aired through is set to **No window that opens**, for example) ends at
+  that moment, also without learning from it.
 - **Rooms without a window.** The floor plan knows the windows and the doors
   between rooms. A bathroom or hallway without a window is aired through the
   room next to it, and the advice says which window to open and which doors to
@@ -365,10 +365,14 @@ The details:
   [Updating](#updating)); set one that does not to **Fixed window** in the
   floor plan.
   - **Choosing the room.** When no room to air it through can be found, the
-    advice asks you to choose one in the settings. The rooms a door leads to
-    are listed first. With nothing ticked, the settings name the rooms its
-    doors would air it through: the nearest ones with a window that opens, at
-    most two doors away. That follows the settings as they stand, before you
+    advice asks you to choose one in the settings. The rooms its doors would
+    air it through are listed first, then the other rooms a door leads to, and
+    the boxes keep their place while you tick. The line under **Aired
+    through** says what a save does. With no room ticked that airs it, that is
+    how it is aired: through which rooms by its doors (the nearest ones with a
+    window that opens, at most two doors away), with a window that is assumed,
+    or not at all. With such a room ticked, it says what leaving the boxes
+    blank would give. That follows the settings as they stand, before you
     save: set the room behind its door to **No window that opens** and the
     next room by the doors is named. When none is left, the room is marked
     **No way to air it**, or **Window assumed** when it follows the floor plan
@@ -379,9 +383,11 @@ The details:
     A ticked one without is marked **No window that opens**; a save that ticks
     such a room waits until it is unticked or given a window that opens. One
     ticked before (when a window was removed from the floor plan, for example)
-    stays marked but does not hold other changes. A room, contact or phone you
-    ticked that has since gone stays listed, marked **No longer available**,
-    until you untick it.
+    stays marked but does not hold other changes, and it stays in view also
+    when the room gets a window of its own meanwhile, where a ticked room with
+    a window that opens would win. A room you untick stays in the list until
+    the settings close. A room, contact or phone you ticked that has since
+    gone stays listed, marked **No longer available**, until you untick it.
   - **Nothing to choose.** When no other room has a window that opens yet, the
     card offers **Open floor plan** instead of **Choose a room**, and the
     settings say to draw a window or to set **Window** to **A window that
@@ -464,7 +470,10 @@ keeps running on the settings it had; when the write fails, the settings
 dialog says so and those settings stay. A save only changes the settings you
 changed in the dialog, so a save from another dialog or browser in the
 meantime keeps its changes; when both change the same setting, the last save
-counts.
+counts. When a save is refused because of what the other one changed (the room
+you ticked to air a room through was set to **No window that opens** there,
+say), the dialog shows the settings as they are now with your own changes
+kept, says so, and opens the room it is about.
 
 ### Notifications
 
@@ -652,12 +661,15 @@ room that would air briefly shows **Air now** when that one request airs it
 longer. These are off at first and you can turn them on in the entity
 settings: **Airing need**, **Recommended airing time**, **Estimated humidity
 at the wall**, **Absolute humidity**, **Dew point**, **Airing time today**,
-**Airings today** and **Outdoor absolute humidity**. **Outdoor absolute
-humidity** is the air as measured outside; the advice compares it with the
-room at the room's temperature. When you turn the advice off for the home or a
-room, these entities stay in Home Assistant as unavailable, with the names,
-entity IDs and sensors you turned on, and come back as they were when you turn
-it on again. They are removed when the room is deleted.
+**Airings today** and **Outdoor absolute humidity**. **Airing time today** and
+**Airings today** count the airings that ended today: one that ran over
+midnight counts whole for the new day, and one found afterwards to have ended
+before midnight stays with the day before. **Outdoor absolute humidity** is
+the air as measured outside; the advice compares it with the room at the
+room's temperature. When you turn the advice off for the home or a room, these
+entities stay in Home Assistant as unavailable, with the names, entity IDs and
+sensors you turned on, and come back as they were when you turn it on again.
+They are removed when the room is deleted.
 
 Three actions: `smarthomeshop.mark_room_aired` marks the rooms you name as
 aired (a room whose window contact reports the window open is left out, and
@@ -712,6 +724,11 @@ actions:
   or for where the wind comes from, but it learns how fast each room really
   airs, so a draught you always make, or a window you always tilt, ends up
   in the times it gives.
+- **A door or a window.** Without a window contact an airing is recognised
+  from the readings. A door opened to a room with fresher air, say a bedroom
+  door after a night with it shut, can look the same. The card and the phone
+  message say the airing was recognised from the measurements: tap **I did not
+  air** and it is dropped. A window contact in the room takes the doubt away.
 - **Stairs.** Air is not followed from one floor to another: the floor plan
   only finds the way to a window through doors on the same floor.
 - **Other sensors in the room.** Temperature, humidity and CO2 of a room come

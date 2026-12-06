@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import math
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -2096,6 +2097,69 @@ def test_aired_on_every_copy_of_a_message_counts_once(monkeypatch):
     asyncio.run(restarted._mark_from_phone(room_id, request, sent))
     assert restarted._runtime["bedroom"]["airings_today"] == 1
     assert finished(restarted) == []
+
+
+def test_a_message_about_an_airing_noticed_from_the_readings_says_so(monkeypatch):
+    """No window contact: the phone message says how the airing was noticed, like the card."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    snapshots = {"bedroom": _snapshot(co2=1500.0, occupied=True)}
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"notify": _NOTIFY},
+        snapshots=snapshots,
+        services=["mobile_app_phone"],
+    )
+    for _ in range(4):
+        clock[0] += timedelta(minutes=1)
+        _update(coordinator)
+    # A window opens, or a door to a fresher room: CO2 falls.
+    for minute in range(1, 25):
+        clock[0] += timedelta(minutes=1)
+        snapshots["bedroom"] = _snapshot(co2=420 + (1500 - 420) * math.exp(-(minute - 0.5) / 4), occupied=True)
+        _update(coordinator)
+        if coordinator.data["bedroom"]["state"] == "aired_enough":
+            break
+    assert coordinator.data["bedroom"]["airing"]["source"] == "detected"
+    texts = [call[2]["message"] for call in coordinator.hass.calls if call[2].get("title") == "Bedroom: aired enough"]
+    assert len(texts) == 1
+    assert texts[0].endswith(
+        'This airing was recognised from the measurements, not from a window contact. '
+        'No window open? Tap "I did not air" on the room\'s card.'
+    )
+
+
+def test_an_airing_lost_in_a_gap_over_midnight_is_not_counted_for_the_new_day(monkeypatch):
+    """Home Assistant stops with a window open and is back after midnight, the window closed."""
+    clock = [datetime(2026, 1, 10, 23, 30, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+        states=[State("binary_sensor.window", "off")],
+    )
+    _update(coordinator)
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    for _ in range(5):
+        clock[0] += timedelta(minutes=1)
+        _update(coordinator)
+    assert coordinator._runtime["bedroom"]["session"] is not None
+    last_seen = clock[0]
+    clock[0] = datetime(2026, 1, 11, 0, 20, tzinfo=UTC)
+    coordinator.hass.states.set(State("binary_sensor.window", "off"))
+    _update(coordinator)
+    state = coordinator._runtime["bedroom"]
+    # It counts where it was last seen, which was yesterday: today has none.
+    assert state["session"] is None
+    assert state["last_aired"] == last_seen.isoformat()
+    assert state["today"] == "2026-01-11"
+    assert state["airings_today"] == 0
+    assert state["minutes_today"] == 0
 
 
 def test_aired_after_the_airing_counted_by_itself_adds_nothing(monkeypatch):

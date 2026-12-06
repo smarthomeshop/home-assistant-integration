@@ -641,7 +641,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         self._clear_turned_off(settings)
         now = dt_util.utcnow()
-        local_date = dt_util.as_local(now).date().isoformat()
+        local = dt_util.as_local(now)
+        local_date = local.date().isoformat()
+        # When this day began: an airing found to have ended before it does
+        # not count for today.
+        day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         outdoor = read_outdoor(self.hass, settings["outdoor"])
         outdoor["mean_temperature"] = self._outdoor_mean(outdoor["temperature"], now)
         heating = is_heating(
@@ -722,6 +726,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 self._runtime.get(room_id),
                 now=now,
                 local_date=local_date,
+                day_start=day_start,
                 temperature=measured("temperature"),
                 humidity=measured("humidity"),
                 co2=measured("co2"),

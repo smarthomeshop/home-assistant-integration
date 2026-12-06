@@ -101,6 +101,12 @@ class _Connection:
     def send_error(self, _message_id, code, message):
         self.error = (code, message)
 
+    def send_message(self, message):
+        # An error that says more than its code and text.
+        assert message["type"] == "result" and message["success"] is False
+        self.error = (message["error"]["code"], message["error"]["message"])
+        self.refused = message["error"]
+
 
 def _coordinator(rooms=("bathroom", "bedroom")):
     coordinator = object.__new__(AirAdviceCoordinator)
@@ -508,6 +514,35 @@ def test_two_dialogs_saved_one_after_the_other_both_keep_their_changes(hass):
     assert store.settings["insulation"] == "good"
 
 
+def test_a_room_ticked_in_a_dialog_that_missed_a_save_is_refused_by_name(hass):
+    store = hass.data[DOMAIN]["store"]
+    # Two dialogs open with the same settings: Bedroom follows the floor
+    # plan, where it has a window, and nothing is ticked for Bathroom.
+    overview = _call(air_websocket.ws_get_air, hass, _Connection()).result
+    base = {
+        "settings": overview["settings"],
+        "rooms": {room["room_id"]: room["settings"] for room in overview["rooms"]},
+    }
+    # The other dialog saves Bedroom without a window that opens.
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(), settings=base["settings"],
+        rooms={"bedroom": {**base["rooms"]["bedroom"], "window_mode": "none"}}, base=base,
+    )
+    assert connection.error is None
+    before = store.settings["rooms"].get("bathroom")
+    # This one still shows Bedroom with its window and ticks it for Bathroom:
+    # refused, and the answer names both rooms, which the dialog cannot.
+    connection = _call(
+        air_websocket.ws_set_air_settings, hass, _Connection(), settings=base["settings"],
+        rooms={"bathroom": {**base["rooms"]["bathroom"], "via_room_ids": ["bedroom"]}}, base=base,
+    )
+    assert connection.error is not None and connection.error[0] == "via_closed"
+    assert connection.refused["rooms"] == [{"room_id": "bathroom", "via_room_id": "bedroom"}]
+    assert connection.result is None
+    assert store.settings["rooms"].get("bathroom") == before
+    assert store.settings["rooms"]["bedroom"]["window_mode"] == "none"
+
+
 def test_a_save_with_more_than_can_be_kept_is_refused_whole(hass):
     store = hass.data[DOMAIN]["store"]
     for settings, rooms in (
@@ -555,10 +590,13 @@ def test_a_room_to_air_through_needs_a_window_that_opens(hass):
         settings={"humidity_target": 52}, rooms={"bedroom": {"window_mode": "none"}},
     )
     assert connection.error is not None and connection.error[0] == "via_closed"
+    # The refusal names the room and the room ticked for it.
+    assert connection.refused["rooms"] == [{"room_id": "bathroom", "via_room_id": "bedroom"}]
     connection = _call(
         air_websocket.ws_set_air_room, hass, _Connection(), room_id="bedroom", settings={"window_mode": "none"},
     )
     assert connection.error is not None and connection.error[0] == "via_closed"
+    assert connection.refused["rooms"] == [{"room_id": "bathroom", "via_room_id": "bedroom"}]
     assert "bedroom" not in store.settings["rooms"]
     assert store.settings["rooms"]["bathroom"]["via_room_ids"] == ["bedroom"]
     # Unticked in the same save: accepted.

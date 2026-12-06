@@ -265,6 +265,116 @@ export function airRoute(roomId: string, rooms: AirRouteRoom[]): AirRouteFound {
 }
 
 /**
+ * The rooms offered under Aired through, in the order shown: `near` at
+ * first, `all` on request. The rooms its doors would air it through come
+ * first, in the order the help names them, then the rooms it is aired
+ * through now. Neither the order nor what is listed follows the ticks, so a
+ * box stays where it is when it is ticked or unticked: a room ticked when
+ * the settings opened or since (`kept`) stays listed, also without a window
+ * that opens.
+ */
+export function airViaChoices(options: {
+  roomId: string;
+  rooms: { id: string; opens: boolean }[];
+  /** The rooms a door leads to. */
+  doors: string[];
+  /** What its doors give with nothing ticked, from `airDoorRoute`. */
+  doorRoute: string[];
+  /** The rooms it is aired through as saved. */
+  current: string[];
+  kept: string[];
+}): { all: string[]; near: string[] } {
+  const { roomId, rooms, doors, doorRoute, current, kept } = options;
+  const lead = [...doorRoute, ...current];
+  const rank = (id: string): number => (lead.indexOf(id) + 1) || lead.length + 1;
+  const listed = new Set(kept);
+  const all = rooms
+    .filter(other => other.id !== roomId && (other.opens || listed.has(other.id)))
+    .map(other => other.id)
+    .sort((left, right) => rank(left) - rank(right));
+  // A door leads to the likely ones: those first, the rest on request.
+  const close = new Set([...doors, ...lead, ...kept]);
+  return { all, near: all.filter(id => close.has(id)) };
+}
+
+/**
+ * The help under Aired through: what a save does with the boxes as they
+ * are. `route` is how the room is aired as the dialog stands and `blank`
+ * the same with nothing ticked, both from `airRoute`; `names` are the rooms
+ * of `blank.via`. With a ticked room that airs it, the help says what
+ * leaving the boxes blank gives; else what airs it now. `doorsNow` is for a
+ * room the doors air as saved, which a save leaves so.
+ */
+export function airViaHelp(
+  route: AirRouteFound,
+  blank: AirRouteFound,
+  ticked: string[],
+  names: string[],
+  doorsNow = false,
+): AirPhrase {
+  // A ticked room only airs it when a window opens there.
+  const chosen = ticked.some(id => route.via.includes(id));
+  if (blank.via.length) {
+    return !ticked.length && doorsNow
+      ? ['Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: names }]
+      : ['Leave blank to air it through {rooms}, from the doors in the floor plan.', { rooms: names }];
+  }
+  if (!blank.hasWindow) {
+    return chosen
+      ? ['Leave blank and nothing airs it: no room behind its doors has a window that opens.']
+      : ['No room with a window that opens was found behind its doors. Choose the room it is aired through.'];
+  }
+  if (blank.source === 'assumed') {
+    return chosen
+      ? ['Leave blank and the advice assumes a window here.']
+      : ['The advice assumes a window here. Tick a room with a window that opens to air it through.'];
+  }
+  return chosen
+    ? ['Leave blank to use its own window from the floor plan.']
+    : ['Its own window from the floor plan is used. Tick a room to air it through that room instead.'];
+}
+
+function airPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function airSame(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => airSame(item, right[index]));
+  }
+  if (airPlain(left) && airPlain(right)) {
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return [...keys].every(key => airSame(left[key], right[key]));
+  }
+  return left === right;
+}
+
+/**
+ * Catch open settings up with what is stored now, after a save from another
+ * dialog: a setting left as it was loaded follows the stored value, one
+ * changed here stays, with what it was loaded as, so the next save still
+ * changes only that. Nested settings go field by field and a list as a
+ * whole, like the merge of a save (`_merged` in air_websocket.py).
+ */
+export function airRebase<T>(local: T, base: T, stored: T): { local: T; base: T } {
+  if (airPlain(local) && airPlain(base) && airPlain(stored)) {
+    const nextLocal: Record<string, unknown> = {};
+    const nextBase: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(stored), ...Object.keys(local)])) {
+      const next = key in stored
+        ? airRebase(local[key], base[key], stored[key])
+        : { local: local[key], base: base[key] };
+      if (next.local !== undefined) nextLocal[key] = next.local;
+      if (next.base !== undefined) nextBase[key] = next.base;
+    }
+    return { local: nextLocal as T, base: nextBase as T };
+  }
+  if (!airSame(local, base)) return { local, base };
+  const copy = (): T => (stored === undefined ? stored : JSON.parse(JSON.stringify(stored)));
+  return { local: copy(), base: copy() };
+}
+
+/**
  * Ticked items that are no longer offered (a contact, phone or room that is
  * gone), each once: listed after the others, so they can be unticked.
  */

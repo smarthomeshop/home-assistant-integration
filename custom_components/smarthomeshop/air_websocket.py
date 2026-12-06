@@ -210,14 +210,20 @@ _VIA_CLOSED = "A room ticked to air another room through has no window that open
 class _ViaClosed(Exception):
     """A save would tick a room to air through that has no window that opens."""
 
+    def __init__(self, pairs: set[tuple[str, str]]) -> None:
+        super().__init__()
+        # Each room with the room ticked for it, in a fixed order.
+        self.pairs = sorted(pairs)
+
 
 def _check_routes(
     store, before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]]
 ) -> None:
     """Refuse a save that adds such a choice; ones the floor plan made stay shown."""
     rooms = [room for room in store.get_rooms() if room.get("id")]
-    if closed_routes(rooms, after) - closed_routes(rooms, before):
-        raise _ViaClosed
+    added = closed_routes(rooms, after) - closed_routes(rooms, before)
+    if added:
+        raise _ViaClosed(added)
 
 
 async def _save_settings(
@@ -229,8 +235,15 @@ async def _save_settings(
     """
     try:
         await store.async_update_air_settings(change)
-    except _ViaClosed:
-        connection.send_error(msg["id"], "via_closed", _VIA_CLOSED)
+    except _ViaClosed as refused:
+        # With the rooms it is about. The settings that sent it may not know
+        # them: the room ticked there can have lost its window in a save
+        # from another dialog in the meantime.
+        answer = websocket_api.error_message(msg["id"], "via_closed", _VIA_CLOSED)
+        answer["error"]["rooms"] = [
+            {"room_id": room_id, "via_room_id": other} for room_id, other in refused.pairs
+        ]
+        connection.send_message(answer)
         return False
     except Exception:
         LOGGER.exception("Failed to save the air advice settings")

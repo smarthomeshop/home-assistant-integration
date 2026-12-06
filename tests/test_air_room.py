@@ -51,6 +51,7 @@ class Room:
             self.state,
             now=self.now,
             local_date=self.now.date().isoformat(),
+            day_start=datetime(self.now.year, self.now.month, self.now.day, tzinfo=UTC),
             limits=AirSettings(),
             samples=self.samples,
             volume=self.volume,
@@ -481,6 +482,59 @@ def test_an_airing_ended_by_hand_just_after_midnight_counts_for_the_new_day():
     room.step()
     assert room.result["airings_today"] == 1
     assert room.state["minutes_today"] == minutes
+
+
+def test_an_airing_that_ended_before_midnight_stays_out_of_the_new_day():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    room.now = datetime(2026, 1, 15, 23, 44, tzinfo=UTC)
+    for _ in range(4):
+        room.step()
+    # The window is open from 23:48 to 23:56: CO2 falls, then stays level.
+    kinds = []
+    for minute in range(1, 9):
+        kinds += room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert room.result["airing"]["source"] == "detected"
+    level = room.defaults["co2"]
+    while "airing_finished" not in kinds:
+        kinds = room.step(co2=level)
+        assert room.now < datetime(2026, 1, 16, 0, 30, tzinfo=UTC)
+    # Noticed after midnight that it had ended before.
+    assert room.now >= datetime(2026, 1, 16, 0, 0, tzinfo=UTC)
+    ended = datetime.fromisoformat(room.state["last_aired"])
+    assert ended < datetime(2026, 1, 16, 0, 0, tzinfo=UTC)
+    assert room.events[-1]["counted"] is True
+    # It was yesterday's airing: today has none yet.
+    assert room.state["today"] == "2026-01-16"
+    assert room.result["airings_today"] == 0
+    assert room.result["minutes_today"] == 0
+
+
+def test_an_airing_lost_in_a_gap_over_midnight_stays_out_of_the_new_day():
+    room = Room(co2=1500.0, occupied=True)
+    room.now = datetime(2026, 1, 15, 23, 40, tzinfo=UTC)
+    room.step()
+    room.step(window_open=True)
+    for _ in range(3):
+        room.step(co2=1200.0)
+    # Home Assistant was stopped from 23:45 until 00:15; the window is closed by then.
+    assert room.step(30, window_open=False, co2=700.0) == ["airing_finished"]
+    assert room.events[-1]["counted"] is True
+    assert room.events[-1]["aired_minutes"] == 3
+    assert room.state["last_aired"] == datetime(2026, 1, 15, 23, 45, tzinfo=UTC).isoformat()
+    assert room.state["today"] == "2026-01-16"
+    assert room.result["airings_today"] == 0
+    assert room.result["minutes_today"] == 0
+
+    # Seen for the last time after midnight: that one is today's.
+    room = Room(co2=1500.0, occupied=True)
+    room.now = datetime(2026, 1, 15, 23, 57, tzinfo=UTC)
+    room.step()
+    room.step(window_open=True)
+    for _ in range(3):
+        room.step(co2=1200.0)
+    assert room.step(30, window_open=False, co2=700.0) == ["airing_finished"]
+    assert room.result["airings_today"] == 1
+    assert room.result["minutes_today"] == 3
 
 
 def test_after_i_did_not_air_the_same_fall_starts_no_new_airing():
