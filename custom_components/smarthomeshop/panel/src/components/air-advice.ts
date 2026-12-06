@@ -34,6 +34,7 @@ import {
   airWindowIsNeeded,
   airWindowOwn,
   airSnoozed,
+  airStanding,
   airUrgency,
   AIR_MAX_CONTACTS,
   AIR_MAX_PHONES,
@@ -1910,6 +1911,8 @@ export class AirAdviceSection extends LitElement {
     const routeHint = airRouteHint(advice, room.plan, admin, !nothingToChoose);
     // Cooling down with no outdoor temperature at all: when to close.
     const coolBlind = airCoolBlind(advice, room.plan);
+    // Its CO2 is an estimate that stands still: why, and who can see to it.
+    const standing = this._p(airStanding(advice, admin));
     return html`
       <article class="room" aria-labelledby="air-room-${room.room_id}" data-room-card=${room.room_id}>
         <div class="room-head">
@@ -1941,6 +1944,7 @@ export class AirAdviceSection extends LitElement {
           <p class="progress-label" aria-hidden="true">${progressLabel}</p>
         ` : nothing}
         ${reason ? html`<p class="why">${reason}</p>` : nothing}
+        ${standing ? html`<p class="hint" data-standing><ha-icon icon="mdi:access-point-network-off"></ha-icon><span>${standing}</span></p>` : nothing}
         ${effect ? html`
           <p class="hint ${advice?.effect || ''}">
             <ha-icon icon=${advice?.effect === 'dries' ? 'mdi:water-minus-outline' : advice?.effect === 'moistens' ? 'mdi:water-plus-outline' : 'mdi:water-outline'}></ha-icon>
@@ -2058,9 +2062,10 @@ export class AirAdviceSection extends LitElement {
     const fixedOnly = Boolean(room.plan.fixed_only);
     const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));
     // No advice: the sensors of a room are linked in the floor plan. A
-    // humidity without its temperature is a sensor to check, not to link.
+    // humidity without its temperature is a sensor to check, not to link,
+    // and so is the sensor an estimate that stands still waits for.
     const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose
-      || !advice.available && !needed && advice.humidity == null);
+      || !advice.available && !needed && advice.humidity == null && !advice.co2_standing);
     const pause = !paused && (advice.recommended || needed) && !room.plan.route_missing;
     const scoped = [mark ? 'Mark as aired' : '', paused ? 'Resume' : '', pause ? 'Pause reminders' : ''].filter(Boolean);
     const count = (ending ? (detected ? 2 : 1) : 0) + (choose ? 1 : 0) + (plan ? 1 : 0) + scoped.length;

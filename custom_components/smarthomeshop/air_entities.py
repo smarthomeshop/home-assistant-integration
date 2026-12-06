@@ -45,7 +45,9 @@ GRAMS_PER_CUBIC_METRE = "g/m³"
 # room. "paused": a request held back by paused reminders. "check_window":
 # an airing to cool down whose temperature is not reported any more.
 # "co2_fine": nothing to do, judged on the CO2 alone because its humidity
-# cannot be judged without a temperature.
+# cannot be judged without a temperature. "humidity_fine": nothing to do for
+# its humidity, while its CO2 is an estimate that stands still because nobody
+# knows whether the room is in use.
 # Shown as states of their own, so the entity says what the panel says.
 ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "airing_time_over",
@@ -56,6 +58,7 @@ ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "paused",
     "check_window",
     "co2_fine",
+    "humidity_fine",
 ]
 # Closing for these reasons is routine; a room that cooled down too far, or
 # that was open far too long, is asked to close in so many words.
@@ -112,6 +115,10 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     if _air_when_cooler(advice):
         # Also while its reminders are paused.
         return "air_when_cooler"
+    if state == "ok" and advice.get("co2_standing"):
+        # As on its card: its CO2 is an estimate that stands still, so only
+        # the humidity is judged and the air as a whole is not called fine.
+        return "humidity_fine"
     if (
         state == "ok"
         and advice.get("co2") is not None

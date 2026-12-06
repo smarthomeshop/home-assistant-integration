@@ -385,55 +385,239 @@ def test_an_airing_lowers_a_standing_estimate_whoever_is_in_the_room():
     assert room.state["estimated_co2"] == aired
     assert room.result["co2_standing"] is True
     assert room.result["recommended"] is False
-    # The humidity is measured, so the room still has advice.
-    assert room.result["state"] == "ok"
-    assert room.result["available"] is True
+    # Nothing asks. The estimate that stands goes with the advice, so the
+    # card and the sensor call the humidity fine and not the air.
+    assert (room.result["state"], room.result["available"]) == ("ok", True)
 
 
-def test_a_standing_estimate_alone_never_says_the_air_is_fine():
-    # A presence sensor is all this room has.
-    room = Room(co2=None, occupied=True, temperature=None, humidity=None)
+def test_a_standing_estimate_never_says_the_air_is_fine():
+    # Nobody is in this room and its humidity is fine.
+    room = Room(co2=None, occupied=False)
     room.step()
     for _ in range(6):
         room.step(5)
-    assert room.result["scores"].keys() == {"co2"}
+    assert room.result["scores"].keys() >= {"co2", "humidity"}
     assert room.result["state"] == "ok"
     assert room.result["available"] is True
 
-    # A few missed readings change nothing.
+    # A few missed readings of the presence sensor change nothing.
     for _ in range(10):
         room.step(occupied=None)
     assert room.result["available"] is True
     assert room.result["co2_standing"] is False
-    # Gone for longer: nothing is measured and nobody knows who is in the
-    # room, so it does not say the air is fine.
+    # Gone for longer: the humidity is still judged and fine, but nobody
+    # knows who is in the room. The estimate that stands goes with the
+    # advice, so the card and the sensor say that the humidity is fine and
+    # not that the air is.
     room.step(occupied=None)
     assert room.result["co2_standing"] is True
+    assert room.result["co2"] is not None
     assert room.result["state"] == "ok"
-    assert room.result["available"] is False
+    assert room.result["recommended"] is False
+    assert room.result["available"] is True
     for _ in range(24):
         room.step(5)
-    assert room.result["available"] is False
-    # With a temperature next to it: still nothing that says how the air is.
-    room.step(temperature=25.0)
-    assert room.result["scores"].keys() == {"co2", "cooling"}
-    assert room.result["state"] == "ok"
-    assert room.result["available"] is False
-    room.step(temperature=None, occupied=False)
+    assert (room.result["state"], room.result["available"], room.result["co2_standing"]) == ("ok", True, True)
+    # Too humid: that it says as always, with the estimate next to it.
+    room.step(humidity=78.0)
+    assert room.result["state"] != "ok"
+    assert room.result["available"] is True
+    assert room.result["co2_standing"] is True
+    room.step(humidity=50.0)
+    assert (room.result["state"], room.result["co2_standing"]) == ("ok", True)
+    # Known again: fine is fine.
+    room.step(occupied=False)
+    assert room.result["co2_standing"] is False
     assert room.result["available"] is True
 
-    # A request it made earlier is not taken back by the sensor going quiet.
-    stuffy = _stuffy_by_estimate(temperature=None, humidity=None)
-    for _ in range(40):
-        assert stuffy.step(5, occupied=None) == []
-    assert stuffy.result["co2_standing"] is True
+    # With only a temperature next to the estimate nothing of the room is
+    # judged, so there is no advice at all.
+    warm = Room(co2=None, occupied=False, humidity=None, temperature=25.0)
+    warm.step()
+    for _ in range(12):
+        warm.step(occupied=None)
+    assert warm.result["scores"].keys() == {"co2", "cooling"}
+    assert warm.result["co2_standing"] is True
+    assert warm.result["available"] is False
+
+    # A room that asked and is said to be aired: fresh as far as anyone
+    # knows, which is still no verdict on its CO2.
+    stuffy = _stuffy_by_estimate()
+    for _ in range(4):
+        stuffy.step(5, occupied=None)
     assert stuffy.result["state"] == "air"
-    assert stuffy.result["available"] is True
-    # Said to be aired: fresh as far as anyone knows, and nothing to show.
     stuffy.state = mark_aired(stuffy.state, stuffy.now, stuffy.now.date().isoformat())
     stuffy.step()
     assert stuffy.result["recommended"] is False
-    assert stuffy.result["available"] is False
+    assert (stuffy.result["state"], stuffy.result["available"], stuffy.result["co2_standing"]) == ("ok", True, True)
+    # Without a humidity next to it, it has no advice.
+    bare = _stuffy_by_estimate(humidity=None)
+    for _ in range(4):
+        bare.step(5, occupied=None)
+    assert bare.result["state"] == "air"
+    bare.state = mark_aired(bare.state, bare.now, bare.now.date().isoformat())
+    bare.step()
+    assert (bare.result["co2_standing"], bare.result["available"]) == (True, False)
+
+
+def test_a_room_whose_every_reading_is_gone_has_no_measurements():
+    # A presence sensor is all this room has, and somebody was in it for hours.
+    room = _stuffy_by_estimate(temperature=None, humidity=None)
+    assert room.result["scores"].keys() == {"co2"}
+    asked = room.state["estimated_co2"]
+
+    # Its sensor goes offline. A few missed readings change nothing.
+    for _ in range(10):
+        room.step(occupied=None)
+    assert room.result["state"] == "air"
+    held = room.state["estimated_co2"]
+    assert held > asked
+    # After that the room has no measurements, like any room whose sensor is
+    # offline: it does not go on asking on a number nothing can update, and
+    # it does not say the air is fine.
+    for _ in range(72):
+        assert room.step(5) == []
+        assert room.result["co2"] is None
+        assert room.result["co2_estimated"] is False
+        assert room.result["state"] == "unknown"
+        assert room.result["recommended"] is False
+        assert room.result["available"] is False
+        # What was estimated is kept, and said to be.
+        assert room.result["co2_standing"] is True
+        assert room.state["estimated_co2"] == held
+    # Online again: the estimate carries on from where it stood, so the room
+    # asks again.
+    room.step(occupied=True)
+    assert room.result["co2_standing"] is False
+    assert room.state["estimated_co2"] > held
+    assert room.result["state"] == "air"
+    assert room.result["available"] is True
+
+    # An airing while it is offline still lowers what is kept.
+    room.step(occupied=None)
+    for _ in range(12):
+        room.step(occupied=None)
+    assert room.result["co2"] is None
+    kept = room.state["estimated_co2"]
+    room.step(window_open=True)
+    for _ in range(20):
+        room.step()
+    assert room.state["estimated_co2"] < kept - 300
+    assert room.result["airing"] is not None
+    room.step(window_open=False)
+    room.step(5)
+    assert room.result["co2"] is None
+    assert room.result["co2_standing"] is True
+
+    # A room with a CO2 sensor that goes offline as a whole keeps nothing:
+    # there is no estimate, and its last reading does not stand in for one.
+    measured = Room(co2=1500.0, occupied=None)
+    for _ in range(5):
+        measured.step()
+    assert measured.result["state"] == "air"
+    for _ in range(11):
+        measured.step(co2=None, temperature=None, humidity=None)
+    assert measured.result["co2"] is None
+    assert measured.result["co2_standing"] is False
+    assert measured.state["estimated_co2"] is None
+    assert measured.result["available"] is False
+    # Back online while its CO2 is still quiet, as a sensor that warms up
+    # is: the last reading is where the estimate stands, so the stuffy room
+    # does not look fresh meanwhile.
+    measured.step(temperature=20.5, humidity=50.0)
+    assert (measured.result["co2"], measured.result["co2_standing"]) == (1500, True)
+    assert (measured.result["state"], measured.result["reason"]) == ("air", "co2")
+
+    # A humidity or a temperature alone is the room still reporting: the
+    # estimate stands with its number, and the room goes on asking.
+    for gone in ("temperature", "humidity"):
+        partly = _stuffy_by_estimate(**{gone: None})
+        for _ in range(12):
+            partly.step(occupied=None)
+        assert partly.result["co2"] is not None, gone
+        assert (partly.result["co2_standing"], partly.result["state"]) == (True, "air"), gone
+
+
+def test_a_co2_sensor_gone_quiet_is_no_fresh_air_in_a_room_nobody_is_known_to_be_in():
+    # Stuffy by its own CO2 sensor, the window closed, the humidity fine, and
+    # nothing tells who is in the room.
+    room = Room(co2=1500.0, occupied=None)
+    room.step()
+    for _ in range(5):
+        room.step()
+    assert room.result["state"] == "air"
+    assert room.result["reason"] == "co2"
+    assert room.result["co2_estimated"] is False
+
+    # The CO2 sensor stops; temperature and humidity go on. Its last reading
+    # stands for ten minutes, as a reading.
+    for _ in range(10):
+        assert room.step(co2=None) == []
+    assert room.result["co2_held"] is True
+    # After that it is where the estimate stands: the room goes on asking,
+    # for hours, and never says the air is fine.
+    for _ in range(72):
+        assert room.step(5) == []
+        assert room.result["co2"] == 1500
+        assert room.result["co2_held"] is False
+        assert room.result["co2_estimated"] is True
+        assert room.result["co2_standing"] is True
+        assert room.result["state"] == "air"
+        assert room.result["reason"] == "co2"
+        assert room.result["recommended"] is True
+        assert room.result["available"] is True
+    # The sensor reports again: its reading is what counts.
+    room.step(co2=1450.0)
+    assert room.result["co2_estimated"] is False
+    assert room.result["co2_standing"] is False
+    assert room.state["estimated_co2"] is None
+
+    # A sensor that stops in a room that was fresh: nothing asks, and the
+    # estimate that stands keeps the air from being called fine.
+    fresh = Room(co2=620.0, occupied=None)
+    fresh.step()
+    for _ in range(12):
+        fresh.step(co2=None)
+    assert fresh.result["co2"] == 620
+    assert (fresh.result["state"], fresh.result["available"], fresh.result["co2_standing"]) == ("ok", True, True)
+    # With nothing but a temperature next to it, the room has no advice.
+    bare = Room(co2=620.0, occupied=None, humidity=None)
+    bare.step()
+    for _ in range(12):
+        bare.step(co2=None)
+    assert (bare.result["co2"], bare.result["co2_standing"], bare.result["available"]) == (620, True, False)
+
+
+def test_an_estimate_is_not_kept_for_a_sensor_taken_out_of_the_room():
+    room = _stuffy_by_estimate()
+    for _ in range(12):
+        room.step(occupied=None)
+    assert room.result["co2_standing"] is True
+    assert room.result["state"] == "air"
+    # The presence sensor is taken out of the room, but a CO2 sensor is
+    # linked to it: that can still tell, so the estimate waits for it.
+    room.step(presence_sensor=False)
+    assert room.result["co2_standing"] is True
+    # No sensor of the room measures CO2 or tells who is in it any more:
+    # nothing can bring the estimate back, so the room is judged on what it
+    # still measures, like a room that never had one.
+    room.step(co2_sensor=False)
+    assert room.state["estimated_co2"] is None
+    assert room.result["co2"] is None
+    assert room.result["co2_standing"] is False
+    assert room.result["state"] == "ok"
+    assert room.result["available"] is True
+
+    # A CO2 sensor taken out of a room nobody is known to be in: its last
+    # reading is not where an estimate starts.
+    measured = Room(co2=1500.0, occupied=None)
+    for _ in range(5):
+        measured.step()
+    for _ in range(12):
+        measured.step(co2=None, co2_sensor=False)
+    assert measured.result["co2"] is None
+    assert measured.result["co2_standing"] is False
+    assert measured.state["estimated_co2"] is None
 
 
 def test_the_closed_room_of_a_noticed_airing_stands_still_with_presence_unknown():
@@ -1950,12 +2134,12 @@ def test_a_co2_sensor_that_missed_the_start_still_judges_the_airing():
     assert room.result["state"] == "aired_enough"
     assert room.result["airing"]["timed"] is False
 
-    # Without a presence sensor nothing estimates the CO2 while it is gone:
-    # the airing starts on humidity alone, and the returning reading still
-    # sets the target it has to reach.
-    room = Room(co2=1500.0, humidity=75.0, occupied=None)
+    # Nobody is known to be in the room and its CO2 sensor has not reported
+    # yet, so there is no estimate: the airing starts on humidity alone, and
+    # the first reading still sets the target it has to reach.
+    room = Room(co2=None, humidity=75.0, occupied=None)
     room.step()
-    room.step(11, co2=None)
+    room.step(11)
     room.step(window_open=True)
     session = room.state["session"]
     assert session["start"]["co2"] is None

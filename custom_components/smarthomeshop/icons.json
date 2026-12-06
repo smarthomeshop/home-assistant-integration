@@ -20,7 +20,8 @@
           "time_to_close": "mdi:window-closed",
           "paused": "mdi:bell-sleep-outline",
           "check_window": "mdi:thermometer-off",
-          "co2_fine": "mdi:molecule-co2"
+          "co2_fine": "mdi:molecule-co2",
+          "humidity_fine": "mdi:water-check-outline"
         }
       },
       "air_need": {

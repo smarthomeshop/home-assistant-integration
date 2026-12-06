@@ -2139,13 +2139,18 @@ def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():
     assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1, "limited_by": None, "brief": None}
 
 
-def _landing(landing=("airing", None, 28.0), study=("close_window", "heat"), bedroom=29.0):
+def _landing(
+    landing=("airing", None, 28.0),
+    study=("close_window", "heat"),
+    bedroom=29.0,
+    bedroom_state=("airing", None),
+):
     """A landing without a window, aired through a bedroom and a study, at 27 degrees outside."""
     started = "2026-07-10T15:00:00+00:00"
     data = {
         "bedroom": {
             "room_id": "bedroom", "room_name": "Bedroom", "has_window": True, "via": [],
-            "state": "airing", "close_reason": None,
+            "state": bedroom_state[0], "close_reason": bedroom_state[1],
             "temperature": bedroom, "outdoor_temperature": 27.0,
             "airing": {"started": started, "remaining_minutes": None},
         },
@@ -2201,6 +2206,54 @@ def test_the_heat_of_one_room_leaves_the_window_open_that_still_cools_another():
         held = data["landing"]["airing"]
         assert (held["warmer_outside"], held["still_cools"]) == (True, ["Bedroom"])
         assert held["waiting_for"] == ["Bedroom"]
+
+
+def test_a_hallway_goes_on_through_a_window_that_stays_open_only_for_it():
+    # The bedroom is fresh itself and warmer than it is outside; the landing
+    # still needs air; the study closes for the heat.
+    done = ("aired_enough", None)
+    data, runtime = _landing(bedroom_state=done)
+    air_runtime._share_windows(data, runtime)
+    assert _said(data) == {
+        # Kept open for the landing, as a room that is done is.
+        "bedroom": ("airing", None, None),
+        "study": ("close_window", "heat", None),
+        # Not closed for the study's heat while that window stays open: the
+        # two cards agree about it.
+        "landing": ("airing", None, None),
+    }
+    assert data["bedroom"]["airing"]["waiting_for"] == ["Landing"]
+    kept = {room_id: dict(data[room_id]) for room_id in ("bedroom", "landing")}
+    # The study's window is shut: nothing changes for the other two.
+    data, runtime = _landing(bedroom_state=done, study=("ok", None))
+    air_runtime._share_windows(data, runtime)
+    assert {room_id: data[room_id] for room_id in kept} == kept
+
+    # The same for a bedroom that will not get any cooler but is still a
+    # little warmer than it is outside.
+    data, runtime = _landing(bedroom_state=("close_window", "not_cooler"), bedroom=27.3)
+    air_runtime._share_windows(data, runtime)
+    assert _said(data)["bedroom"] == ("airing", None, None)
+    assert data["bedroom"]["airing"]["not_cooler"] is True
+    assert _said(data)["landing"] == ("airing", None, None)
+
+    # A bedroom that is not warmer than it is outside lets the heat in as
+    # well: its window closes with the study's, and the landing with them.
+    data, runtime = _landing(bedroom_state=done, bedroom=26.8)
+    air_runtime._share_windows(data, runtime)
+    closed_for = {"room_name": "Study", "cooled": None, "limited_by": None, "brief": None}
+    assert _said(data) == {
+        "bedroom": ("close_window", "heat", closed_for),
+        "study": ("close_window", "heat", None),
+        "landing": ("close_window", "heat", closed_for),
+    }
+    # The landing's own heat is about both windows: a bedroom that is done
+    # closes for it, however warm it is.
+    data, runtime = _landing(landing=("close_window", "heat", 26.2), bedroom_state=done, study=("ok", None))
+    air_runtime._share_windows(data, runtime)
+    assert (data["bedroom"]["state"], data["bedroom"]["close_reason"]) == ("close_window", "heat")
+    assert data["bedroom"]["close_from"]["room_name"] == "Landing"
+    assert (data["landing"]["state"], data["landing"]["close_reason"]) == ("close_window", "heat")
 
 
 def test_the_heat_of_one_room_still_closes_a_linked_window_that_cools_nothing():
@@ -2432,6 +2485,71 @@ def test_a_routine_airing_without_a_co2_reading_says_its_time_is_over(monkeypatc
     assert message == "The planned airing time is over. You can close the window."
     events = [data for name, data in coordinator.hass.events if data.get("type") == "aired_enough"]
     assert [event["measured"] for event in events] == [False]
+
+
+def test_an_estimate_stands_for_a_sensor_that_can_come_back_and_not_for_one_taken_away(monkeypatch):
+    """The room step hears from the room's snapshot which sensors the room still has."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def snapshot(occupied, *, capable, sources):
+        result = _snapshot(co2=None, occupied=occupied)
+        result["climate"]["co2"]["capable_sources"] = capable
+        result["presence"].update(
+            positive_sources=sources if occupied else [],
+            negative_sources=[],
+            unknown_sources=sources if occupied is None else [],
+        )
+        return result
+
+    def estimate(last, **kwargs):
+        snapshots = {"bedroom": snapshot(True, capable=0, sources=["binary_sensor.presence"])}
+        coordinator = _coordinator(monkeypatch, [_room("bedroom")], snapshots=snapshots)
+        for _ in range(60):
+            clock[0] += timedelta(minutes=1)
+            _update(coordinator)
+        assert coordinator.data["bedroom"]["co2"] > 450
+        assert coordinator.data["bedroom"]["co2_standing"] is False
+        snapshots["bedroom"] = last(**kwargs) if kwargs else last()
+        # Who was last seen in the room counts for ten more minutes.
+        for _ in range(12):
+            clock[0] += timedelta(minutes=1)
+            _update(coordinator)
+        built = coordinator.data["bedroom"]["co2"]
+        for _ in range(30):
+            clock[0] += timedelta(minutes=1)
+            _update(coordinator)
+        return built, coordinator.data["bedroom"]
+
+    # The presence sensor is quiet and still linked: what was estimated stands.
+    built, room = estimate(snapshot, occupied=None, capable=0, sources=["binary_sensor.presence"])
+    assert built > 450
+    assert (room["co2"], room["co2_standing"]) == (built, True)
+    # A CO2 sensor that is linked and quiet keeps it just the same.
+    built, room = estimate(snapshot, occupied=None, capable=1, sources=[])
+    assert (room["co2"], room["co2_standing"]) == (built, True)
+    # Nothing linked to the room measures CO2 or tells who is in it: nothing can bring it back.
+    _built, room = estimate(snapshot, occupied=None, capable=0, sources=[])
+    assert (room["co2"], room["co2_standing"]) == (None, False)
+    assert room["state"] == "ok"
+    # A snapshot that does not say which sensors there are takes nothing away.
+    built, room = estimate(lambda: _snapshot(co2=None, occupied=None))
+    assert (room["co2"], room["co2_standing"]) == (built, True)
+
+    # Nor does one that is silent about one kind of sensor and counts none of the other.
+    def silent_about(kind):
+        result = snapshot(None, capable=0, sources=[])
+        if kind == "co2":
+            del result["climate"]["co2"]["capable_sources"]
+        else:
+            for key in ("positive_sources", "negative_sources", "unknown_sources"):
+                del result["presence"][key]
+        return result
+
+    for kind in ("co2", "presence"):
+        built, room = estimate(silent_about, kind=kind)
+        assert (room["co2"], room["co2_standing"]) == (built, True), kind
 
 
 def test_an_airing_lost_in_a_gap_over_midnight_is_not_counted_for_the_new_day(monkeypatch):

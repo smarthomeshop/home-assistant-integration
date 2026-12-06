@@ -294,6 +294,8 @@ def step_room(
     sources: dict[str, list[str]] | None = None,
     detect: bool = True,
     day_start: datetime | None = None,
+    co2_sensor: bool = True,
+    presence_sensor: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
@@ -322,6 +324,10 @@ def step_room(
     `day_start` is the moment the day of `local_date` began. An airing found
     to have ended before it, noticed late or after a gap, was yesterday's: it
     counts and is learned from, but not in the counters of today.
+
+    `co2_sensor` and `presence_sensor` say whether a sensor linked to the room
+    measures CO2 or tells who is in it, reporting or not. A sensor that is
+    quiet can come back; one that was taken out of the room cannot.
     """
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
@@ -479,26 +485,17 @@ def step_room(
     held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
     co2_held = False
     co2_standing = False
+    effective_co2: float | None = None
     if co2 is not None:
         state["estimated_co2"] = None
         state["co2_seen"] = {"value": co2, "at": now.isoformat()}
-        effective_co2: float | None = co2
+        effective_co2 = co2
     elif held is not None and seen_at is not None and (now - seen_at).total_seconds() <= CO2_HOLD_MINUTES * 60:
         # The sensor missed a reading or two: the last one still stands, so a
         # stuffy room does not look fresh for a moment.
         effective_co2 = held
         co2_held = True
-    elif occupied is None and state["estimated_co2"] is None:
-        effective_co2 = None
     else:
-        # Gone quiet: carry on from what it last measured, not from fresh air.
-        estimate = state["estimated_co2"] or held or OUTDOOR_CO2_PPM
-        # An airing recognised from the readings can still turn out to be
-        # none ("I did not air"): what the closed room would have reached
-        # meanwhile is kept with it, to go back to.
-        provisional = session is not None and session.get("source") == "detected"
-        if provisional and not _is_number(session.get("closed_co2")):
-            session["closed_co2"] = round(estimate, 1)
         # Nobody knows whether the room is in use: that is not an empty room.
         # What the closed room does meanwhile cannot be worked out, so its
         # estimate stands where it was and a room that asked for air goes on
@@ -506,33 +503,64 @@ def step_room(
         # whoever is in the room.
         people = None if occupied is None else (1.0 if occupied else 0.0)
         aired = session is not None and bool(session.get("time_constant"))
-        if step > 0:
-            if provisional and people is not None:
-                session["closed_co2"] = round(
-                    co2_after_presence(
-                        float(session["closed_co2"]),
+        # Whether anything of the room itself still reports.
+        alive = temperature is not None or humidity is not None
+        estimate = state["estimated_co2"]
+        if people is not None:
+            # Gone quiet: carry on from what it last measured, not from
+            # fresh air.
+            estimate = estimate or held or OUTDOOR_CO2_PPM
+        elif not (co2_sensor or presence_sensor):
+            # No sensor of this room measures CO2 or tells who is in it any
+            # more: nothing can come back, so nothing is kept to wait for.
+            estimate = state["estimated_co2"] = None
+        elif estimate is None and held is not None and co2_sensor and alive:
+            # The CO2 sensor went quiet in a room nobody is known to be in:
+            # that is no sign of fresh air, so its last reading is where the
+            # estimate stands.
+            estimate = held
+        if estimate is None:
+            # Never measured and nobody known to be in: nothing to go on.
+            pass
+        elif people is None and not aired and not alive:
+            # Every reading of the room is gone, so its sensor is offline:
+            # the room has no measurements, like any room whose sensor is.
+            # What was estimated is kept for when it reports again.
+            co2_standing = True
+        else:
+            # An airing recognised from the readings can still turn out to
+            # be none ("I did not air"): what the closed room would have
+            # reached meanwhile is kept with it, to go back to.
+            provisional = session is not None and session.get("source") == "detected"
+            if provisional and not _is_number(session.get("closed_co2")):
+                session["closed_co2"] = round(estimate, 1)
+            if step > 0:
+                if provisional and people is not None:
+                    session["closed_co2"] = round(
+                        co2_after_presence(
+                            float(session["closed_co2"]),
+                            people,
+                            volume,
+                            step,
+                            CLOSED_AIR_CHANGES_PER_HOUR,
+                        ),
+                        1,
+                    )
+                if aired:
+                    estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
+                        -step / session["time_constant"]
+                    )
+                elif people is not None:
+                    estimate = co2_after_presence(
+                        estimate,
                         people,
                         volume,
                         step,
                         CLOSED_AIR_CHANGES_PER_HOUR,
-                    ),
-                    1,
-                )
-            if aired:
-                estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
-                    -step / session["time_constant"]
-                )
-            elif people is not None:
-                estimate = co2_after_presence(
-                    estimate,
-                    people,
-                    volume,
-                    step,
-                    CLOSED_AIR_CHANGES_PER_HOUR,
-                )
-        state["estimated_co2"] = round(estimate, 1)
-        effective_co2 = estimate
-        co2_standing = people is None and not aired
+                    )
+            state["estimated_co2"] = round(estimate, 1)
+            effective_co2 = estimate
+            co2_standing = people is None and not aired
 
     conditions = Conditions(
         temperature=temperature,
@@ -933,15 +961,16 @@ def step_room(
                     second=0, microsecond=0
                 )
 
-    # A temperature alone says nothing about the air itself, and neither does
-    # an estimate that stands still because nobody knows whether the room is
-    # in use: with nothing else measured, the room has advice only while it
-    # asks for something or while it is being aired. It never says the air is
-    # fine on those alone.
-    unmeasured = {"cooling", "co2"} if co2_standing else {"cooling"}
-    nothing_measured = set(advice.scores) <= unmeasured
+    # A temperature alone says nothing about the air itself, and an estimate
+    # that stands still because nobody knows whether the room is in use says
+    # nothing about the air now: with nothing else judged, the room has
+    # advice only while it asks for something or while it is being aired.
+    # With its humidity judged it has advice, but `co2_standing` goes with
+    # it: the card and the Air advice sensor then say that the humidity is
+    # fine, never that the air is.
+    judged = set(advice.scores) - ({"co2"} if co2_standing else set())
     available = bool(advice.scores) and not (
-        nothing_measured and advice.state in ("ok", "unknown") and airing is None
+        judged <= {"cooling"} and advice.state in ("ok", "unknown") and airing is None
     )
     result = advice.as_dict()
     result.update(
@@ -956,7 +985,8 @@ def step_room(
             # The last reading, standing in for a few missed ones.
             "co2_held": co2_held,
             # An estimate that stands still: whether the room is in use is
-            # not known.
+            # not known. Without its number while nothing else of the room
+            # reports either.
             "co2_standing": co2_standing,
             "occupied": occupied,
             "window_open": window_open,

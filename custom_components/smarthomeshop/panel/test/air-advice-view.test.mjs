@@ -6,6 +6,9 @@ import {
   airCoolBlind,
   airDiagnosis,
   airGone,
+  airHumidityFine,
+  airStanding,
+  airTooFewReadings,
   airEffect,
   airHeadline,
   airPickerOpen,
@@ -436,6 +439,17 @@ test('every sentence is translated in every language', () => {
       collect(airDiagnosis(missing, window, admin)?.text);
       sources.add(airBadge(missing, NOW).label);
     }
+  }
+  for (const admin of [true, false]) {
+    for (const readings of [{ available: true }, { humidity: null }, { temperature: null, humidity: null, co2: null, state: 'unknown' }]) {
+      const standing = advice({ state: 'ok', recommended: false, available: false, co2: 640, co2_estimated: true, co2_standing: true, ...readings });
+      collect(airHeadline(standing, window, admin));
+      collect(airDiagnosis(standing, window, admin)?.text);
+      collect(airStanding(standing, admin));
+      collect(airWindowOwn({ ...standing, shared: plan() }, window));
+      sources.add(airBadge(standing, NOW).label);
+    }
+    collect(airStanding(advice({ co2_estimated: true, co2_standing: true }), admin));
   }
   for (const reason of ['co2', 'humidity', 'mould', 'cooling']) {
     collect(airReason(advice({ reason })));
@@ -1003,7 +1017,7 @@ test('a room with too few readings says which one is missing', () => {
   assert.ok(source.includes("unmeasured ? nothing : html`<span>${this._t('Still learning this room')}</span>`"));
   // An administrator gets a way to where sensors are linked, unless only a
   // temperature is missing next to a humidity: that sensor is to check.
-  assert.ok(source.includes("const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose\n      || !advice.available && !needed && advice.humidity == null);"));
+  assert.ok(source.includes("const plan = admin && !advice.airing && (Boolean(room.plan.route_missing) && nothingToChoose\n      || !advice.available && !needed && advice.humidity == null && !advice.co2_standing);"));
   // With no room to choose, Open floor plan takes the place of Choose a room,
   // unless the windows are fixed glazing: then the settings come too.
   assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));"));
@@ -1392,17 +1406,98 @@ test('a CO2 reading kept while the sensor is quiet is said as the last reading',
 test('an estimate that stands still while nobody knows who is in the room says so', () => {
   const standing = advice({ co2: 1480, co2_estimated: true, co2_standing: true });
   const said = airReason(standing);
-  assert.deepEqual(said, ['CO2 was last estimated at {value} ppm. Whether the room is in use is not known now, so the estimate stays where it was.', { value: 1480 }]);
+  assert.deepEqual(said, ['CO2 was last estimated at {value} ppm.', { value: 1480 }]);
+  // Why it stands still, and who can see to it, on a line of its own.
+  const why = airStanding(standing);
+  const whyUser = airStanding(standing, false);
+  assert.deepEqual(why, ['Whether this room is in use is not known now, so its CO2 estimate is kept as it was. Check the SmartHomeShop sensors of this room in Home Assistant.']);
+  assert.deepEqual(whyUser, ['Whether this room is in use is not known now, so its CO2 estimate is kept as it was. An administrator can check its sensors.']);
   for (const language of ['nl', 'de', 'fr', 'es']) {
     assert.ok(PANEL_TRANSLATIONS[language][said[0]].includes('{value}'), language);
+    assert.ok(PANEL_TRANSLATIONS[language][why[0]], language);
+    assert.ok(PANEL_TRANSLATIONS[language][whyUser[0]], language);
     assert.notEqual(panelText({ language }, 'last estimate'), 'last estimate');
   }
+  // Also while the room is aired: the number under it is still the last estimate.
+  assert.deepEqual(airStanding(advice({ state: 'airing', co2: 900, co2_estimated: true, co2_standing: true, airing: { elapsed_minutes: 3, planned_minutes: 5 } })), why);
+  // Not for an estimate that moves, a reading, or a room with no number to explain.
+  assert.equal(airStanding(advice({ co2: 1480, co2_estimated: true })), null);
+  assert.equal(airStanding(advice()), null);
+  assert.equal(airStanding(advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null, co2_standing: true })), null);
+  // An airing of a room that is offline shows no number either.
+  assert.equal(airStanding(advice({ state: 'airing', temperature: null, humidity: null, co2: null, co2_standing: true, airing: { elapsed_minutes: 3, planned_minutes: 5 } })), null);
+  assert.equal(airStanding(null), null);
   // A reading of the sensor itself is never called an estimate that stands.
   assert.equal(airReason(advice({ co2: 1480, co2_estimated: true, co2_held: true, co2_standing: true }))[0], 'CO2 was {value} ppm at the last reading.');
   assert.equal(airReason(advice({ co2: 1480, co2_standing: true }))[0], 'CO2 is {value} ppm.');
   // The chip under it calls the number the last estimate, not a current one.
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
   assert.match(source, /advice\.co2_estimated && !advice\.co2_held \? html` <small>\$\{this\._t\(advice\.co2_standing \? 'last estimate' : 'estimated'\)\}<\/small>`/);
+  // The line is drawn right under the number it explains, for administrators and others in their own words.
+  assert.match(source, /const standing = this\._p\(airStanding\(advice, admin\)\);/);
+  assert.match(source, /\$\{reason \? html`<p class="why">\$\{reason\}<\/p>` : nothing\}\n\s+\$\{standing \? html`<p class="hint" data-standing><ha-icon icon="mdi:access-point-network-off"><\/ha-icon><span>\$\{standing\}<\/span><\/p>` : nothing\}/);
+});
+
+test('a room with an estimate that stands still is never called fine as a whole', () => {
+  // Nothing asks, humidity and temperature are judged: the verdict is on the humidity alone.
+  const fine = advice({ state: 'ok', recommended: false, reason: null, need: 0, scores: { co2: 0, humidity: 0 }, minutes: null, co2: 640, co2_estimated: true, co2_standing: true });
+  assert.equal(airHumidityFine(fine), true);
+  assert.equal(airTooFewReadings(fine), false);
+  assert.deepEqual(airBadge(fine, NOW), { label: 'Humidity is fine', tone: 'good' });
+  assert.notEqual(airBadge({ ...fine, co2_standing: false }, NOW).label, 'Humidity is fine');
+  assert.deepEqual(airHeadline(fine, window), ['No need to air for its humidity right now.']);
+  // Why its CO2 is not judged is the line under it; nothing else is to be checked.
+  assert.equal(airDiagnosis(fine, window), null);
+  assert.equal(airDiagnosis(fine, window, false), null);
+  assert.equal(airStanding(fine)[0], 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. Check the SmartHomeShop sensors of this room in Home Assistant.');
+  assert.equal(airStanding(fine, false)[0], 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. An administrator can check its sensors.');
+  // In the list it stands with the rooms that ask nothing, before those without advice.
+  assert.equal(airUrgency(fine, NOW), airUrgency(advice({ state: 'ok', recommended: false }), NOW));
+  assert.ok(airUrgency(fine, NOW) < airUrgency(advice({ state: 'unknown', available: false }), NOW));
+  // A room that asks, is aired or has no advice is not this case, whatever stands still in it.
+  assert.equal(airHumidityFine(advice({ state: 'air', co2_standing: true })), false);
+  assert.equal(airHumidityFine(advice({ state: 'airing', co2_standing: true, airing: { elapsed_minutes: 3, planned_minutes: 5 } })), false);
+  assert.equal(airHumidityFine(advice({ state: 'ok', available: false, co2_standing: true })), false);
+  assert.equal(airHumidityFine(advice({ state: 'ok' })), false);
+  assert.equal(airHumidityFine(null), false);
+
+  // Only a temperature next to the estimate: nothing of the room is judged, and the card says why.
+  for (const readings of [{ humidity: null }, { temperature: null }, { temperature: null, humidity: null }]) {
+    const unjudged = advice({ state: 'ok', recommended: false, reason: null, scores: { co2: 0 }, minutes: null, available: false, co2: 640, co2_estimated: true, co2_standing: true, ...readings });
+    assert.equal(airHumidityFine(unjudged), false);
+    assert.deepEqual(airBadge(unjudged, NOW), { label: 'Not enough measurements', tone: 'muted' });
+    assert.deepEqual(airHeadline(unjudged, window), ['Whether this room is in use is not known now, so its air is not judged.']);
+    // The sensor it waits for is checked, not a sensor with CO2 or humidity added.
+    assert.deepEqual(airDiagnosis(unjudged, window), { icon: 'mdi:access-point-network-off', text: ['Check the SmartHomeShop sensors of this room in Home Assistant.'] });
+    assert.deepEqual(airDiagnosis(unjudged, window, false), { icon: 'mdi:access-point-network-off', text: ['An administrator can check its sensors.'] });
+    assert.equal(airStanding(unjudged), null);
+  }
+
+  // Nothing of the room reports: no number is shown, and the same sensors are pointed at.
+  const silent = advice({ state: 'unknown', recommended: false, reason: null, scores: {}, minutes: null, available: false, temperature: null, humidity: null, co2: null, co2_estimated: false, co2_standing: true });
+  assert.equal(airTooFewReadings(silent), false);
+  assert.deepEqual(airBadge(silent, NOW), { label: 'No measurements', tone: 'muted' });
+  assert.deepEqual(airHeadline(silent, window), ['No measurements from this room right now.']);
+  assert.deepEqual(airDiagnosis(silent, window), { icon: 'mdi:access-point-network-off', text: ['Check the SmartHomeShop sensors of this room in Home Assistant.'] });
+  assert.deepEqual(airDiagnosis(silent, window, false), { icon: 'mdi:access-point-network-off', text: ['An administrator can check its sensors.'] });
+  // A room that never had an estimate is still asked for a sensor that measures.
+  assert.equal(airDiagnosis(advice({ state: 'unknown', available: false, temperature: null, humidity: null, co2: null }), window).text[0], 'Check that a SmartHomeShop sensor with CO2 or humidity is linked to this room and online.');
+
+  // Its sensors are checked in Home Assistant, so the floor plan is not offered for them.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.match(source, /\|\| !advice\.available && !needed && advice\.humidity == null && !advice\.co2_standing\);/);
+});
+
+test('a room whose window is needed says what is known of its own air', () => {
+  const needed = { state: 'ok', recommended: false, reason: null, minutes: null, shared: plan(), co2: 640, co2_estimated: true, co2_standing: true };
+  assert.deepEqual(airWindowOwn(advice(needed), window), ['The humidity in this room itself is fine.']);
+  assert.deepEqual(airWindowOwn(advice({ ...needed, available: false, humidity: null }), window), ['Whether this room itself is in use is not known now, so its air is not judged.']);
+  assert.deepEqual(airWindowOwn(advice({ ...needed, available: false, state: 'unknown', temperature: null, humidity: null, co2: null }), window), ['This room itself has no readings right now.']);
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const text of ['The humidity in this room itself is fine.', 'Whether this room itself is in use is not known now, so its air is not judged.']) {
+      assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
+    }
+  }
 });
 
 test('a pause does not hide the hint to air once it is cooler outside', () => {

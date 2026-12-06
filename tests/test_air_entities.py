@@ -52,6 +52,21 @@ def test_a_room_judged_on_its_co2_alone_says_so():
     assert _advice_value({**fine, "humidity": None}) == "ok"
 
 
+def test_a_room_whose_co2_estimate_stands_still_is_judged_on_its_humidity():
+    fine = {
+        "state": "ok", "co2": 640, "co2_estimated": True, "co2_standing": True,
+        "humidity": 48, "temperature": 20.5,
+    }
+    assert _advice_value(fine) == "humidity_fine"
+    assert "humidity_fine" in ADVICE_OPTIONS
+    # An estimate that moves judges the air as a whole, and so does a reading.
+    assert _advice_value({**fine, "co2_standing": False}) == "ok"
+    assert _advice_value({**fine, "co2_estimated": False, "co2_standing": False}) == "ok"
+    # A room that asks says so, whatever stands still in it.
+    assert _advice_value({**fine, "state": "air", "co2": 1480}) == "air"
+    assert _advice_value({**fine, "state": "airing"}) == "airing"
+
+
 def test_every_advice_state_has_a_name_and_an_icon():
     icons = json.loads((COMPONENT / "icons.json").read_text())["entity"]["sensor"]["air_advice"]["state"]
     for path in [COMPONENT / "strings.json", *sorted((COMPONENT / "translations").glob("*.json"))]:

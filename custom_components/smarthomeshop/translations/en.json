@@ -216,7 +216,8 @@
           "time_to_close": "Time to close",
           "paused": "Paused",
           "check_window": "Check the window",
-          "co2_fine": "CO2 is fine"
+          "co2_fine": "CO2 is fine",
+          "humidity_fine": "Humidity is fine"
         }
       },
       "air_need": {

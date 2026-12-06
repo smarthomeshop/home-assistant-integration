@@ -106,7 +106,10 @@ export interface AirAdvice {
   co2_estimated: boolean;
   /** The CO2 sensor is quiet for a moment: this is its last reading. */
   co2_held?: boolean;
-  /** An estimate that stands still: whether the room is in use is not known. */
+  /**
+   * An estimate that stands still: whether the room is in use is not known.
+   * Without its number (`co2` is null) while nothing else of the room reports.
+   */
   co2_standing?: boolean;
   outdoor_temperature: number | null;
   /** True or false from a window contact, null when none reports. */
@@ -520,8 +523,17 @@ const raised = (advice: AirAdvice): boolean => {
 };
 
 /**
- * Some readings, but none the advice can go on: only a temperature, or a
- * humidity without the temperature it needs.
+ * Nothing asks for an airing, but the CO2 is an estimate that stands still:
+ * the humidity is judged, the air as a whole is not. The integration gives
+ * such a room advice only when its humidity is judged.
+ */
+export const airHumidityFine = (advice: AirAdvice | null): boolean =>
+  Boolean(advice && advice.available && !advice.airing && advice.co2_standing && advice.state === 'ok');
+
+/**
+ * Some readings, but none the advice can go on: only a temperature, a
+ * humidity without the temperature it needs, or an estimate that stands
+ * still with nothing next to it that is judged.
  */
 export const airTooFewReadings = (advice: AirAdvice | null): boolean =>
   Boolean(advice && !advice.available && !advice.airing
@@ -534,6 +546,8 @@ export const airTooFewReadings = (advice: AirAdvice | null): boolean =>
 export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute | null = null): { label: string; tone: AirTone } => {
   // Fine itself, but the request of the rooms behind it needs its window.
   if (advice && airWindowIsNeeded(advice, route)) return { label: 'Window needed', tone: 'urgent' };
+  // Its CO2 is an estimate that stands still: only the humidity is judged.
+  if (airHumidityFine(advice)) return { label: 'Humidity is fine', tone: 'good' };
   if (!advice || !advice.available && !advice.airing) {
     return { label: airTooFewReadings(advice) ? 'Not enough measurements' : 'No measurements', tone: 'muted' };
   }
@@ -777,9 +791,12 @@ export const airDiagnosis = (
 ): { icon: string; text: AirPhrase } | null => {
   if (advice && (advice.available || advice.airing)) return null;
   if (airWindowIsNeeded(advice, route)) return null;
-  const damp = Boolean(advice && advice.humidity != null && advice.temperature == null);
+  // Its estimate waits for a sensor that is quiet: no other sensor is asked for.
+  const standing = Boolean(advice?.co2_standing);
+  const damp = Boolean(!standing && advice && advice.humidity != null && advice.temperature == null);
   const icon = damp ? 'mdi:thermometer-off' : 'mdi:access-point-network-off';
   if (!admin) return { icon, text: ['An administrator can check its sensors.'] };
+  if (standing) return { icon, text: ['Check the SmartHomeShop sensors of this room in Home Assistant.'] };
   if (damp) {
     return { icon, text: ['The humidity can only be judged together with the temperature. Check the SmartHomeShop sensors of this room in Home Assistant.'] };
   }
@@ -843,9 +860,13 @@ export const airHeadline = (
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
+  // Its CO2 is an estimate that stands still: the humidity alone is judged.
+  if (airHumidityFine(advice)) return ['No need to air for its humidity right now.'];
   // What the room reports. What is missing, and who can see to it, follows
   // under it (airDiagnosis).
   if (advice && airTooFewReadings(advice)) {
+    // An estimate that stands still, and nothing next to it that is judged.
+    if (advice.co2_standing) return ['Whether this room is in use is not known now, so its air is not judged.'];
     return advice.humidity != null && advice.temperature == null
       ? ['This room reports its humidity but not its temperature.']
       : ['This room reports only its temperature.'];
@@ -943,6 +964,19 @@ export type AirNumber = (value: number, digits: number) => string;
 
 const plainNumber: AirNumber = (value, digits) => value.toFixed(digits);
 
+/**
+ * On the card of a room whose CO2 is an estimate that stands still: why it
+ * does, and who can see to it. A room without advice says so in its headline
+ * instead.
+ */
+export const airStanding = (advice: AirAdvice | null, admin = true): AirPhrase | null => {
+  // No number on the card, or no advice: nothing to explain here.
+  if (!advice || !advice.co2_standing || advice.co2 == null || !advice.available) return null;
+  return [admin
+    ? 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. Check the SmartHomeShop sensors of this room in Home Assistant.'
+    : 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. An administrator can check its sensors.'];
+};
+
 /** Why the room asks for fresh air, or why airing has to wait. */
 export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNumber): AirPhrase | null => {
   if (!advice || !advice.reason || !EXPLAINED.includes(advice.state)) return null;
@@ -952,9 +986,10 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
       // Held for a few minutes while the sensor is quiet: a reading, not a guess.
       if (advice.co2_held) return ['CO2 was {value} ppm at the last reading.', { value: advice.co2 }];
       // Nobody knows whether the room is in use: no empty room, so the
-      // estimate does not fall and the room goes on asking.
+      // estimate does not fall and the room goes on asking. Why it stands
+      // still is said under it (airStanding).
       if (advice.co2_estimated && advice.co2_standing) {
-        return ['CO2 was last estimated at {value} ppm. Whether the room is in use is not known now, so the estimate stays where it was.', { value: advice.co2 }];
+        return ['CO2 was last estimated at {value} ppm.', { value: advice.co2 }];
       }
       return advice.co2_estimated
         ? ['CO2 is estimated at {value} ppm from how long the room is in use.', { value: advice.co2 }]
@@ -1086,6 +1121,9 @@ export const airWindowNeeded = (advice: AirAdvice | null, route: AirRoute | null
 
 /** What a room whose window is needed lacks to judge its own air, as its own headline says it. */
 const airOwnTooFew = (advice: AirAdvice): AirPhrase => {
+  if (advice.co2_standing) {
+    return ['Whether this room itself is in use is not known now, so its air is not judged.'];
+  }
   if (advice.humidity != null && advice.temperature == null) {
     return ['This room itself reports its humidity but not its temperature, so its air is not judged.'];
   }
@@ -1101,6 +1139,8 @@ export const airWindowOwn = (advice: AirAdvice | null, route: AirRoute | null): 
   const many = (route?.route_windows ?? 1) > 1;
   switch (advice.state) {
     case 'ok':
+      // Its CO2 is an estimate that stands still: the humidity is judged.
+      if (airHumidityFine(advice)) return ['The humidity in this room itself is fine.'];
       // Too little measured to judge its air: said so, not called fine.
       if (!advice.available) return airOwnTooFew(advice);
       return advice.co2 != null && advice.humidity != null && advice.temperature == null

@@ -216,7 +216,8 @@
           "time_to_close": "Tijd om dicht te doen",
           "paused": "Gepauzeerd",
           "check_window": "Controleer het raam",
-          "co2_fine": "CO2 is goed"
+          "co2_fine": "CO2 is goed",
+          "humidity_fine": "Luchtvochtigheid is goed"
         }
       },
       "air_need": {

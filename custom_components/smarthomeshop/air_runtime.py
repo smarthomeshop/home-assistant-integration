@@ -100,6 +100,8 @@ _WINDOW_LIMITS = ("heat", "cooled", "limit", "brief", "long")
 # The advice takes these back once it is clearly cooler outside again: their
 # message then comes off the phones, and may be sent again.
 _TAKEN_BACK = ("heat", "not_cooler")
+# Where the room runtime lists the sensors that tell who is in a room.
+_PRESENCE_SOURCES = ("positive_sources", "negative_sources", "unknown_sources")
 # Thermostat modes in which it can heat.
 _HEATING_MODES = ("heat", "auto", "heat_cool")
 # A thermostat that stopped heating a moment ago still means heating season.
@@ -752,7 +754,15 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 ids = entry.get("source_ids")
                 return [str(item) for item in ids] if entry.get("available") and isinstance(ids, list) else []
 
-            occupied = (snapshot.get("presence") or {}).get("occupied")
+            presence = snapshot.get("presence") or {}
+            occupied = presence.get("occupied")
+            # Whether a sensor linked to the room measures CO2 or tells who
+            # is in it, reporting or not. Taken as there until the rooms say.
+            capable = (climate.get("co2") or {}).get("capable_sources")
+            co2_sensor = capable is None or capable > 0
+            presence_sensor = not all(key in presence for key in _PRESENCE_SOURCES) or any(
+                presence[key] for key in _PRESENCE_SOURCES
+            )
             airing_volume, opening, slowdown = airing_capacity(room_id, by_id, route)
             # The rooms this room is aired through that are still warming up.
             waits = (
@@ -788,6 +798,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 sources={metric: sensors(metric) for metric in ("temperature", "humidity", "co2")},
                 # Nor is a drop in the readings (a door opened) an airing there.
                 detect=not route.missing,
+                co2_sensor=co2_sensor,
+                presence_sensor=presence_sensor,
             )
             self._runtime[room_id] = state
             result.update(
@@ -2337,6 +2349,12 @@ def _share_windows(
         for room_id in airing
     }
 
+    def own_window(room_id: str, other: str) -> bool:
+        """Whether a room shares no window with that room and is warmer than it is outside."""
+        return not windows[room_id] & windows[other] and cools(
+            room_id, data[room_id].get("outdoor_temperature")
+        )
+
     def spared(room_id: str, other: str) -> bool:
         """Whether the heat another room closes for leaves this room's window open.
 
@@ -2344,15 +2362,18 @@ def _share_windows(
         through, each have a window of their own. The heat one of them closes
         for is about its window: closing the other one keeps no heat out of
         it, and stops a room that is still cooling down. The hallway between
-        them goes on being aired through the window that stays open.
+        them goes on being aired through the window that stays open, also
+        when the room at that window is done itself and only keeps it open
+        for the hallway.
         """
         if before[other][1] != "heat":
             return False
         if data[room_id].get("has_window"):
-            return not windows[room_id] & windows[other] and cools(
-                room_id, data[room_id].get("outdoor_temperature")
-            )
-        return bool(through[room_id])
+            return own_window(room_id, other)
+        return bool(through[room_id]) or any(
+            member in before and data[member].get("has_window") and own_window(member, other)
+            for member in windows[room_id]
+        )
 
     for room_id in airing:
         room = data[room_id]

@@ -216,7 +216,8 @@
           "time_to_close": "Zeit zum Schließen",
           "paused": "Pausiert",
           "check_window": "Fenster prüfen",
-          "co2_fine": "CO2 ist gut"
+          "co2_fine": "CO2 ist gut",
+          "humidity_fine": "Luftfeuchtigkeit ist gut"
         }
       },
       "air_need": {
