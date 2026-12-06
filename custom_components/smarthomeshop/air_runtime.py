@@ -1573,7 +1573,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # An airing is going on: finish it instead of adding another.
                 samples = self._samples.get(room_id) or []
                 state, events = end_airing(
-                    state, now, latest=samples[-1] if samples else None, aired=True
+                    state,
+                    now,
+                    latest=samples[-1] if samples else None,
+                    aired=True,
+                    local_date=local_date,
                 )
             else:
                 state = mark_aired(state, now, local_date)
@@ -1648,6 +1652,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # A window contact turned up during it and reported it open.
             raise AiringGoesOn("A window contact reported this airing")
         now = dt_util.utcnow()
+        local_date = dt_util.as_local(now).date().isoformat()
 
         def close(target: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             samples = self._samples.get(target) or []
@@ -1656,6 +1661,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 now,
                 latest=samples[-1] if samples else None,
                 aired=aired if target == room_id else True,
+                local_date=local_date,
             )
 
         state, events = close(room_id)

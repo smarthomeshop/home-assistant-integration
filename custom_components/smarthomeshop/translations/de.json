@@ -379,7 +379,7 @@
     },
     "radar_in_two_rooms": {
       "title": "{radar} ist mit mehr als einem Raum verknüpft",
-      "description": "**{radar}** ist mit diesen Räumen verknüpft: {rooms}. Ein Radar kann nicht unterscheiden, welchen dieser Räume es sieht, daher bleibt die Anwesenheit dort unbekannt.\n\nÖffne **SmartHomeShop.io > Grundriss-Designer** und entferne das Radar aus allen Räumen bis auf einen. Diese Meldung verschwindet von selbst."
+      "description": "**{radar}** ist mit diesen Räumen verknüpft: {rooms}. Ein Radar kann nicht unterscheiden, welchen dieser Räume es sieht, daher bleibt die Anwesenheit dort unbekannt.\n\nÖffnen Sie **SmartHomeShop.io > Grundriss-Designer** und entfernen Sie das Radar aus allen Räumen bis auf einen. Diese Meldung verschwindet von selbst."
     },
     "room_data_repaired": {
       "title": "Raumdaten wurden repariert",
@@ -387,7 +387,7 @@
         "step": {
           "confirm": {
             "title": "Raumdaten wurden repariert",
-            "description": "Ein Teil der gespeicherten Daten dieser Räume konnte nicht gelesen werden: {rooms}. Nur die beschädigten Teile, etwa eine Zone mit ungültigen Punkten, wurden entfernt. Die Räume und ihre Entitäten funktionieren weiter.\n\nPrüfe diese Räume im Grundriss-Designer. Eine Kopie der ursprünglichen Daten bleibt erhalten, bis du absendest."
+            "description": "Ein Teil der gespeicherten Daten dieser Räume konnte nicht gelesen werden: {rooms}. Nur die beschädigten Teile, etwa eine Zone mit ungültigen Punkten, wurden entfernt. Die Räume und ihre Entitäten funktionieren weiter.\n\nPrüfen Sie diese Räume im Grundriss-Designer. Eine Kopie der ursprünglichen Daten bleibt erhalten, bis Sie absenden."
           }
         }
       }
@@ -398,7 +398,7 @@
         "step": {
           "confirm": {
             "title": "Gespeicherte Raumdaten konnten nicht gelesen werden",
-            "description": "{count} gespeicherte Räume sind beschädigt und können nicht angezeigt werden. Eine Kopie liegt in `.storage/smarthomeshop.rooms` unter `invalid_rooms`.\n\nSende ab, um diese Kopie zu löschen, sobald du sie nicht mehr brauchst."
+            "description": "{count} gespeicherte Räume sind beschädigt und können nicht angezeigt werden. Eine Kopie liegt in `.storage/smarthomeshop.rooms` unter `invalid_rooms`.\n\nSenden Sie ab, um diese Kopie zu löschen, sobald Sie sie nicht mehr brauchen."
           }
         }
       }
@@ -409,7 +409,7 @@
         "step": {
           "confirm": {
             "title": "Gescannte Fenster wurden zu Fenstern zum Öffnen",
-            "description": "Fenster aus einem Apple-RoomPlan-Scan wurden als \"Festes Fenster\" gespeichert. Die Lüftungsempfehlung liest den Fenstertyp, daher wurden sie in diesen Räumen zu Fenstern zum Öffnen: {rooms}.\n\nLässt sich ein Fenster dort wirklich nicht öffnen, stelle es im Grundriss-Designer wieder auf **Festes Fenster**. Sende ab, um diese Meldung zu schließen."
+            "description": "Fenster aus einem Apple-RoomPlan-Scan wurden als **Festes Fenster** gespeichert. Die Lüftungsempfehlung liest den Fenstertyp, daher wurden sie in diesen Räumen zu Fenstern zum Öffnen: {rooms}.\n\nLässt sich ein Fenster dort wirklich nicht öffnen, stellen Sie es im Grundriss-Designer wieder auf **Festes Fenster**. Senden Sie ab, um diese Meldung zu schließen."
           }
         }
       }

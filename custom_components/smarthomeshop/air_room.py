@@ -212,17 +212,22 @@ def end_airing(
     *,
     latest: dict[str, Any] | None,
     aired: bool,
+    local_date: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Return the state after somebody ended a recognised airing by hand.
 
     `aired` True means the window was closed just now: the airing counts and
     is learned from. False means the readings fooled the recognition and no
-    window was open: the airing is dropped without a trace.
+    window was open: the airing is dropped without a trace. `local_date` is
+    the day it ends on, so an airing ended just after midnight, before the
+    room was looked at again, counts for the new day.
     """
     state = normalise_room_state(state)
     session = state["session"]
     if session is None:
         return state, []
+    if local_date is not None:
+        _roll_day(state, local_date)
     events: list[dict[str, Any]] = []
     if not aired:
         # No window was open: the estimated CO2 of a room without a sensor

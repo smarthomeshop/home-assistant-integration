@@ -191,15 +191,13 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
         "area_m2": 16.0,
         "volume_m3": 39.2,
         "windows": 1,
+        "windows_drawn": 1,
         "fixed_only": False,
         "opening_area_m2": 1.2,
         "has_window": True,
         "auto_opens": True,
         "via": [],
         "via_names": [],
-        # Its only door leads to a room without a window: no route by the
-        # doors, should it be set to "No window that opens".
-        "door_via": [],
         "route_source": "plan",
         "route_missing": False,
         "route_windows": 1,
@@ -214,7 +212,8 @@ def test_the_overview_brings_settings_advice_and_the_plan_together(hass):
     assert bathroom["plan"]["auto_opens"] is False
     assert bathroom["plan"]["via"] == ["bedroom"]
     assert bathroom["plan"]["via_names"] == ["Bedroom"]
-    assert bathroom["plan"]["door_via"] == ["bedroom"]
+    assert bathroom["plan"]["windows"] == 0
+    assert bathroom["plan"]["windows_drawn"] == 0
     assert bathroom["plan"]["door_neighbours"] == ["bedroom"]
     assert bathroom["settings"]["enabled"] is True
 
@@ -603,9 +602,13 @@ def test_fixed_windows_are_said_only_while_the_room_follows_the_floor_plan(hass,
     monkeypatch.setitem(_ROOMS[1], "windows", [{**_WINDOW, "windowType": "fixed"}])
     plan = lambda: next(room for room in _call(air_websocket.ws_get_air, hass, _Connection()).result["rooms"] if room["room_id"] == "bedroom")["plan"]
     assert plan()["fixed_only"] is True
+    # The settings are told it is drawn, though it does not open: a plan with
+    # only fixed glazing still shows its windows.
+    assert (plan()["windows"], plan()["windows_drawn"]) == (0, 1)
     # Set to "No window that opens": a room without a window like any other.
     hass.data[DOMAIN]["store"].settings = {"rooms": {"bedroom": {"window_mode": "none"}}}
     assert plan()["fixed_only"] is False
+    assert plan()["windows_drawn"] == 1
 
 
 def test_everyone_can_end_an_airing_that_was_recognised(hass):

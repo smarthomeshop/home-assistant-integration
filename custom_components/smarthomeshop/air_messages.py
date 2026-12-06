@@ -17,6 +17,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_title": "{room}: close {the_window}",
         "routine_title": "{room}: time to close {the_window}",
         "co2": "CO2 is at {co2} ppm.",
+        "co2_held": "CO2 was at {co2} ppm at the last reading.",
         "stale": "The air is getting stale.",
         "humidity": "Humidity is {humidity}% and the air outside is drier.",
         "humidity_only": "Humidity is {humidity}%.",
@@ -80,6 +81,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_title": "{room}: doe {the_window} dicht",
         "routine_title": "{room}: tijd om {the_window} dicht te doen",
         "co2": "CO2 staat op {co2} ppm.",
+        "co2_held": "CO2 stond op {co2} ppm bij de laatste meting.",
         "stale": "De lucht wordt muf.",
         "humidity": "De luchtvochtigheid is {humidity}% en de buitenlucht is droger.",
         "humidity_only": "De luchtvochtigheid is {humidity}%.",
@@ -143,6 +145,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_title": "{room}: {the_window} schließen",
         "routine_title": "{room}: Zeit, {the_window} zu schließen",
         "co2": "CO2 liegt bei {co2} ppm.",
+        "co2_held": "CO2 lag bei der letzten Messung bei {co2} ppm.",
         "stale": "Die Luft wird stickig.",
         "humidity": "Die Luftfeuchtigkeit beträgt {humidity}% und die Außenluft ist trockener.",
         "humidity_only": "Die Luftfeuchtigkeit beträgt {humidity}%.",
@@ -206,6 +209,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_title": "{room} : fermez {the_window}",
         "routine_title": "{room} : il est temps de fermer {the_window}",
         "co2": "Le CO2 est à {co2} ppm.",
+        "co2_held": "Le CO2 était à {co2} ppm à la dernière mesure.",
         "stale": "L'air devient vicié.",
         "humidity": "L'humidité est de {humidity}% et l'air extérieur est plus sec.",
         "humidity_only": "L'humidité est de {humidity}%.",
@@ -269,6 +273,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_title": "{room}: cierra {the_window}",
         "routine_title": "{room}: hora de cerrar {the_window}",
         "co2": "El CO2 está en {co2} ppm.",
+        "co2_held": "El CO2 estaba en {co2} ppm en la última medición.",
         "stale": "El aire se está cargando.",
         "humidity": "La humedad es del {humidity}% y el aire exterior es más seco.",
         "humidity_only": "La humedad es del {humidity}%.",
@@ -466,12 +471,14 @@ def build_message(
 
     reason = room.get("reason")
     if reason == "co2":
-        # A held reading is the sensor's own last one and keeps its number.
-        why = (
-            text["stale"]
-            if (room.get("co2_estimated") and not room.get("co2_held")) or room.get("co2") is None
-            else text["co2"].format(co2=_number(room.get("co2")))
-        )
+        # A held reading is the sensor's own last one and keeps its number,
+        # said as the last reading, like the card does.
+        if (room.get("co2_estimated") and not room.get("co2_held")) or room.get("co2") is None:
+            why = text["stale"]
+        else:
+            why = text["co2_held" if room.get("co2_held") else "co2"].format(
+                co2=_number(room.get("co2"))
+            )
     elif reason == "humidity":
         # Only say the outdoor air is drier when the advice knows it is.
         why = text["humidity" if room.get("effect") == "dries" else "humidity_only"].format(

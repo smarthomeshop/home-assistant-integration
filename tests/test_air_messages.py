@@ -90,6 +90,17 @@ def test_a_measured_co2_value_is_named():
     assert text == "CO2 is at 1420 ppm. Open a window for about 7 minutes."
 
 
+def test_a_held_co2_value_is_said_as_the_last_reading():
+    # The sensor is quiet for a few minutes: its last reading still counts,
+    # and the message says it is the last one, like the card.
+    _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "en")
+    assert text == "CO2 was at 1420 ppm at the last reading. Open a window for about 7 minutes."
+    _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "nl")
+    assert text.startswith("CO2 stond op 1420 ppm bij de laatste meting.")
+    _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "de")
+    assert text.startswith("CO2 lag bei der letzten Messung bei 1420 ppm.")
+
+
 def test_an_estimated_co2_value_is_not_presented_as_a_measurement():
     _title, text = build_message("recommend", _room(co2_estimated=True), "en")
     assert text == "The air is getting stale. Open a window for about 7 minutes."

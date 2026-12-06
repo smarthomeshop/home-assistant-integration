@@ -1,0 +1,233 @@
+{
+  "about": "How a room is aired, by the floor plan and the choices in the settings. Run by tests/test_air_geometry.py and by the panel's air-advice-view tests, so the integration and the settings give the same route. Per room: the rooms its doors lead to, its windows as stored, what the overview tells the panel about them (plan) and the choices made for it (settings).",
+  "cases": [
+    {
+      "name": "a plan without any window says nothing about windows",
+      "rooms": [
+        {"id": "bathroom", "doors": ["bedroom"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "bedroom", "doors": ["bathroom"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}}
+      ],
+      "routes": {
+        "bathroom": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"}
+      }
+    },
+    {
+      "name": "a room without a window is aired through the room behind its door",
+      "rooms": [
+        {"id": "bathroom", "doors": ["bedroom"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "bedroom", "doors": ["bathroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "office", "doors": [], "windows": [{"width": 1200, "height": 1000}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "bathroom": {"has_window": false, "via": ["bedroom"], "doors_away": 1, "source": "plan"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "office": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "a window two doors away still airs it",
+      "rooms": [
+        {"id": "toilet", "doors": ["hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["living", "toilet"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "toilet": {"has_window": false, "via": ["living"], "doors_away": 2, "source": "plan"},
+        "hall": {"has_window": false, "via": ["living"], "doors_away": 1, "source": "plan"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "three doors away is too far, so a window is taken for granted",
+      "rooms": [
+        {"id": "cellar", "doors": ["stairs"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "stairs", "doors": ["cellar", "hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["living", "stairs"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "cellar": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"},
+        "stairs": {"has_window": false, "via": ["living"], "doors_away": 2, "source": "plan"},
+        "hall": {"has_window": false, "via": ["living"], "doors_away": 1, "source": "plan"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "fixed glazing does not open",
+      "rooms": [
+        {"id": "studio", "doors": ["bedroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "fixed"}], "plan": {"windows": 0, "windows_drawn": 1, "opening_area_m2": 0.0}},
+        {"id": "bedroom", "doors": ["studio"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "sunroom", "doors": [], "windows": [{"width": 1200, "height": 1000, "windowType": "fixed"}], "plan": {"windows": 0, "windows_drawn": 1, "opening_area_m2": 0.0}},
+        {"id": "cellar", "doors": [], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}}
+      ],
+      "routes": {
+        "studio": {"has_window": false, "via": ["bedroom"], "doors_away": 1, "source": "plan"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "sunroom": {"has_window": false, "via": [], "doors_away": 0, "source": "plan"},
+        "cellar": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"}
+      }
+    },
+    {
+      "name": "a plan with only fixed glazing still shows its windows",
+      "rooms": [
+        {"id": "studio", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "fixed"}], "plan": {"windows": 0, "windows_drawn": 1, "opening_area_m2": 0.0}},
+        {"id": "hall", "doors": ["studio"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}}
+      ],
+      "routes": {
+        "studio": {"has_window": false, "via": [], "doors_away": 0, "source": "plan"},
+        "hall": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"}
+      }
+    },
+    {
+      "name": "the largest opening comes first",
+      "rooms": [
+        {"id": "hall", "doors": ["bedroom", "kitchen", "living"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "bedroom", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "tilt"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 0.24}},
+        {"id": "kitchen", "doors": ["hall"], "windows": [{"width": 600, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 0.6}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}, {"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 2, "windows_drawn": 2, "opening_area_m2": 2.4}}
+      ],
+      "routes": {
+        "hall": {"has_window": false, "via": ["living", "kitchen", "bedroom"], "doors_away": 1, "source": "plan"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "kitchen": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "openings within 0.01 m2 keep the order of their ids",
+      "rooms": [
+        {"id": "hall", "doors": ["east", "west"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "east", "doors": ["hall"], "windows": [{"width": 1201, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "west", "doors": ["hall"], "windows": [{"width": 1204, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "hall": {"has_window": false, "via": ["east", "west"], "doors_away": 1, "source": "plan"},
+        "east": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "west": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "the choice of the user beats the plan",
+      "rooms": [
+        {"id": "bathroom", "doors": ["bedroom"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}, "settings": {"window_mode": "window", "via_room_ids": []}},
+        {"id": "bedroom", "doors": ["bathroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "office", "doors": [], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "none", "via_room_ids": ["bedroom"]}}
+      ],
+      "routes": {
+        "bathroom": {"has_window": true, "via": [], "doors_away": 0, "source": "setting"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "office": {"has_window": false, "via": ["bedroom"], "doors_away": 1, "source": "setting"}
+      }
+    },
+    {
+      "name": "a ticked room wins over a window of its own",
+      "rooms": [
+        {"id": "study", "doors": [], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "auto", "via_room_ids": ["living"]}},
+        {"id": "living", "doors": [], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "study": {"has_window": false, "via": ["living"], "doors_away": 1, "source": "setting"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "a ticked room without a window that opens is passed over",
+      "rooms": [
+        {"id": "bathroom", "doors": ["bedroom"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}, "settings": {"window_mode": "none", "via_room_ids": ["hall", "bathroom", "gone"]}},
+        {"id": "bedroom", "doors": ["bathroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "hall", "doors": [], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}}
+      ],
+      "routes": {
+        "bathroom": {"has_window": false, "via": ["bedroom"], "doors_away": 1, "source": "setting"},
+        "bedroom": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "hall": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"}
+      }
+    },
+    {
+      "name": "set to no window that opens, a room follows its doors",
+      "rooms": [
+        {"id": "bedroom", "doors": ["landing"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "none", "via_room_ids": []}},
+        {"id": "landing", "doors": ["bedroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "bedroom": {"has_window": false, "via": ["landing"], "doors_away": 1, "source": "setting"},
+        "landing": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "with the room behind its door set to no window as well, nothing airs it",
+      "rooms": [
+        {"id": "bedroom", "doors": ["landing"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "none", "via_room_ids": []}},
+        {"id": "landing", "doors": ["bedroom"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "none", "via_room_ids": []}}
+      ],
+      "routes": {
+        "bedroom": {"has_window": false, "via": [], "doors_away": 0, "source": "setting"},
+        "landing": {"has_window": false, "via": [], "doors_away": 0, "source": "setting"}
+      }
+    },
+    {
+      "name": "the nearest window airs a room",
+      "rooms": [
+        {"id": "toilet", "doors": ["hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["living", "toilet"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "toilet": {"has_window": false, "via": ["hall"], "doors_away": 1, "source": "plan"},
+        "hall": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "with the nearest window taken away, the next one airs it",
+      "rooms": [
+        {"id": "toilet", "doors": ["hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["living", "toilet"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "none", "via_room_ids": []}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "toilet": {"has_window": false, "via": ["living"], "doors_away": 2, "source": "plan"},
+        "hall": {"has_window": false, "via": ["living"], "doors_away": 1, "source": "setting"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "with the nearest window put back, it airs the room again",
+      "rooms": [
+        {"id": "toilet", "doors": ["hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["living", "toilet"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}, "settings": {"window_mode": "window", "via_room_ids": []}},
+        {"id": "living", "doors": ["hall"], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "toilet": {"has_window": false, "via": ["hall"], "doors_away": 1, "source": "plan"},
+        "hall": {"has_window": true, "via": [], "doors_away": 0, "source": "setting"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "a window set by hand airs the room behind its door",
+      "rooms": [
+        {"id": "toilet", "doors": ["hall"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}},
+        {"id": "hall", "doors": ["toilet"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}, "settings": {"window_mode": "window", "via_room_ids": []}},
+        {"id": "living", "doors": [], "windows": [{"width": 1200, "height": 1000, "windowType": "open"}], "plan": {"windows": 1, "windows_drawn": 1, "opening_area_m2": 1.2}}
+      ],
+      "routes": {
+        "toilet": {"has_window": false, "via": ["hall"], "doors_away": 1, "source": "plan"},
+        "hall": {"has_window": true, "via": [], "doors_away": 0, "source": "setting"},
+        "living": {"has_window": true, "via": [], "doors_away": 0, "source": "plan"}
+      }
+    },
+    {
+      "name": "in a plan without windows, a room set to no window is aired through its neighbour",
+      "rooms": [
+        {"id": "attic", "doors": ["landing"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}, "settings": {"window_mode": "none", "via_room_ids": []}},
+        {"id": "landing", "doors": ["attic"], "windows": [], "plan": {"windows": 0, "windows_drawn": 0, "opening_area_m2": 0}}
+      ],
+      "routes": {
+        "attic": {"has_window": false, "via": ["landing"], "doors_away": 1, "source": "setting"},
+        "landing": {"has_window": true, "via": [], "doors_away": 0, "source": "assumed"}
+      }
+    }
+  ]
+}

@@ -17,6 +17,8 @@ import {
   airReplacedLabel,
   airPaused,
   airReplacedPercent,
+  airDoorRoute,
+  airRoute,
   airShared,
   airSnoozed,
   airWindowIsNeeded,
@@ -158,7 +160,7 @@ test('the headline asks for every window the time counts on and names the doors'
   assert.deepEqual(airRouteHint(advice(), fixed, true, false), ['Leave its door open. If one of its windows does open, set Window to "A window that opens" in its settings, or change its type in the floor plan. If none opens, it needs a room next to it with a window that opens.']);
   assert.deepEqual(airRouteHint(advice(), fixed, false), ['Leave its door open. If one of its windows does open, ask an administrator to change that.']);
   assert.deepEqual(airRouteHint(advice(), fixed, false, false), airRouteHint(advice(), fixed, false));
-  assert.deepEqual(airRouteHint(fine, fixed), ['Its windows are drawn as "Fixed window". If one of them does open, or to air it through another room, see its settings.']);
+  assert.deepEqual(airRouteHint(fine, fixed), ['Its windows are drawn as "Fixed window". If one of them does open, or you want to air it through another room, see its settings.']);
   assert.deepEqual(airRouteHint(fine, fixed, true, false), ['Its windows are drawn as "Fixed window". If one of them does open, set Window to "A window that opens" in its settings.']);
   assert.equal(airRouteHint(fine, fixed, false), null);
   assert.equal(airRouteHint(advice({ airing: { elapsed_minutes: 2, planned_minutes: 6 } }), missing), null);
@@ -903,7 +905,7 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // The same rule as the integration for a window that opens, and like it,
   // only a conflict this dialog adds holds the save.
   assert.ok(source.includes('return room.plan.auto_opens ??'));
-  assert.ok(source.includes('const windowless = !this._ownWindow(room);'));
+  assert.ok(source.includes('const windowless = !route.hasWindow;'));
   assert.ok(source.includes("const before = new Set(onlyNew ? this._closedPairs(room => this._base?.rooms[room.room_id] ?? room.settings) : []);"));
   // A refused save opens the room again, also when it was closed by hand,
   // and a change clears the message.
@@ -937,7 +939,7 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("this.renderRoot?.addEventListener('keydown', this._keyCapture, true);"));
   assert.ok(source.includes("if (event.key === 'Escape' && (this._escapeInOpenPicker || this._pickerOpen(event) || event.defaultPrevented)) return;"));
   // A room without a way to air it: only Mark as aired counts.
-  assert.ok(source.includes('const noWay = windowless && !viaRooms.some(other => opens(other));'));
+  assert.ok(source.includes('const noWay = route.missing;'));
   assert.ok(source.includes(`this._t('Until this room has a window that opens or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')`));
   // A cooling airing whose temperature sensors changed says so to an administrator.
   assert.ok(source.includes("${airing.sensors_changed?.includes('temperature')"));
@@ -956,16 +958,38 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes('aria-describedby=${closing.length ? `${heading} ${closeScope}` : heading}'));
   // The tags of a room in the settings follow the dialog, unsaved changes included.
   assert.ok(source.includes('${settings.enabled && noWay ? html`<span class="tag warn">'));
-  assert.ok(source.includes("const assumed = room.plan.route_source === 'assumed' && settings.window_mode === 'auto';"));
+  assert.ok(source.includes("const assumed = route.source === 'assumed';"));
   assert.ok(source.includes('id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === \'auto\''));
   // One cog for the settings, in the header and on a card.
   assert.ok(!source.includes("'mdi:cog'"));
-  // Without a room ticked the doors decide, also for a room that has a
-  // window now and is set to No window that opens in the dialog.
-  assert.ok(source.includes('const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.door_via ?? room.plan.via;'));
+  // The route of a room in the settings is worked out from the dialog as it
+  // stands, by the rule of the integration: the tag, the rooms whose
+  // contacts count and the help under Aired through all read that one route.
+  assert.ok(source.includes('const routeRooms = this._routeRooms(overview);'));
+  assert.ok(source.includes('const route = airRoute(id, routeRooms);'));
+  assert.ok(source.includes('const doorIds = airDoorRoute(id, routeRooms);'));
+  assert.ok(source.includes('const viaRooms = named(route.via);'));
+  assert.ok(source.includes('const doorNames = named(doorIds).map(other => other.room_name);'));
+  assert.ok(source.includes('const settings = this._rooms[room.room_id] ?? room.settings;'));
+  assert.ok(source.includes('doors: room.plan.door_neighbours ?? [],'));
+  assert.ok(source.includes('drawn: room.plan.windows_drawn ?? (room.plan.fixed_only ? 1 : room.plan.windows),'));
+  assert.ok(source.includes('area: room.plan.opening_area_m2 ?? 0,'));
+  assert.ok(!source.includes('door_via'));
   assert.ok(source.includes("this._t('Leave blank to air it through {rooms}, from the doors in the floor plan.', { rooms: this._list(doorNames) })"));
+  assert.ok(source.includes("this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: this._list(doorNames) })"));
+  assert.ok(source.includes('followsDoors && !doorNames.length'));
+  // With nothing ticked, the rooms its doors lead to come first in the
+  // list, in the order the help names them, and "used now" only marks a
+  // room that still airs it with the dialog as it stands.
+  assert.ok(source.includes('const lead = [...(ticked ? [] : doorIds), ...room.plan.via];'));
+  assert.ok(source.includes('.sort((left, right) => rank(left) - rank(right));'));
+  assert.ok(source.includes('const usedNow = (other: AirRoom): boolean => !ticked && current.has(other.room_id) && route.via.includes(other.room_id);'));
+  // Unticking the last room does not take the boxes away while a window is
+  // then taken for granted; the help says so.
+  assert.ok(source.includes("const viaField = windowless || (route.source === 'assumed' && !room.plan.has_window);"));
+  assert.ok(source.includes("this._t('With no room ticked, the advice assumes a window here. Tick the room it is aired through.')"));
   // A Window choice other than the floor plan says it is used instead.
-  assert.ok(source.includes("this._t('Opening windows in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })"));
+  assert.ok(source.includes("this._t('Windows that open in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })"));
   // Window is closed names the rooms it ends while it runs, on its own card
   // and on the cards that wait for it.
   assert.ok(source.includes("this._t('Ending the airing for {rooms}...', { rooms: this._list([this._roomName(roomId), ...others]) })"));
@@ -1212,4 +1236,69 @@ test('the line that says why an airing is kept short has an icon for its reason'
   assert.equal(airLimitIcon(['Kept short because the air is already dry.']), 'mdi:water-percent');
   assert.equal(airLimitIcon(['Kept short because it is warmer outside.']), 'mdi:thermometer-high');
   assert.equal(airLimitIcon(['Kept short so the room does not cool down more than {drop} degrees.', { drop: '2' }]), 'mdi:thermometer-chevron-down');
+});
+
+// The cases the integration runs as well (tests/test_air_geometry.py): the
+// settings repeat its route search for choices that are not saved yet.
+const routeCases = JSON.parse(readFileSync(new URL('../../../../tests/fixtures/air_routes.json', import.meta.url), 'utf8')).cases;
+const routeRooms = item => item.rooms.map(room => ({
+  id: room.id,
+  doors: room.doors,
+  windows: room.plan.windows,
+  drawn: room.plan.windows_drawn,
+  area: room.plan.opening_area_m2,
+  mode: room.settings?.window_mode ?? 'auto',
+  via: room.settings?.via_room_ids ?? [],
+}));
+
+test('the settings find the same route for a room as the integration', () => {
+  assert.ok(routeCases.length >= 18);
+  for (const item of routeCases) {
+    const rooms = routeRooms(item);
+    assert.deepEqual(rooms.map(room => room.id).sort(), Object.keys(item.routes).sort(), item.name);
+    for (const room of rooms) {
+      const route = airRoute(room.id, rooms);
+      assert.deepEqual(
+        { has_window: route.hasWindow, via: route.via, doors_away: route.doorsAway, source: route.source },
+        item.routes[room.id],
+        `${item.name}: ${room.id}`,
+      );
+      assert.equal(route.missing, !route.hasWindow && !route.via.length, `${item.name}: ${room.id}`);
+      // What the doors give is the route of "No window that opens" with no
+      // room ticked, whatever is chosen for the room now.
+      const bare = rooms.map(other => (other.id === room.id ? { ...other, mode: 'none', via: [] } : other));
+      assert.deepEqual(airDoorRoute(room.id, rooms), airRoute(room.id, bare).via, `${item.name}: ${room.id}`);
+    }
+  }
+});
+
+test('the route in the settings follows a window taken away and put back before saving', () => {
+  // Toilet, behind the hall, behind the living room; both have a window.
+  const home = mode => [
+    { id: 'toilet', doors: ['hall'], windows: 0, drawn: 0, area: 0, mode: 'auto', via: [] },
+    { id: 'hall', doors: ['living', 'toilet'], windows: 1, drawn: 1, area: 0.6, mode, via: [] },
+    { id: 'living', doors: ['hall'], windows: 2, drawn: 2, area: 2.4, mode: 'auto', via: [] },
+  ];
+  assert.deepEqual(airRoute('toilet', home('auto')).via, ['hall']);
+  // The hall set to "No window that opens": the next room by the doors.
+  const without = airRoute('toilet', home('none'));
+  assert.deepEqual([without.via, without.doorsAway, without.missing], [['living'], 2, false]);
+  assert.deepEqual(airRoute('hall', home('none')).via, ['living']);
+  // Put back, by the floor plan or by hand: the hall airs it again.
+  assert.deepEqual(airRoute('toilet', home('auto')).via, ['hall']);
+  assert.deepEqual(airRoute('toilet', home('window')).via, ['hall']);
+  // The living room closed as well: nothing is left to air either through.
+  const closed = home('none').map(room => (room.id === 'living' ? { ...room, mode: 'none' } : room));
+  assert.equal(airRoute('toilet', closed).hasWindow, true);
+  assert.equal(airRoute('toilet', closed).source, 'assumed');
+  assert.equal(airRoute('hall', closed).missing, true);
+  assert.deepEqual(airDoorRoute('hall', closed), []);
+  // A room ticked for the toilet wins while a window opens there, and is
+  // passed over once it does not: the doors decide again.
+  const ticked = mode => home('auto').map(room => (room.id === 'toilet' ? { ...room, mode: 'none', via: ['living'] } : room.id === 'living' ? { ...room, mode } : room));
+  assert.deepEqual(airRoute('toilet', ticked('auto')).via, ['living']);
+  assert.deepEqual(airDoorRoute('toilet', ticked('auto')), ['hall']);
+  assert.deepEqual(airRoute('toilet', ticked('none')).via, ['hall']);
+  // A room that is not in the overview has nothing to say.
+  assert.deepEqual(airDoorRoute('gone', home('auto')), []);
 });

@@ -157,6 +157,112 @@ export const HUMIDITY_REQUEST_POINTS = 8;
 export const AIR_MAX_VIA_ROOMS = 6;
 export const AIR_MAX_CONTACTS = 12;
 export const AIR_MAX_PHONES = 12;
+/** A room is aired through rooms at most this many doors away, as the integration does. */
+export const AIR_MAX_DOORS_AWAY = 2;
+
+/** What the route search reads of a room, with the choices as they stand. */
+export interface AirRouteRoom {
+  id: string;
+  /** The rooms a door leads to in the floor plan. */
+  doors: string[];
+  /** The windows drawn there that open. */
+  windows: number;
+  /** Every window drawn there, fixed glazing included. */
+  drawn: number;
+  /** What its windows open, in m2, as the integration rounds it. */
+  area: number;
+  mode: 'auto' | 'window' | 'none';
+  /** The rooms ticked to air it through. */
+  via: string[];
+}
+
+/** How a room gets fresh air: a window of its own, or the rooms to air it through. */
+export interface AirRouteFound {
+  hasWindow: boolean;
+  via: string[];
+  doorsAway: number;
+  /** The floor plan shows it, it is chosen by hand, or a window is taken for granted. */
+  source: 'plan' | 'setting' | 'assumed';
+  /** Neither a window of its own nor a room to air it through. */
+  missing: boolean;
+}
+
+interface AirRouteReader {
+  byId: Map<string, AirRouteRoom>;
+  planShowsWindows: boolean;
+  opens: (roomId: string) => boolean;
+}
+
+function airRouteReader(rooms: AirRouteRoom[]): AirRouteReader {
+  const byId = new Map(rooms.map(room => [room.id, room]));
+  // Fixed glazing counts as a window drawn: the plan says it does not open.
+  const planShowsWindows = rooms.some(room => room.drawn > 0);
+  const opens = (roomId: string): boolean => {
+    const room = byId.get(roomId);
+    if (!room) return false;
+    if (room.mode !== 'auto') return room.mode === 'window';
+    return room.windows > 0 || !planShowsWindows;
+  };
+  return { byId, planShowsWindows, opens };
+}
+
+function airNearestWindows(roomId: string, { byId, opens }: AirRouteReader): { via: string[]; doorsAway: number } {
+  const seen = new Set([roomId]);
+  let frontier = [roomId];
+  for (let doorsAway = 1; doorsAway <= AIR_MAX_DOORS_AWAY; doorsAway += 1) {
+    const reached = [...new Set(frontier.flatMap(current => byId.get(current)?.doors ?? []))]
+      .filter(other => !seen.has(other) && byId.has(other))
+      .sort();
+    if (!reached.length) break;
+    const withWindow = reached.filter(other => opens(other));
+    if (withWindow.length) {
+      // The largest opening first; equal ones stay in the order of their ids.
+      withWindow.sort((left, right) => byId.get(right)!.area - byId.get(left)!.area);
+      return { via: withWindow, doorsAway };
+    }
+    reached.forEach(other => seen.add(other));
+    frontier = reached;
+  }
+  return { via: [], doorsAway: 0 };
+}
+
+/**
+ * The rooms the doors of a room lead to with a window that opens, the
+ * nearest ones only: what airs a room without such a window when no room is
+ * ticked for it.
+ */
+export function airDoorRoute(roomId: string, rooms: AirRouteRoom[]): string[] {
+  return airNearestWindows(roomId, airRouteReader(rooms)).via;
+}
+
+/**
+ * How a room is aired with the choices as they stand: the rule of the
+ * integration (`airing_routes` in air_geometry.py), so the settings can show
+ * what a change does before it is saved. Both run the same cases, in
+ * tests/fixtures/air_routes.json.
+ */
+export function airRoute(roomId: string, rooms: AirRouteRoom[]): AirRouteFound {
+  const reader = airRouteReader(rooms);
+  const route = (hasWindow: boolean, via: string[], doorsAway: number, source: AirRouteFound['source']): AirRouteFound =>
+    ({ hasWindow, via, doorsAway, source, missing: !hasWindow && !via.length });
+  const room = reader.byId.get(roomId);
+  if (!room) return route(true, [], 0, 'assumed');
+  if (room.mode === 'window') return route(true, [], 0, 'setting');
+  // A room chosen to air through only helps when a window opens there.
+  const chosen = room.via.filter(other => other !== roomId && reader.opens(other));
+  if (chosen.length) return route(false, chosen, 1, 'setting');
+  if (room.mode === 'none') {
+    const { via, doorsAway } = airNearestWindows(roomId, reader);
+    return route(false, via, doorsAway, 'setting');
+  }
+  if (room.windows > 0) return route(true, [], 0, 'plan');
+  if (!reader.planShowsWindows) return route(true, [], 0, 'assumed');
+  const { via, doorsAway } = airNearestWindows(roomId, reader);
+  if (via.length) return route(false, via, doorsAway, 'plan');
+  // Only windows that do not open, and no room to air it through: the plan
+  // says so. Without any window drawn it is more likely an unfinished plan.
+  return room.drawn > 0 ? route(false, [], 0, 'plan') : route(true, [], 0, 'assumed');
+}
 
 /**
  * Ticked items that are no longer offered (a contact, phone or room that is
@@ -503,7 +609,7 @@ export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, a
     }
     if (!admin) return null;
     return [choosable
-      ? 'Its windows are drawn as "Fixed window". If one of them does open, or to air it through another room, see its settings.'
+      ? 'Its windows are drawn as "Fixed window". If one of them does open, or you want to air it through another room, see its settings.'
       : 'Its windows are drawn as "Fixed window". If one of them does open, set Window to "A window that opens" in its settings.'];
   }
   if (advice.state === 'air' || advice.state === 'air_briefly') {

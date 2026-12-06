@@ -21,6 +21,8 @@ import {
   airReason,
   airReplacedLabel,
   airReplacedPercent,
+  airDoorRoute,
+  airRoute,
   airShared,
   airWindowIsNeeded,
   airWindowOwn,
@@ -32,6 +34,7 @@ import {
   HUMIDITY_REQUEST_POINTS,
   type AirAdvice,
   type AirPhrase,
+  type AirRouteRoom,
 } from '../utils/air-advice-view';
 
 interface AirRoomSettings {
@@ -47,6 +50,10 @@ interface AirPlan {
   area_m2: number | null;
   volume_m3: number | null;
   windows: number;
+  /** Every window drawn there, fixed glazing included. */
+  windows_drawn?: number;
+  /** What its windows open, in m2. */
+  opening_area_m2?: number;
   has_window: boolean;
   /** A window opens there when the room follows the plan: only such a room can air another. */
   auto_opens?: boolean;
@@ -60,8 +67,6 @@ interface AirPlan {
   route_source?: string;
   /** Rooms a door leads to in the floor plan: the likely ones to air through. */
   door_neighbours?: string[];
-  /** The rooms its doors would air it through without a window that opens or a room chosen. */
-  door_via?: string[];
   area_contacts: string[];
 }
 
@@ -1424,12 +1429,24 @@ export class AirAdviceSection extends LitElement {
       .map(service => this._phone(service));
   }
 
-  /** Whether the room is aired through a window of its own, as the settings stand now. */
-  private _ownWindow(room: AirRoom): boolean {
-    const saved = room.settings.window_mode;
-    const mode = this._rooms[room.room_id]?.window_mode ?? saved;
-    if (mode !== 'auto') return mode === 'window';
-    return saved === 'auto' ? room.plan.has_window : room.plan.windows > 0;
+  /**
+   * The rooms as the route search reads them, with the choices of the dialog,
+   * unsaved ones included: the settings work out how each room is aired the
+   * way the integration will once they are saved.
+   */
+  private _routeRooms(overview: AirOverview): AirRouteRoom[] {
+    return overview.rooms.map(room => {
+      const settings = this._rooms[room.room_id] ?? room.settings;
+      return {
+        id: room.room_id,
+        doors: room.plan.door_neighbours ?? [],
+        windows: room.plan.windows,
+        drawn: room.plan.windows_drawn ?? (room.plan.fixed_only ? 1 : room.plan.windows),
+        area: room.plan.opening_area_m2 ?? 0,
+        mode: settings.window_mode,
+        via: settings.via_room_ids,
+      };
+    });
   }
 
   private _toggleMould(roomId: string): void {
@@ -1908,6 +1925,8 @@ export class AirAdviceSection extends LitElement {
     const failedPhones = this._failedPhones(overview.failed_phones, home.notify);
     const value = (event: Event): string => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value;
     const checked = (event: Event): boolean => (event.currentTarget as HTMLInputElement).checked;
+    // The rooms as the dialog stands, to work out how each one is aired.
+    const routeRooms = this._routeRooms(overview);
     // A blank or unreadable field keeps the value it had; a value out of
     // range is set to the nearest allowed one, visibly in the field.
     const number = (event: Event, fallback: number): number => {
@@ -2146,7 +2165,7 @@ export class AirAdviceSection extends LitElement {
               <div class="group">
                 <h3>${this._t('Per room')}</h3>
                 <p>${this._t('Windows and doors come from the floor plan. Change a room here when the plan does not tell the whole story.')}</p>
-                ${overview.rooms.map(room => this._renderRoomSettings(room, overview, value, checked))}
+                ${overview.rooms.map(room => this._renderRoomSettings(room, overview, routeRooms, value, checked))}
               </div>
             ` : nothing}
           </div>
@@ -2169,6 +2188,7 @@ export class AirAdviceSection extends LitElement {
   private _renderRoomSettings(
     room: AirRoom,
     overview: AirOverview,
+    routeRooms: AirRouteRoom[],
     value: (event: Event) => string,
     checked: (event: Event) => boolean,
   ): TemplateResult {
@@ -2180,15 +2200,25 @@ export class AirAdviceSection extends LitElement {
     // Only a room with a window that opens can air another room, as the
     // settings stand now, unsaved changes included.
     const opens = (other: AirRoom): boolean => this._opens(other);
-    // The rooms it is aired through now come first and say so.
+    // How it is aired as the dialog stands, by the rule of the integration:
+    // what a save makes of it, also of a change in another room.
+    const route = airRoute(id, routeRooms);
+    // What its doors give with nothing ticked, as the dialog stands.
+    const doorIds = airDoorRoute(id, routeRooms);
+    const ticked = settings.via_room_ids.length > 0;
+    // With nothing ticked, the rooms its doors would air it through come
+    // first, in the order the help names them; then the rooms it is aired
+    // through now.
     const current = new Set(room.plan.via);
+    const lead = [...(ticked ? [] : doorIds), ...room.plan.via];
+    const rank = (other: AirRoom): number => (lead.indexOf(other.room_id) + 1) || lead.length + 1;
     const candidates = overview.rooms
       .filter(other => other.room_id !== id && (opens(other) || settings.via_room_ids.includes(other.room_id)))
-      .sort((left, right) => Number(current.has(right.room_id)) - Number(current.has(left.room_id)));
+      .sort((left, right) => rank(left) - rank(right));
     // A door leads to the likely ones: those first, the rest on request.
     const doors = new Set(room.plan.door_neighbours || []);
     const near = candidates.filter(other =>
-      doors.has(other.room_id) || current.has(other.room_id) || settings.via_room_ids.includes(other.room_id));
+      doors.has(other.room_id) || lead.includes(other.room_id) || settings.via_room_ids.includes(other.room_id));
     const showAll = this._allVia.includes(id) || !near.length;
     const others = showAll ? candidates : near;
     const hidden = candidates.length - others.length;
@@ -2204,7 +2234,11 @@ export class AirAdviceSection extends LitElement {
     const own = new Set(room.plan.area_contacts);
     const contacts = [...overview.options.contacts].sort((left, right) =>
       Number(own.has(right.entity_id)) - Number(own.has(left.entity_id)));
-    const windowless = !this._ownWindow(room);
+    const windowless = !route.hasWindow;
+    // A room aired through another one as saved keeps that choice in view
+    // while the dialog takes a window for granted: unticking its last room
+    // does not take the boxes away.
+    const viaField = windowless || (route.source === 'assumed' && !room.plan.has_window);
     const goneContacts = airGone(saved?.window_entities, settings.window_entities, overview.options.contacts.map(contact => contact.entity_id));
     // More contacts than are kept: said, and the rest cannot be ticked once full.
     const contactsCapped = contacts.length + goneContacts.length > AIR_MAX_CONTACTS;
@@ -2222,22 +2256,26 @@ export class AirAdviceSection extends LitElement {
       return mode === 'chosen' ? chosen.window_entities : other.plan.area_contacts;
     };
     const ownCount = counted(room).length;
-    // A room ticked under "Aired through" wins over the doors in the plan.
-    // Without one, the doors decide: also for a room that has a window now
-    // and is set to No window that opens, or whose ticks are taken away.
-    const viaIds = settings.via_room_ids.length ? settings.via_room_ids : room.plan.door_via ?? room.plan.via;
-    const doorNames = (room.plan.door_via ?? []).map(otherId => overview.rooms.find(other => other.room_id === otherId)?.room_name).filter((name): name is string => Boolean(name));
-    // The doors are what airs it now, as saved.
-    const doorsNow = !room.plan.has_window && room.plan.via_names.length > 0 && room.plan.via.join() === (room.plan.door_via ?? room.plan.via).join();
-    const viaRooms = windowless
-      ? viaIds.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other))
-      : [];
+    // A room ticked under "Aired through" wins over the doors in the plan,
+    // when a window opens there. Without one, the doors decide: also for a
+    // room that has a window now and is set to No window that opens, or
+    // whose ticks are taken away.
+    const named = (ids: string[]): AirRoom[] =>
+      ids.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other));
+    const viaRooms = named(route.via);
+    const doorNames = named(doorIds).map(other => other.room_name);
+    // No ticked room airs it, so the doors decide.
+    const followsDoors = windowless && !settings.via_room_ids.some(otherId => route.via.includes(otherId));
+    // The doors are what airs it now, as saved, and a save leaves it so.
+    const doorsNow = !room.plan.has_window && !room.settings.via_room_ids.length && doorIds.length > 0 && room.plan.via.join() === doorIds.join();
     // No window and no room with one to air it through, as the dialog stands:
     // neither its contacts nor its readings start an airing.
-    const noWay = windowless && !viaRooms.some(other => opens(other));
+    const noWay = route.missing;
     // A window taken for granted while it follows the floor plan, as the
     // dialog stands: gone once Window is set here.
-    const assumed = room.plan.route_source === 'assumed' && settings.window_mode === 'auto';
+    const assumed = route.source === 'assumed';
+    // What airs it now and still does with the dialog as it stands.
+    const usedNow = (other: AirRoom): boolean => !ticked && current.has(other.room_id) && route.via.includes(other.room_id);
     const viaWith = viaRooms.filter(other => counted(other).length);
     const viaNames = viaWith.flatMap(other => counted(other).map(entityId =>
       (other.advice?.missing_contacts ?? []).includes(entityId)
@@ -2275,24 +2313,26 @@ export class AirAdviceSection extends LitElement {
             <small class="help" id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === 'auto'
               ? this._t('Its windows are drawn as "Fixed window". If one of them does open, choose "A window that opens" here, or change its type in the floor plan.')
               : settings.window_mode === 'auto'
-                ? this._t('Opening windows in the floor plan: {count}', { count: room.plan.windows })
-                : this._t('Opening windows in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })}</small>
+                ? this._t('Windows that open in the floor plan: {count}', { count: room.plan.windows })
+                : this._t('Windows that open in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })}</small>
           </div>
-          ${windowless && (others.length || goneVia.length) ? html`
+          ${viaField && (others.length || goneVia.length) ? html`
             <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${closedVia.length ? ` air-via-${id}-closed` : ''}${viaCapped || viaFull ? ` air-via-${id}-limit` : ''}">
               <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
-              <small class="help" id="air-via-${id}-help">${room.plan.route_missing && !settings.via_room_ids.length
+              <small class="help" id="air-via-${id}-help">${!windowless
+                ? this._t('With no room ticked, the advice assumes a window here. Tick the room it is aired through.')
+                : followsDoors && !doorNames.length
                 ? this._t('No room with an opening window was found behind its doors. Choose the room it is aired through.')
-                : !settings.via_room_ids.length && doorsNow
-                  ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: this._list(room.plan.via_names) })
-                  : !settings.via_room_ids.length && doorNames.length
+                : !ticked && doorsNow
+                  ? this._t('Now aired through {rooms}, from the doors in the floor plan. Tick rooms to choose yourself.', { rooms: this._list(doorNames) })
+                  : doorNames.length
                     ? this._t('Leave blank to air it through {rooms}, from the doors in the floor plan.', { rooms: this._list(doorNames) })
                     : this._t('Leave blank to follow the doors in the floor plan.')}</small>
               <div class="checks">
                 ${others.map(other => html`
                   <label class="check">
                     <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} ?disabled=${viaFull && !settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setRoom(id, { via_room_ids: toggle(settings.via_room_ids, other.room_id, checked(event)) })}>
-                    <span><span data-i18n-ignore>${other.room_name}</span>${current.has(other.room_id) && !settings.via_room_ids.length ? html` <span class="route-now">${this._t('used now')}</span>` : nothing}${closedVia.includes(other) ? html` <span class="gone">${this._t('No window that opens')}</span>` : nothing}</span>
+                    <span><span data-i18n-ignore>${other.room_name}</span>${usedNow(other) ? html` <span class="route-now">${this._t('used now')}</span>` : nothing}${closedVia.includes(other) ? html` <span class="gone">${this._t('No window that opens')}</span>` : nothing}</span>
                   </label>
                 `)}
                 ${goneVia.map((other, index) => html`
@@ -2309,7 +2349,7 @@ export class AirAdviceSection extends LitElement {
               ` : nothing}
             </div>
           ` : nothing}
-          ${windowless && !others.length && !goneVia.length ? html`
+          ${viaField && !others.length && !goneVia.length ? html`
             <div class="field choices" data-via-empty>
               <span class="label">${this._t('Aired through')}</span>
               <small class="phones-help">${this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.')}</small>

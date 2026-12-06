@@ -409,7 +409,7 @@
         "step": {
           "confirm": {
             "title": "Scanned windows were set to windows that open",
-            "description": "Windows imported from an Apple RoomPlan scan were saved as \"Fixed window\". The air advice reads the window type, so in these rooms they were set to windows that open: {rooms}.\n\nIf a window there really does not open, set it back to **Fixed window** in the Floorplan Designer. Submit to close this message."
+            "description": "Windows imported from an Apple RoomPlan scan were saved as **Fixed window**. The air advice reads the window type, so in these rooms they were set to windows that open: {rooms}.\n\nIf a window there really does not open, set it back to **Fixed window** in the Floorplan Designer. Submit to close this message."
           }
         }
       }

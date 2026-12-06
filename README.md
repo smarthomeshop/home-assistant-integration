@@ -366,16 +366,22 @@ The details:
   floor plan.
   - **Choosing the room.** When no room to air it through can be found, the
     advice asks you to choose one in the settings. The rooms a door leads to
-    are listed first. Up to six can be ticked: where there are more rooms to
-    choose from, the settings say how many can be ticked, and a save with more
-    is refused instead of cut short. A room to air through needs a window that
-    opens, drawn in the floor plan or set in its settings. A ticked one
-    without is marked **No window that opens**; a save that ticks such a room
-    waits until it is unticked or given a window that opens. One ticked before
-    (when a window was removed from the floor plan, for example) stays marked
-    but does not hold other changes. A room, contact or phone you ticked that
-    has since gone stays listed, marked **No longer available**, until you
-    untick it.
+    are listed first. With nothing ticked, the settings name the rooms its
+    doors would air it through: the nearest ones with a window that opens, at
+    most two doors away. That follows the settings as they stand, before you
+    save: set the room behind its door to **No window that opens** and the
+    next room by the doors is named. When none is left, the room is marked
+    **No way to air it**, or **Window assumed** when it follows the floor plan
+    and no window is drawn there. Up to six can be ticked: where there are
+    more rooms to choose from, the settings say how many can be ticked, and a
+    save with more is refused instead of cut short. A room to air through
+    needs a window that opens, drawn in the floor plan or set in its settings.
+    A ticked one without is marked **No window that opens**; a save that ticks
+    such a room waits until it is unticked or given a window that opens. One
+    ticked before (when a window was removed from the floor plan, for example)
+    stays marked but does not hold other changes. A room, contact or phone you
+    ticked that has since gone stays listed, marked **No longer available**,
+    until you untick it.
   - **Nothing to choose.** When no other room has a window that opens yet, the
     card offers **Open floor plan** instead of **Choose a room**, and the
     settings say to draw a window or to set **Window** to **A window that

@@ -1,5 +1,8 @@
 """Tests for what the floor plan says about airing a room."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from custom_components.smarthomeshop import air_geometry as geometry
@@ -157,30 +160,36 @@ def test_fixed_glazing_is_no_window_that_opens():
     assert geometry.closed_routes(rooms, {"hall": {"via_room_ids": ["studio"]}}) == {("hall", "studio")}
 
 
-def test_the_doors_give_every_room_a_route_also_one_with_a_window():
-    # What "No window that opens" would do: the settings show it before it
-    # is saved.
-    rooms = [
-        _room("bedroom", 0, 0, windows=[_WINDOW], doors=[_DOOR_RIGHT]),
-        _room("hall", 4100, 0),
-        _room("study", 9000, 0, windows=[_WINDOW]),
-    ]
-    routes = geometry.airing_routes(rooms)
-    assert routes["bedroom"] == geometry.AiringRoute(True, (), 0, "plan")
-    doors = geometry.door_routes(rooms)
-    assert doors["bedroom"] == ()
-    assert doors["hall"] == ("bedroom",)
-    # A door between two rooms with windows: each would air through the other.
-    rooms = [
-        _room("bedroom", 0, 0, windows=[_WINDOW], doors=[_DOOR_RIGHT]),
-        _room("study", 4100, 0, windows=[_WINDOW]),
-    ]
-    assert geometry.door_routes(rooms) == {"bedroom": ("study",), "study": ("bedroom",)}
-    # Set to "No window that opens", it follows those doors once saved.
-    settings = {"bedroom": {"window_mode": "none"}}
-    assert geometry.airing_routes(rooms, settings)["bedroom"].via == geometry.door_routes(rooms, settings)["bedroom"]
-    # A room set to no window that opens cannot air another one.
-    assert geometry.door_routes(rooms, settings)["study"] == ()
+def _route_cases():
+    path = Path(__file__).parent / "fixtures" / "air_routes.json"
+    return json.loads(path.read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", _route_cases(), ids=lambda case: case["name"])
+def test_the_route_cases_the_settings_share(case, monkeypatch):
+    # The settings repeat the route search for choices that are not saved
+    # yet. Their tests run these same cases, so both give the same route.
+    rooms = [{"id": room["id"], "windows": room["windows"]} for room in case["rooms"]]
+    doors = {room["id"]: room["doors"] for room in case["rooms"]}
+    monkeypatch.setattr(geometry, "room_neighbours", lambda _rooms: doors)
+    settings = {room["id"]: room["settings"] for room in case["rooms"] if "settings" in room}
+    routes = geometry.airing_routes(rooms, settings)
+    assert set(case["routes"]) == set(doors)
+    for room, stored in zip(case["rooms"], rooms):
+        # What the overview tells the settings about the windows of the room.
+        opening = geometry.room_opening(stored)
+        assert {
+            "windows": opening.count,
+            "windows_drawn": opening.drawn,
+            "opening_area_m2": round(opening.area_m2, 2),
+        } == room["plan"], room["id"]
+        route = routes[room["id"]]
+        assert {
+            "has_window": route.has_window,
+            "via": list(route.via),
+            "doors_away": route.doors_away,
+            "source": route.source,
+        } == case["routes"][room["id"]], room["id"]
 
 
 def test_a_windowless_room_without_a_way_out_is_assumed_to_have_a_window():

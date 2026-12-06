@@ -454,6 +454,35 @@ def test_an_airing_can_be_ended_by_hand():
     assert end_airing(default_room_state(), room.now, latest=None, aired=True)[1] == []
 
 
+def test_an_airing_ended_by_hand_just_after_midnight_counts_for_the_new_day():
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    room.now = datetime(2026, 1, 15, 23, 45, tzinfo=UTC)
+    for _ in range(4):
+        room.step()
+    for minute in range(1, 7):
+        room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert room.result["airing"]["source"] == "detected"
+    assert room.state["today"] == "2026-01-15"
+    # An airing earlier that day, so the count of yesterday is not empty.
+    room.state["airings_today"] = 2
+    room.state["minutes_today"] = 11.0
+
+    # The window is closed by hand at 00:01, before the room is looked at again.
+    room.now = datetime(2026, 1, 16, 0, 1, tzinfo=UTC)
+    room.state, events = end_airing(
+        room.state, room.now, latest=room.samples[-1], aired=True, local_date="2026-01-16"
+    )
+    assert events[-1]["counted"] is True
+    assert room.state["today"] == "2026-01-16"
+    assert room.state["airings_today"] == 1
+    minutes = room.state["minutes_today"]
+    assert minutes > 0
+    # The next look at the room keeps them: they are today's.
+    room.step()
+    assert room.result["airings_today"] == 1
+    assert room.state["minutes_today"] == minutes
+
+
 def test_after_i_did_not_air_the_same_fall_starts_no_new_airing():
     room = Room(co2=1400.0, window_open=None, occupied=True)
     for _ in range(4):
