@@ -785,8 +785,9 @@ def airing_progress(
     # The room is about as humid as the outdoor air: airing longer does not
     # dry it any more.
     humid = False
-    # The planned time ended the airing: the humidity could not be judged, or
-    # the CO2 was only estimated.
+    # The planned time ended the airing: the humidity could not be judged,
+    # the CO2 was only estimated, or there was no target and no CO2 reading
+    # that says the air is fresh.
     timed = clocked and time_done
     if humidity_target is not None and now.temperature is not None and now.humidity is not None:
         current = absolute_humidity(now.temperature, now.humidity)
@@ -825,6 +826,15 @@ def airing_progress(
         # Without its reading a target can only be judged by the planned time,
         # and never before it: no airing ends early on a sensor that went away.
         checks.append((time_done or cool_unknown, None))
+    if not checks and not humid:
+        # No target to reach: a routine airing, or a room that follows the
+        # time of its request. A CO2 reading in the good range says the air
+        # is fresh; without one the planned time ends the airing and nothing
+        # measured it.
+        if measured_co2 and now.co2 < settings.co2_good:
+            sensed = True
+        else:
+            timed = time_done
     # Nothing left to wait for when the room no longer dries.
     enough = all(reached for reached, _ in checks) if checks else (humid or time_done)
     extended = time_done and not enough

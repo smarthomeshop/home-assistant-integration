@@ -743,6 +743,32 @@ def test_an_estimated_co2_target_is_not_a_sensor_that_went_quiet():
     assert progress["timed"] is True
 
 
+def test_an_airing_with_nothing_to_reach_is_measured_only_by_a_fresh_co2_reading():
+    # A routine airing: no target, only the planned time.
+    start = Conditions(temperature=20, humidity=50, outdoor_temperature=6)
+    now = Conditions(temperature=19.5, humidity=48, outdoor_temperature=6)
+    progress = airing_progress(4, 6, start, now, time_constant=4)
+    assert progress["state"] == "airing"
+    assert progress["timed"] is False
+    progress = airing_progress(6, 6, start, now, time_constant=4)
+    # The clock ended it and no reading says the air is fresh.
+    assert progress["state"] == "aired_enough"
+    assert progress["timed"] is True and progress["judged"] is False
+    assert progress["unmeasured"] is False
+    # A CO2 reading in the good range says it.
+    fresh = Conditions(temperature=19.5, humidity=48, co2=620, outdoor_temperature=6)
+    aired = Conditions(temperature=20, humidity=50, co2=700, outdoor_temperature=6)
+    progress = airing_progress(6, 6, aired, fresh, time_constant=4)
+    assert progress["state"] == "aired_enough"
+    assert progress["timed"] is False and progress["judged"] is True
+    # One estimated from presence does not, nor one above the good range.
+    for co2, estimated in ((620, True), (900, False)):
+        now = Conditions(temperature=19.5, humidity=48, co2=co2, co2_estimated=estimated, outdoor_temperature=6)
+        progress = airing_progress(6, 6, start, now, time_constant=4)
+        assert progress["state"] == "aired_enough"
+        assert progress["timed"] is True and progress["judged"] is False
+
+
 def test_a_still_day_still_moves_some_air():
     calm = Conditions(temperature=20, outdoor_temperature=20, wind_speed=0.0)
     breeze = Conditions(temperature=20, outdoor_temperature=20, wind_speed=advice_module.MIN_WIND_M_S)

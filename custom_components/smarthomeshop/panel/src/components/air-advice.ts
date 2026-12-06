@@ -22,6 +22,7 @@ import {
   airReplacedLabel,
   airReplacedPercent,
   airDoorRoute,
+  airFirstOpenBox,
   airLinkedRoom,
   airRebase,
   airRoute,
@@ -605,22 +606,33 @@ export class AirAdviceSection extends LitElement {
 
   /**
    * Bring the card of the room a message was tapped for into view, with the
-   * keyboard on its name; the section and its title when that room has no
-   * card (any more).
+   * keyboard on its name. A room whose advice was turned off since gets the
+   * line that says so; the section and its title when the room is gone.
+   * While the settings are open the page behind them stays as it is: the
+   * card is shown once they close.
    * The devices above may still be loading, so the card is put back in
    * view when the page grows, until it settles or the user scrolls.
    */
   private async _showLinked(): Promise<void> {
-    if (this._linked === null || !this._overview) return;
+    if (this._linked === null || !this._overview || this._dialog) return;
     const roomId = this._linked;
     this._linked = null;
     await this.updateComplete;
     const heading = roomId ? this.renderRoot.querySelector<HTMLElement>(`[data-room-heading="${CSS.escape(roomId)}"]`) : null;
-    const target = heading?.closest<HTMLElement>('[data-room-card]') ?? this.renderRoot.querySelector<HTMLElement>('.section-header');
+    let target = heading?.closest<HTMLElement>('[data-room-card]') ?? null;
+    let focus = heading;
+    const off = heading ? undefined : this._overview?.rooms.find(room => room.room_id === roomId && !room.settings.enabled);
+    if (off && this._overview?.settings.enabled) {
+      this._gone = { id: off.room_id, name: off.room_name };
+      await this.updateComplete;
+      target = focus = this.renderRoot.querySelector<HTMLElement>('[data-air-gone]');
+    }
+    target ??= this.renderRoot.querySelector<HTMLElement>('.section-header');
+    focus ??= this.renderRoot.querySelector<HTMLElement>('h2.section-title');
     if (!target) return;
     const show = (): void => target.scrollIntoView({ block: 'center' });
     show();
-    (heading ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus({ preventScroll: true });
+    focus?.focus({ preventScroll: true });
     this._linkSettled?.();
     const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
     const page = (this.getRootNode() as ShadowRoot).host ?? document.body;
@@ -701,6 +713,10 @@ export class AirAdviceSection extends LitElement {
       this._error = '';
       this._pruneNotices();
       this._keepFocus(spot);
+      // A tapped message is waiting for its card. Advice that only comes
+      // back by itself, after the first load failed, leaves the page where
+      // the user is by now, as it leaves the keyboard.
+      if (recovering && !onRetry) this._linked = null;
       void this._showLinked();
       if (recovering && onRetry) {
         // Try again is gone with its note: the keyboard goes to the settings
@@ -764,7 +780,7 @@ export class AirAdviceSection extends LitElement {
       let later: (() => void) | null = null;
       // Said on the card itself, where the button was pressed.
       if (roomId && error?.code === 'window_open') {
-        this._notice(roomId, this._t('The window is still open. This airing counts by itself once it is closed.'), false, true);
+        this._notice(roomId, this._t('The window is still open. This airing is recorded automatically once it is closed.'), false, true);
       } else if (roomId && error?.code === 'airing_goes_on') {
         // A window contact reported this airing since the card was shown:
         // there was one, and it goes on.
@@ -1227,12 +1243,15 @@ export class AirAdviceSection extends LitElement {
   /**
    * Show every room under Aired through. The button goes with that, so the
    * keyboard moves to the first room it added: `shown` rooms were listed.
+   * With as many rooms ticked as can be, the added boxes cannot be ticked
+   * and do not take the keyboard: then it goes to the first box that does.
    */
   private _showAllVia(roomId: string, shown: number): void {
     this._allVia = [...this._allVia, roomId];
     void this.updateComplete.then(() => {
-      const boxes = this.renderRoot.querySelectorAll<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] [data-via-checks] input`);
-      (boxes[shown] ?? boxes[boxes.length - 1])?.focus();
+      const boxes = [...this.renderRoot.querySelectorAll<HTMLInputElement>(`details[data-room="${CSS.escape(roomId)}"] [data-via-checks] input`)];
+      const next = airFirstOpenBox(boxes.map(box => box.disabled), shown);
+      (boxes[next] ?? this.renderRoot.querySelector<HTMLElement>('.dialog'))?.focus();
     });
   }
 
@@ -1398,6 +1417,8 @@ export class AirAdviceSection extends LitElement {
       // A room turned on again here no longer needs that line.
       this._gone = null;
       this._restoreFocus();
+      // A message tapped while the settings were open now shows its card.
+      void this._showLinked();
     } catch (error) {
       this._dialogStatus = '';
       // Refused: nothing is saved, so nothing is dropped. The room it is

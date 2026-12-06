@@ -1496,7 +1496,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             await self.async_mark_aired(rooms)
         except WindowStillOpen:
             # The window is still open: say so on the phones, the airing
-            # counts by itself once it closes.
+            # is recorded automatically once it closes.
             settings = self.store.get_air_settings()
             if not settings["notify"]["enabled"]:
                 return
@@ -1513,11 +1513,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     **_tap_target(room_id),
                 },
             }
-            await asyncio.gather(
-                *(
-                    self._send(service, payload)
-                    for service in notify_targets(self.hass, settings["notify"])
-                )
+            targets = notify_targets(self.hass, settings["notify"])
+            results = await asyncio.gather(
+                *(self._send(service, payload) for service in targets)
+            )
+            # A phone this answer could not be sent to is named with the
+            # others that missed their last message.
+            self._note_phones(
+                [service for service, ok in zip(targets, results) if ok],
+                [service for service, ok in zip(targets, results) if not ok],
+                dt_util.utcnow(),
             )
 
     def _clear_turned_off(self, settings: dict[str, Any]) -> None:
@@ -1557,7 +1562,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """Record that rooms were aired; finish an airing that is going on.
 
         Raises when a window contact still reports the only room named open:
-        that airing counts by itself once the window closes.
+        that airing is recorded automatically once the window closes.
         """
         now = dt_util.utcnow()
         local_date = dt_util.as_local(now).date().isoformat()

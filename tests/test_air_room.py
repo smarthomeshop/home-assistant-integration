@@ -1412,6 +1412,68 @@ def test_a_room_without_readings_follows_the_time_of_its_request():
     assert room.result["airing"]["timed"] is True
 
 
+def test_a_routine_airing_without_a_co2_reading_ends_as_a_guess():
+    # A temperature and a comfortable humidity, no CO2 and no presence: the
+    # room asks for nothing, and a window that opens gets the routine time.
+    room = Room(co2=None, occupied=None)
+    room.step()
+    assert room.result["state"] == "ok"
+    room.step(window_open=True)
+    session = room.state["session"]
+    planned = session["planned_minutes"]
+    assert planned and session["targets"] == {} and session["borrowed"] is False
+    room.step(math.ceil(planned) - 1)
+    assert room.result["state"] == "airing"
+    room.step(1)
+    # The time is over and no reading says the air is fresh: not "measured".
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["timed"] is True
+    assert room.result["airing"]["unmeasured"] is False
+    room.step(1)
+    assert [event for event in room.events if event["type"] == "aired_enough"] == [
+        {"type": "aired_enough", "measured": False}
+    ]
+
+    # The same room with a CO2 sensor that reads fresh air: that is measured.
+    room = Room(co2=620.0, occupied=None)
+    room.step()
+    room.step(window_open=True)
+    session = room.state["session"]
+    assert session["targets"] == {}
+    room.step(math.ceil(session["planned_minutes"]), co2=560.0)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["timed"] is False
+    assert [event for event in room.events if event["type"] == "aired_enough"] == [
+        {"type": "aired_enough", "measured": True}
+    ]
+
+
+def test_a_routine_airing_noticed_from_the_readings_ends_as_a_guess():
+    # No window contact, no CO2 and no presence: the airing is noticed
+    # because the room cools and dries, and it has nothing to reach.
+    room = Room(co2=None, window_open=None, occupied=None, temperature=21.0, humidity=50.0)
+    for _ in range(4):
+        room.step()
+    assert room.result["state"] == "ok"
+    falling = [(20.7, 48.5), (20.4, 47.5), (20.1, 46.5), (19.9, 45.8), (19.7, 45.2),
+               (19.5, 44.6), (19.4, 44.2), (19.3, 43.8), (19.2, 43.4), (19.1, 43.0), (19.0, 42.7)]
+    for temperature, humidity in falling:
+        room.step(temperature=temperature, humidity=humidity)
+    assert room.result["airing"]["source"] == "detected"
+    session = room.state["session"]
+    assert session["targets"] == {} and session["planned_minutes"]
+    temperature, humidity = falling[-1]
+    while room.result["state"] == "airing":
+        temperature, humidity = temperature - 0.1, humidity - 0.3
+        room.step(temperature=temperature, humidity=humidity)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["source"] == "detected"
+    assert room.result["airing"]["timed"] is True
+    assert [event for event in room.events if event["type"] == "aired_enough"] == [
+        {"type": "aired_enough", "measured": False}
+    ]
+
+
 def test_a_co2_sensor_that_missed_the_start_still_judges_the_airing():
     # A reading missed as the window opens: the held one is the start.
     room = Room(co2=1500.0, occupied=True)

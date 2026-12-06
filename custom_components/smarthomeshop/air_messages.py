@@ -56,7 +56,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "buttons_also": "The buttons \"{done}\" and \"{snooze}\" also count for {rooms}.",
         "detected": "This airing was recognised from the measurements, not from a window contact. No window open? Tap this message and choose \"I did not air\" on the room's card.",
         "open_title": "{room}: the window is still open",
-        "still_open": "This airing counts by itself once the window is closed.",
+        "still_open": "This airing is recorded automatically once the window is closed.",
         "test_title": "SmartHomeShop: test message",
         "test": "Air advice messages reach this phone.",
         "done": "Aired",

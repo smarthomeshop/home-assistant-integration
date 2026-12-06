@@ -384,7 +384,7 @@ async def ws_mark_aired(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
         # For every room the request asked to air with it.
         done = await coordinator.async_mark_aired(_card_rooms(coordinator, msg))
     except WindowStillOpen:
-        # The window is still open: that airing counts by itself once it closes.
+        # The window is still open: that airing is recorded automatically once it closes.
         connection.send_error(msg["id"], "window_open", "The window is still open")
         return
     if not done:

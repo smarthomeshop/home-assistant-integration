@@ -15,7 +15,7 @@ apply_battery_recommendation:
 mark_room_aired:
   name: Mark room as aired
   description: >-
-    Records that one or more rooms were aired and finishes an airing that is going on in them. A room whose window contact still reports the window open is left as it is: that airing counts by itself once the window is closed.
+    Records that one or more rooms were aired and finishes an airing that is going on in them. A room whose window contact still reports the window open is left as it is: that airing is recorded automatically once the window is closed.
   fields:
     device_id:
       name: Rooms

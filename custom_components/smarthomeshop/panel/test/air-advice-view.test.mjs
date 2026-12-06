@@ -18,6 +18,7 @@ import {
   airPaused,
   airReplacedPercent,
   airDoorRoute,
+  airFirstOpenBox,
   airLinkedRoom,
   airRebase,
   airRoute,
@@ -1009,7 +1010,7 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // Show all rooms goes once pressed: the keyboard moves to the first room
   // it added, which is the box after the ones that were listed.
   assert.ok(source.includes('@click=${() => this._showAllVia(id, others.length)}'));
-  assert.ok(source.includes('(boxes[shown] ?? boxes[boxes.length - 1])?.focus();'));
+  assert.ok(source.includes('const next = airFirstOpenBox(boxes.map(box => box.disabled), shown);'));
   assert.ok(source.includes('<div class="checks" data-via-checks>'));
   assert.ok(source.includes('const kept = new Set([...(this._viaKept[id] ?? []), ...settings.via_room_ids]);'));
   assert.ok(source.includes('${repeat(others, other => other.room_id, other => html`'));
@@ -1385,11 +1386,23 @@ test('a tapped phone message leads to the card of its room once', () => {
   assert.ok(source.includes("window.removeEventListener('location-changed', this._onLocation);"));
   assert.ok(source.includes("window.history.replaceState(window.history.state, '', `${window.location.pathname}${airWithoutLink(window.location.search)}${window.location.hash}`);"));
   // The card comes into view once the advice is there, with the keyboard
-  // on the name of the room; the section when that room has no card.
-  assert.ok(source.includes('if (this._linked === null || !this._overview) return;'));
-  assert.ok(source.includes("const target = heading?.closest<HTMLElement>('[data-room-card]') ?? this.renderRoot.querySelector<HTMLElement>('.section-header');"));
+  // on the name of the room; the section when that room is gone.
+  assert.ok(source.includes("let target = heading?.closest<HTMLElement>('[data-room-card]') ?? null;"));
+  assert.ok(source.includes("target ??= this.renderRoot.querySelector<HTMLElement>('.section-header');"));
+  assert.ok(source.includes("focus ??= this.renderRoot.querySelector<HTMLElement>('h2.section-title');"));
   assert.ok(source.includes("const show = (): void => target.scrollIntoView({ block: 'center' });"));
-  assert.ok(source.includes("(heading ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus({ preventScroll: true });"));
+  assert.ok(source.includes('focus?.focus({ preventScroll: true });'));
+  // A room whose advice was turned off since: the line that says so.
+  assert.ok(source.includes('const off = heading ? undefined : this._overview?.rooms.find(room => room.room_id === roomId && !room.settings.enabled);'));
+  assert.ok(source.includes('this._gone = { id: off.room_id, name: off.room_name };'));
+  assert.ok(source.includes("target = focus = this.renderRoot.querySelector<HTMLElement>('[data-air-gone]');"));
+  // Not behind open settings: the card waits until they close, by Cancel
+  // (which loads the advice again) or by a save.
+  assert.ok(source.includes('if (this._linked === null || !this._overview || this._dialog) return;'));
+  assert.match(source, /this\._restoreFocus\(\);\n      \/\/ A message tapped while the settings were open now shows its card\.\n      void this\._showLinked\(\);/);
+  // Advice that comes back by itself after a failed first load leaves the
+  // page where it is; after Try again the card is shown.
+  assert.match(source, /if \(recovering && !onRetry\) this\._linked = null;\n      void this\._showLinked\(\);/);
   // Kept in view while the page above still loads, until the user scrolls.
   assert.ok(source.includes('const observer = new ResizeObserver(show);'));
   assert.ok(source.includes("const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];"));
@@ -1397,6 +1410,25 @@ test('a tapped phone message leads to the card of its room once', () => {
   const shell = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   assert.ok(shell.includes("if (airLinkedRoom(window.location.search) !== null && this._currentPage !== 'dashboard') this._navigateTo('dashboard');"));
   assert.ok(shell.includes("window.addEventListener('location-changed', this._handleLocationChanged);"));
+});
+
+test('Show all rooms hands the keyboard to a box that takes it', () => {
+  // Two rooms were listed; the first one added can be ticked.
+  assert.equal(airFirstOpenBox([false, false, false, false], 2), 2);
+  // An added room that cannot be ticked is passed over.
+  assert.equal(airFirstOpenBox([false, false, true, false], 2), 3);
+  // As many ticked as can be: no added box can be ticked, so the first
+  // box that can be used, a ticked one.
+  assert.equal(airFirstOpenBox([true, false, false, true, true, true], 3), 1);
+  // Nothing was listed before: the first box.
+  assert.equal(airFirstOpenBox([false, false], 0), 0);
+  // No box can be used at all.
+  assert.equal(airFirstOpenBox([true, true], 1), -1);
+  assert.equal(airFirstOpenBox([], 0), -1);
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('const next = airFirstOpenBox(boxes.map(box => box.disabled), shown);'));
+  assert.ok(source.includes("(boxes[next] ?? this.renderRoot.querySelector<HTMLElement>('.dialog'))?.focus();"));
+  assert.ok(source.includes('@click=${() => this._showAllVia(id, others.length)}'));
 });
 
 test('an error is said in the text colour, with red on its icon', () => {

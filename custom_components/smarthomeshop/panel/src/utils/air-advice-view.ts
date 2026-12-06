@@ -304,6 +304,16 @@ export function airViaChoices(options: {
 }
 
 /**
+ * The box that takes the keyboard after Show all rooms: the first room it
+ * added that can be ticked (`shown` rooms were listed before it), else the
+ * first box that can be used at all. -1 when none can.
+ */
+export function airFirstOpenBox(disabled: boolean[], shown: number): number {
+  const added = disabled.findIndex((off, index) => index >= shown && !off);
+  return added >= 0 ? added : disabled.findIndex(off => !off);
+}
+
+/**
  * The room a phone message was tapped for: the messages open the panel with
  * `?air=<room>` in its address (`_tap_target` in air_runtime.py). Null
  * without one.

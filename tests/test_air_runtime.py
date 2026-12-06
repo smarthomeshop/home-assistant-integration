@@ -2043,10 +2043,20 @@ def test_aired_from_a_phone_with_the_window_open_says_why_nothing_changed(monkey
     asyncio.run(coordinator._mark_from_phone("bedroom"))
     assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bedroom: the window is still open"]
     payload = coordinator.hass.calls[0][2]
-    assert payload["message"] == "This airing counts by itself once the window is closed."
+    assert payload["message"] == "This airing is recorded automatically once the window is closed."
     # It replaces the message the button was on, and a tap opens the card too.
     assert payload["data"]["tag"] == "shs-air-bedroom"
     assert payload["data"]["url"] == payload["data"]["clickAction"] == "/smarthomeshop?air=bedroom"
+    assert coordinator.failed_phones(["mobile_app_phone"], _NOTIFY) == []
+
+    # A phone this answer could not be sent to is named, as after any message.
+    coordinator.hass.failing.add("mobile_app_phone")
+    asyncio.run(coordinator._mark_from_phone("bedroom"))
+    assert coordinator.failed_phones(["mobile_app_phone"], _NOTIFY) == ["mobile_app_phone"]
+    # And no longer once the next one arrives.
+    coordinator.hass.failing.clear()
+    asyncio.run(coordinator._mark_from_phone("bedroom"))
+    assert coordinator.failed_phones(["mobile_app_phone"], _NOTIFY) == []
 
 
 def test_a_tap_on_a_message_leads_to_the_card_of_its_room():
@@ -2148,6 +2158,40 @@ def test_a_message_about_an_airing_noticed_from_the_readings_says_so(monkeypatch
     # A tap on it opens the panel at the card of that room.
     sent = next(call[2] for call in coordinator.hass.calls if call[2].get("title") == "Bedroom: aired enough")
     assert sent["data"]["url"] == sent["data"]["clickAction"] == "/smarthomeshop?air=bedroom"
+
+
+def test_a_routine_airing_without_a_co2_reading_says_its_time_is_over(monkeypatch):
+    """Comfortable air and no CO2 sensor: nothing measured the airing, and nothing says it did."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+        snapshots={"bedroom": _snapshot(co2=None, occupied=None)},
+        states=[State("binary_sensor.window", "off")],
+        services=["mobile_app_phone"],
+    )
+    _update(coordinator)
+    assert coordinator.data["bedroom"]["state"] == "ok"
+    # The window opens with nothing asked: the routine time, nothing to reach.
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    for _ in range(40):
+        clock[0] += timedelta(minutes=1)
+        _update(coordinator)
+        if coordinator.data["bedroom"]["state"] == "aired_enough":
+            break
+    advice = coordinator.data["bedroom"]
+    assert advice["state"] == "aired_enough"
+    # What the card, the Live Home note and the Air advice sensor read.
+    assert advice["airing"]["timed"] is True
+    titles = [call[2]["title"] for call in coordinator.hass.calls if call[2].get("title")]
+    assert titles == ["Bedroom: airing time is over"]
+    message = next(call[2]["message"] for call in coordinator.hass.calls if call[2].get("title"))
+    assert message == "The planned airing time is over. You can close the window."
+    events = [data for name, data in coordinator.hass.events if data.get("type") == "aired_enough"]
+    assert [event["measured"] for event in events] == [False]
 
 
 def test_an_airing_lost_in_a_gap_over_midnight_is_not_counted_for_the_new_day(monkeypatch):

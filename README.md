@@ -267,6 +267,11 @@ The details:
   - **A sensor goes quiet.** When a sensor stops reporting during an airing,
     or the outdoor humidity is unknown so nothing shows the room got drier,
     the room says the planned time is over instead of calling the air fresh.
+  - **Nothing asked.** A window you open while the room asks for nothing
+    gets the time of a routine airing. When that time is up, a CO2 reading
+    under 800 ppm shows the air is fresh and the room says it is aired
+    enough. Without one nothing measured the airing, so the room says the
+    planned time is over.
   - **Cooling down.** An airing to cool the room ends when the room is cool
     enough, not on CO2, and says so. When its temperature is not reported for
     more than ten minutes, nothing can tell when the room is cool enough. A
@@ -327,9 +332,9 @@ The details:
   Home Assistant area (automatic), contacts you pick (up to twelve), or no
   contacts. A room without a window follows the contacts of the rooms it is
   aired through. You can also tap **Mark as aired**; while a window contact
-  reports the window open right now, nothing is recorded and that airing
-  counts by itself once the window closes. The **Aired** button on a phone
-  then answers with a short message that says so. When an airing was
+  reports the window open right now, the tap changes nothing: that airing is
+  recorded automatically once the window closes. The **Aired** button on a
+  phone then answers with a short message that says so. When an airing was
   recognised from the measurements, its card and the phone messages about it
   say so, and the room offers **Window is closed** and **I did not air** to
   correct it. A room whose window contact stopped reporting offers **Window is
@@ -482,21 +487,22 @@ opens the room it is about.
 
 Turn on notifications in the air advice settings to get a message on your
 phone through the Home Assistant app. Tap a message to open the SmartHomeShop
-panel at the card of that room:
+panel at the card of that room. The messages:
 
 - **Time to air**, with the reason and the number of minutes. It has an
   **Aired** button, which records the airing (the advice keeps following the
   sensors), and a **Pause 1 hour** button. On the Dashboard you can pause a
   room for 1, 2, 4 or 8 hours, and resume it.
 - **Aired enough**, when the air is fresh again, or **Cool enough** after
-  airing to cool down. When a sensor stopped reporting, or the outdoor
-  humidity is unknown, it says that the airing time is over instead. When the
-  temperature of an airing to cool down stopped reporting, it asks you to
-  check the window and close it once the room feels cool enough. When the
-  readings come back while the window is still open and the room needs more
-  air, such a message is taken off the phones (and sent again should the
-  readings go once more), and **Aired enough** or **Cool enough** follows once
-  the room is aired enough or cool enough.
+  airing to cool down. When a sensor stopped reporting, the outdoor humidity
+  is unknown, or the room asked for nothing and no CO2 reading shows fresh
+  air, it says that the airing time is over instead. When the temperature of
+  an airing to cool down stopped reporting, it asks you to check the window
+  and close it once the room feels cool enough. When the readings come back
+  while the window is still open and the room needs more air, such a message
+  is taken off the phones (and sent again should the readings go once more),
+  and **Aired enough** or **Cool enough** follows once the room is aired
+  enough or cool enough.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
@@ -642,8 +648,9 @@ not how long to air it. **Air advice** shows **CO2 is fine** (`co2_fine`)
 instead of **Air is fine** for a room with CO2 and a humidity but no
 temperature, **Airing time is over** instead of **Aired enough** when the
 clock ended an airing because its sensor stopped reporting, the outdoor
-humidity was unknown, its CO2 was only estimated from presence, or the room
-has no readings of its own and followed the time of its request, **Cool
+humidity was unknown, its CO2 was only estimated from presence, the room
+has no readings of its own and followed the time of its request, or the room
+asked for nothing and no CO2 reading showed fresh air, **Cool
 enough** after airing to cool down, **Check the window** (`check_window`) when
 the temperature of an airing to cool down stopped reporting, **Air when cooler
 outside** for the hint without an outdoor temperature, **Wait before airing**
@@ -699,8 +706,9 @@ and `airing_finished` tell the `source` (`window`, `detected` or `manual`);
 `close_window` tells the `close_reason` (`cooled`, `limit`, `brief`, `long`,
 `heat` or `humid`); `aired_enough` tells whether it was `measured`: false when
 the time decided because a reading, the outdoor humidity or the temperature of
-an airing to cool down was missing, or because the room's CO2 is only
-estimated from presence, so the room may need more air. Should the readings
+an airing to cool down was missing, because the room's CO2 is only
+estimated from presence, or because the room asked for nothing and no CO2
+reading showed fresh air, so the room may need more air. Should the readings
 come back and later show the room aired enough, a second `aired_enough`
 follows with `measured` true; each comes at most once per airing.
 `airing_finished` also tells how long the window was open in `aired_minutes`,
