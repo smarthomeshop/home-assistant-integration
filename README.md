@@ -284,6 +284,9 @@ The details:
   - **A sensor goes quiet.** When a sensor stops reporting during an airing,
     or the outdoor humidity is unknown so nothing shows the room got drier,
     the room says the planned time is over instead of calling the air fresh.
+    A CO2 that is estimated from then on keeps the window open past that
+    time while the estimate still asks for fresh air (see **Presence
+    counts** below).
   - **Nothing asked.** A window you open while the room asks for nothing
     gets the time of a routine airing. When that time is up, a CO2 reading
     under 800 ppm shows the air is fresh and the room says it is aired
@@ -291,8 +294,12 @@ The details:
     says the planned time is over.
   - **Cooling down.** An airing to cool the room ends when the room is back at
     24 °C or when it is no longer cooler outside, whichever comes first, not
-    on CO2, and says so. While the window is open its card names both: keep
-    it open while it stays cooler outside, until the room is down to 24 °C.
+    on CO2, and says so. The card that asks for it says to what temperature
+    (a room that asks for another reason and is warm as well says how warm it
+    is next to that reason), and while the window is open the card names
+    both: keep it open while it stays cooler outside, until the room is down
+    to 24 °C. At a window that other rooms cool down through, the card asks
+    to keep their doors open until it is down to 24 °C there.
     The reading on the card shows how far along it is. With more than 24 °C
     outside, airing cannot get the room that cool, and the outdoor air is
     what ends it:
@@ -396,7 +403,14 @@ The details:
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due,
   from the rise of CO2 and humidity. The mould risk is not part of that
-  forecast: it follows a whole day, not the last hours. An airing during which
+  forecast: it follows a whole day, not the last hours. When somebody is
+  known to be in the room while it is aired, its CO2 comes down slower than
+  the air is replaced, by what that person breathes out. The room then learns
+  how fast the window itself swaps the air, with that breath taken out of the
+  drop, so an estimate that adds the person again counts them once. The
+  moisture of such an airing is not learned from: people add moisture too,
+  and nothing says how much. Where nobody knows who is in the room, the drop
+  itself is what the room learns. An airing during which
   the weather changed (more than 1.5 °C outside, or clearly drier or more
   humid outdoor air) teaches nothing about cooling down or drying, as those
   are worked out against the outdoor air; its CO2 still counts. The same goes
@@ -515,7 +529,8 @@ The details:
   sensor the advice estimates the stale air from how long somebody has been in
   the room. No reading can then tell when that air is fresh again, so the
   advised time ends the airing: the room says **Airing time is over**, not
-  **Aired enough**. When the presence sensor stops reporting, what it last
+  **Aired enough** (see **Still asking when the time is up** below for the
+  one exception). When the presence sensor stops reporting, what it last
   said stands for ten minutes, like any missed reading. After that nobody
   knows whether the room is in use, and that is not an empty room: the
   estimate stands where it was, the card calls it the **last estimate** and
@@ -525,15 +540,24 @@ The details:
   - **While the window is open.** An estimate falls by what the open window
     replaces. Somebody who is known to be in the room goes on breathing
     meanwhile, so a slow airing of a room in use (a window on the tilt on a
-    mild day without wind) ends higher than the same airing of an empty room,
-    and can leave the room asking for more. When nobody knows who is in the
-    room, only the window counts. Without a window contact an airing is
-    noticed from the measurements a little after it began and a little after
-    it ended, so its minutes are approximate.
-  - **A CO2 sensor that stops reporting.** The same goes for a CO2 sensor
-    that goes quiet in a room nobody is known to be in: after its ten minutes
-    the last reading stands, so a stuffy room does not turn fresh by losing
-    its sensor. The card then says that the sensors of the room are not
+    mild day without wind) comes down slower than the same airing of an empty
+    room. When nobody knows who is in the room, only the window counts.
+    Without a window contact an airing is noticed from the measurements a
+    little after it began and a little after it ended, so its minutes are
+    approximate.
+  - **Still asking when the time is up.** An estimate never shows that the
+    air is fresh, but it does show that the room would ask for fresh air again
+    soon after the window closes. While it is that high (from about 1130 ppm
+    with the standard limits, the level down to which a room that asks keeps
+    asking), the advised time does not end the airing: the room asks you to
+    keep the window open a little longer, within the limits under **How long
+    an airing lasts**, and says **Airing time is over** once the estimate is
+    under that. A window that is too slow for the room in use keeps asking
+    that for as long as the room is used.
+  - **A CO2 sensor that stops reporting.** A CO2 sensor that goes quiet in a
+    room nobody is known to be in is treated like a presence sensor that
+    does: after its ten minutes the last reading stands, so a stuffy room
+    does not turn fresh by losing its sensor. The card then says that the sensors of the room are not
     reporting CO2 readings and calls the number the **last reading**. Once an
     airing or somebody in the room has moved that number, it is a last
     estimate. While a presence sensor still tells who is in the room, the
@@ -635,7 +659,8 @@ panel at the card of that room. The messages:
 - **Time to air**, with the reason and the number of minutes. To cool a room
   down it has no minutes: it says to keep the window open for as long as it
   stays cooler outside, until the room is down to 24 °C. A room that is
-  stuffy and warm at once is told the same, with its CO2 as the reason.
+  stuffy and warm at once is told the same, with its CO2 as the reason and
+  how warm it is next to it.
   Through another room, or at a window that several rooms cool down through,
   it names the rooms that have to get that cool. It has an **Aired** button,
   which records the airing (the advice keeps following the sensors), and a

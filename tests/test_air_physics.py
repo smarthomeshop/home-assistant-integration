@@ -107,6 +107,45 @@ def test_measured_time_constant_reads_back_an_airing():
     assert physics.measured_time_constant(1400, 425, 420, 6) is None
 
 
+def test_measured_time_constant_takes_out_what_the_room_itself_added():
+    # One person in 40 m3 adds 475 ppm an hour. Through a window that
+    # replaces the air in an hour, half an hour leaves 1500 ppm at 1262.
+    breathed = physics.CO2_PER_PERSON_M3_H / 40 * 1_000_000
+    assert breathed == pytest.approx(475)
+    end = physics.co2_after_presence(1500, 1, 40, 30, 1.0)
+    assert end == pytest.approx(1262, abs=1)
+    # Read as a plain drop that is a window twice as slow. With what the
+    # person added it is the hour that it was.
+    assert physics.measured_time_constant(1500, end, 420, 30) == pytest.approx(120, abs=1)
+    assert physics.measured_time_constant(1500, end, 420, 30, breathed) == pytest.approx(60, abs=0.01)
+    # The balance read the other way round, for fast and slow windows.
+    for constant, minutes in ((4, 6), (15, 30), (60, 10), (110, 30), (110, 60)):
+        end = physics.co2_after_presence(1500, 1, 40, minutes, 60 / constant)
+        assert physics.measured_time_constant(1500, end, 420, minutes, breathed) == pytest.approx(
+            constant, rel=1e-6
+        ), (constant, minutes)
+    # Also where the room got stuffier with the window open: a low start
+    # behind a slow window, which a plain drop cannot make anything of.
+    rose = physics.co2_after_presence(600, 1, 40, 30, 60 / 110)
+    assert rose > 700
+    assert physics.measured_time_constant(600, rose, 420, 30) is None
+    assert physics.measured_time_constant(600, rose, 420, 30, breathed) == pytest.approx(110, rel=1e-6)
+    # Nothing added is the plain drop.
+    plain = 420 + (1400 - 420) * math.exp(-6 / 4)
+    assert physics.measured_time_constant(1400, plain, 420, 6, 0.0) == pytest.approx(4)
+    # Nearly nothing or nearly everything of the air replaced teaches
+    # nothing here either: the same bounds as for the plain drop.
+    # No exchange at all would leave the start and half an hour of breath.
+    assert physics.measured_time_constant(1500, 1500 + breathed / 2, 420, 30, breathed) is None
+    assert physics.measured_time_constant(1500, 1800, 420, 30, breathed) is None
+    assert physics.measured_time_constant(1500, 425, 420, 30, breathed) is None
+    for share, taught in ((0.985, False), (0.97, True), (0.03, True), (0.015, False)):
+        rate = -math.log(share) / 0.5
+        end = physics.co2_after_presence(1500, 1, 40, 30, rate)
+        assert (physics.measured_time_constant(1500, end, 420, 30, breathed) is not None) is taught, share
+        assert (physics.measured_time_constant(1500, 420 + 1080 * share, 420, 30) is not None) is taught, share
+
+
 def test_co2_builds_up_while_people_are_in_a_closed_room():
     after = physics.co2_after_presence(420, 1, 40, 180, 0.4)
     assert after == pytest.approx(1250, abs=10)

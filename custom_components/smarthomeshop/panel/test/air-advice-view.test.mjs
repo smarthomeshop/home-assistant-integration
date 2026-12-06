@@ -31,6 +31,7 @@ import {
   airWithoutLink,
   airViaHelp,
   airShared,
+  airWarmToo,
   airSnoozed,
   airWindowIsNeeded,
   airWindowNeeded,
@@ -492,6 +493,7 @@ test('every sentence is translated in every language', () => {
   }
   for (const rooms of [['Bathroom'], ['Bathroom', 'Hall']]) {
     for (const rooms_cool of [false, true]) collect(airShared(advice({ shared: plan({ rooms, rooms_cool }) }), window));
+    collect(airShared(advice({ shared: plan({ rooms, rooms_cool: true, cool_to: 24 }) }), window));
   }
   sources.add(airBadge(advice({ state: 'close_window', close_reason: 'limit' }), NOW).label);
   for (const state of ['ok', 'unknown', 'keep_closed', 'wait']) {
@@ -600,6 +602,70 @@ test('the card of a window room asks to keep the doors of the rooms behind it op
   assert.equal(airShared(advice({ minutes: 5 }), window), null);
 });
 
+test('the door line of rooms that cool down says until when, as the message of the request does', () => {
+  const cools = extra => plan({ minutes: null, cooling: true, rooms_cool: true, cool_to: 24, ...extra });
+  const one = ['Keep the door to {rooms} open too, until it is down to {target} there.', { rooms: ['Bathroom'], target: '24\u00a0°C' }];
+  const many = ['Keep the doors to {rooms} open too, until it is down to {target} there.', { rooms: ['Bathroom', 'Hall'], target: '24\u00a0°C' }];
+  // A window room that asks for its own air, and one that is fine itself.
+  const asking = advice({ reason: 'co2', minutes: 7, shared: cools() });
+  assert.deepEqual(airShared(asking, window), one);
+  assert.deepEqual(airShared(advice({ shared: cools({ rooms: ['Bathroom', 'Hall'] }) }), window), many);
+  assert.deepEqual(airShared(advice({ state: 'ok', recommended: false, shared: cools({ asked: ['bathroom'] }) }), window), one);
+  // A room without a window, next to one that cools down through the same window.
+  const behind = { has_window: false, via_names: ['Bedroom'], route_windows: 1, route_doors: 1 };
+  assert.deepEqual(airShared(advice({ shared: cools() }), behind), one);
+  // A limit in tenths is said in tenths, in the notation of the language.
+  const comma = (value, digits) => value.toFixed(digits).replace('.', ',');
+  assert.equal(airShared(advice({ shared: cools({ cool_to: 24.5 }) }), window, comma)[1].target, '24,5\u00a0°C');
+  // Without the temperature the line stays as it was, and rooms that are
+  // aired for their air are not said to cool down.
+  assert.deepEqual(airShared(advice({ shared: cools({ cool_to: null }) }), window), ['Keep the door to {rooms} open too, so it cools down as well.', { rooms: ['Bathroom'] }]);
+  assert.deepEqual(airShared(advice({ shared: cools({ cool_to: undefined, rooms: ['Bathroom', 'Hall'] }) }), window), ['Keep the doors to {rooms} open too, so they cool down as well.', { rooms: ['Bathroom', 'Hall'] }]);
+  assert.deepEqual(airShared(advice({ shared: cools({ rooms_cool: false }) }), window), ['Keep the door to {rooms} open too, so it is aired as well.', { rooms: ['Bathroom'] }]);
+  // In every language the door part of the line it replaces, then until
+  // when in the words of the message: nothing of it depends on how many rooms.
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    const table = PANEL_TRANSLATIONS[language];
+    const [door, until] = table[one[0]].split(', ');
+    const [doors, untilMany] = table[many[0]].split(', ');
+    assert.ok(table['Keep the door to {rooms} open too, so it cools down as well.'].startsWith(door), `${language}: ${door}`);
+    assert.ok(table['Keep the doors to {rooms} open too, so they cool down as well.'].startsWith(doors), `${language}: ${doors}`);
+    assert.notEqual(door, doors, language);
+    assert.equal(until, untilMany, language);
+    assert.ok(until.includes('{target}') && until.endsWith('.') && door.includes('{rooms}'), `${language}: ${until}`);
+  }
+  const there = { nl: 'tot het daar is afgekoeld naar {target}.', de: 'bis es dort auf {target} abgekühlt ist.', fr: "jusqu'à ce que la température y soit redescendue à {target}.", es: 'hasta que la temperatura allí baje a {target}.' };
+  for (const [language, until] of Object.entries(there)) assert.equal(PANEL_TRANSLATIONS[language][one[0]].split(', ')[1], until);
+  // The card writes the number the way the language does.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('const shared = this._p(airShared(advice, room.plan, this._number));'));
+});
+
+test('a room that asks for another reason and cools down as well says how warm it is', () => {
+  const stuffy = advice({ reason: 'co2', co2: 1700, minutes: null, temperature: 28, outdoor_temperature: 18.2, cool_to: 24 });
+  // Next to its reason, in the words of a room that asks to cool down.
+  assert.deepEqual(airReason(stuffy), ['CO2 is {value} ppm.', { value: 1700 }]);
+  assert.deepEqual(airWarmToo(stuffy), airReason({ ...stuffy, reason: 'cooling' }));
+  assert.deepEqual(airWarmToo(stuffy), ['It is {indoor} °C inside and {outdoor} °C outside.', { indoor: '28.0', outdoor: '18.2' }]);
+  const comma = (value, digits) => value.toFixed(digits).replace('.', ',');
+  assert.deepEqual(airWarmToo(stuffy, comma)[1], { indoor: '28,0', outdoor: '18,2' });
+  assert.deepEqual(airWarmToo({ ...stuffy, reason: 'humidity', state: 'air_briefly' })[1], { indoor: '28.0', outdoor: '18.2' });
+  assert.deepEqual(airWarmToo({ ...stuffy, outdoor_temperature: null }), ['It is {indoor} °C inside. The outdoor temperature is unknown.', { indoor: '28.0' }]);
+  // Not twice on a room whose reason is the warmth, not on a room that does
+  // not cool down, and not once the window is open: its airing line says it.
+  assert.equal(airWarmToo({ ...stuffy, reason: 'cooling' }), null);
+  assert.equal(airWarmToo({ ...stuffy, cool_to: null }), null);
+  assert.equal(airWarmToo({ ...stuffy, cool_to: undefined }), null);
+  assert.equal(airWarmToo({ ...stuffy, reason: null }), null);
+  assert.equal(airWarmToo({ ...stuffy, temperature: null }), null);
+  for (const state of ['airing', 'ok', 'wait', 'keep_closed', 'aired_enough', 'close_window', 'warming_up']) assert.equal(airWarmToo({ ...stuffy, state }), null, state);
+  assert.equal(airWarmToo(null), null);
+  // The card says it in the line of the reason, after it, in the numbers of the language.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes("const reason = [airReason(advice, this._number), airWarmToo(advice, this._number)].map(phrase => this._p(phrase)).filter(Boolean).join(' ');"));
+  assert.ok(source.includes('${reason ? html`<p class="why">${reason}</p>` : nothing}'));
+});
+
 test('a shared window kept short says for which room', () => {
   // The bathroom needs 18 minutes, the bedroom may only be aired 6 before it cools too far.
   const behind = advice({ minutes: 18, shared: plan({ minutes: 6, limited_by: 'temperature', limit_room: 'Bedroom', cut: true, rooms: ['Bedroom'] }) });
@@ -637,6 +703,63 @@ test('cooling through another room asks to keep every door on the way open', () 
   assert.equal(airHeadline(cool, twoRooms)[0], 'Open the windows in {rooms} and keep the doors open to let cooler air in.');
   assert.equal(airHeadline(later, twoDoors)[0], 'Open a window in {rooms} and keep the doors open once it is cooler outside than inside.');
   assert.equal(airHeadline(later, one)[0], 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.');
+});
+
+test('a room that asks to cool down says to what temperature before the window opens', () => {
+  const window = { has_window: true, via_names: [] };
+  const cool = advice({ reason: 'cooling', minutes: null, outdoor_temperature: 18, temperature: 26, cool_to: 24 });
+  // As its message does and as the card does once the window is open: the unit stays with its number.
+  assert.deepEqual(airHeadline(cool, window), ['Open a window to let cooler air in, until the room is down to {target}.', { target: '24\u00a0°C' }]);
+  assert.deepEqual(airHeadline(cool, { ...window, route_windows: 2 }), ['Open the windows to let cooler air in, until the room is down to {target}.', { target: '24\u00a0°C' }]);
+  // A limit in tenths is said in tenths, in the notation of the language.
+  const comma = (value, digits) => value.toFixed(digits).replace('.', ',');
+  assert.equal(airHeadline({ ...cool, cool_to: 24.5 }, window, true, true, comma)[1].target, '24,5\u00a0°C');
+  // Stuffy and warm at once: the CO2 is the reason it names, and it cools down as well.
+  const stuffy = { ...cool, reason: 'co2', co2: 1700 };
+  assert.equal(airHeadline(stuffy, window)[0], 'Open a window to let cooler air in, until the room is down to {target}.');
+  assert.deepEqual(airReason(stuffy), ['CO2 is {value} ppm.', { value: 1700 }]);
+  // Through another room it is this room that cools down, whichever window opens.
+  const one = { has_window: false, via_names: ['Hall'], route_windows: 1, route_doors: 1 };
+  const via = {
+    'one,one': one,
+    'one,many': { ...one, route_doors: 2 },
+    'many,one': { ...one, route_windows: 2 },
+    'many,many': { ...one, via_names: ['Hall', 'Kitchen'], route_windows: 2 },
+  };
+  const said = {
+    'one,one': 'Open a window in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
+    'one,many': 'Open a window in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
+    'many,one': 'Open the windows in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
+    'many,many': 'Open the windows in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
+  };
+  // In every language the sentence without the temperature, followed by
+  // the words the card uses for it once the window is open.
+  const open = 'Window open for 1 minute. Keep it open while it stays cooler outside, until the room is down to {target}.';
+  const thisRoom = { nl: ['de kamer', 'deze kamer'], de: ['der Raum', 'dieser Raum'], fr: ['la pièce', 'cette pièce'], es: ['la habitación', 'esta habitación'] };
+  const translated = (language, key, clause) => {
+    const text = PANEL_TRANSLATIONS[language][key];
+    const plain = PANEL_TRANSLATIONS[language][key.replace(/, until (the|this) room is down to \{target\}\.$/, '.')];
+    assert.equal(text, `${plain.slice(0, -1)}, ${clause}`, `${language}: ${key}`);
+  };
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    const clause = PANEL_TRANSLATIONS[language][open].split(', ').pop();
+    assert.ok(clause.includes('{target}') && clause.includes(thisRoom[language][0]), `${language}: ${clause}`);
+    translated(language, 'Open a window to let cooler air in, until the room is down to {target}.', clause);
+    translated(language, 'Open the windows to let cooler air in, until the room is down to {target}.', clause);
+    // Through another room "the room" could be either: it says this room.
+    for (const key of Object.values(said)) translated(language, key, clause.replace(...thisRoom[language]));
+  }
+  for (const [kind, route] of Object.entries(via)) {
+    assert.deepEqual(airHeadline(cool, route), [said[kind], { rooms: route.via_names, target: '24\u00a0°C' }], kind);
+  }
+  // Not this room that cools down: a window shared with one that does, or
+  // nothing known about outside. The sentence stays as it was.
+  assert.deepEqual(airHeadline({ ...cool, cool_to: null }, window), ['Open a window to let cooler air in.']);
+  assert.deepEqual(airHeadline({ ...cool, cool_to: undefined }, one), ['Open a window in {rooms} and keep the door open to let cooler air in.', { rooms: ['Hall'] }]);
+  assert.deepEqual(airHeadline({ ...cool, outdoor_temperature: null }, window), ['Open a window once it is cooler outside than inside.']);
+  assert.deepEqual(airHeadline({ ...cool, outdoor_temperature: null }, one), ['Open a window in {rooms} and keep the door open once it is cooler outside than inside.', { rooms: ['Hall'] }]);
+  // A room with a time says its time, whatever it would cool down to.
+  assert.deepEqual(airHeadline({ ...cool, minutes: 6 }, window), ['Open a window for about {minutes} minutes.', { minutes: 6 }]);
 });
 
 test('an airing ended by the clock is not called aired enough', () => {

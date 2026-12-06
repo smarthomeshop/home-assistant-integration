@@ -897,6 +897,77 @@ def test_an_estimated_co2_target_is_not_a_sensor_that_went_quiet():
     assert progress["timed"] is True
 
 
+def test_the_planned_time_does_not_end_an_airing_whose_estimate_still_asks():
+    # A room in use behind a slow window. Its CO2 is an estimate, so the
+    # planned half hour decides. At the end of it the estimate is still
+    # where the room would ask for air again soon after the window closes.
+    start = Conditions(temperature=20, humidity=55, outdoor_temperature=17)
+    stuffy = Conditions(temperature=20, humidity=54, co2=1262, co2_estimated=True, outdoor_temperature=17)
+    target = {"co2": 650}
+    early = airing_progress(20, 30, start, stuffy, time_constant=60, targets=target)
+    assert (early["state"], early["extended"], early["remaining_minutes"]) == ("airing", False, 10)
+    progress = airing_progress(30, 30, start, stuffy, time_constant=60, targets=target, limited_by="maximum")
+    # Not done, and not closed either: it is not the heating season.
+    assert (progress["state"], progress["close_reason"]) == ("airing", None)
+    assert (progress["extended"], progress["timed"], progress["unmeasured"]) == (True, False, False)
+    # Nothing says how long: the estimate does not fall as an empty room does.
+    assert progress["remaining_minutes"] is None
+    # It keeps asking down to where a room that asked stops asking, a little
+    # under the level that asks. From there the clock calls it done, and
+    # says that it is the clock.
+    assert need_score(1140, 800, 1200, 1600) >= advice_module.hold_levels(AirSettings())["co2"]
+    assert need_score(1120, 800, 1200, 1600) < advice_module.hold_levels(AirSettings())["co2"]
+    for co2, state in ((1600, "airing"), (1200, "airing"), (1140, "airing"), (1120, "aired_enough"), (700, "aired_enough")):
+        progress = airing_progress(45, 30, start, replace(stuffy, co2=co2), time_constant=60, targets=target)
+        assert progress["state"] == state, co2
+        assert progress["timed"] is (state == "aired_enough"), co2
+        assert progress["extended"] is (state == "airing"), co2
+        assert progress["judged"] is False, co2
+
+    # The same for a sensor that measured the start and went quiet since:
+    # what the airing made of its last reading is the estimate.
+    measured_start = replace(start, co2=1500)
+    progress = airing_progress(30, 30, measured_start, stuffy, time_constant=60, targets=target)
+    assert (progress["state"], progress["extended"], progress["unmeasured"]) == ("airing", True, True)
+    progress = airing_progress(30, 30, measured_start, replace(stuffy, co2=1100), time_constant=60, targets=target)
+    assert (progress["state"], progress["extended"], progress["unmeasured"]) == ("aired_enough", False, True)
+    # A reading that stands in for a missed one is a measurement and goes by
+    # its target, like any reading.
+    held = replace(stuffy, co2_held=True)
+    progress = airing_progress(30, 30, measured_start, held, time_constant=60, targets=target)
+    assert (progress["state"], progress["extended"], progress["unmeasured"]) == ("airing", True, False)
+    assert progress["remaining_minutes"] is not None
+
+    # An airing for something else is not kept open by an estimate, nor one
+    # that had nothing to reach.
+    assert airing_progress(30, 30, start, stuffy, time_constant=60)["state"] == "aired_enough"
+    damp = airing_progress(30, 30, start, replace(stuffy, humidity=40), time_constant=60, targets={"absolute_humidity": 9.0})
+    assert damp["state"] == "aired_enough"
+    # Also when its humidity went quiet and the clock ends it: that airing
+    # was not for the CO2.
+    quiet = airing_progress(30, 30, start, replace(stuffy, humidity=None), time_constant=60, targets={"absolute_humidity": 9.0})
+    assert (quiet["state"], quiet["unmeasured"]) == ("aired_enough", True)
+
+    # In the heating season the limits end it, as they end an airing that is
+    # measured: a time that was kept short closes the window at its end.
+    heated = replace(stuffy, heating=True)
+    for limit in ("maximum", "temperature"):
+        progress = airing_progress(30, 30, start, heated, time_constant=60, targets=target, limited_by=limit)
+        assert (progress["state"], progress["close_reason"]) == ("close_window", "limit"), limit
+    # One that was not kept short runs on to twice its time, and no longer.
+    progress = airing_progress(12, 12, start, heated, time_constant=60, targets=target)
+    assert (progress["state"], progress["extended"]) == ("airing", True)
+    progress = airing_progress(24, 12, start, heated, time_constant=60, targets=target)
+    assert (progress["state"], progress["close_reason"]) == ("close_window", "long")
+    # Advised briefly: the planned time ends it, as the message said.
+    progress = airing_progress(5, 5, start, stuffy, time_constant=60, targets=target, brief="humid")
+    assert (progress["state"], progress["close_reason"]) == ("close_window", "brief")
+    # Under the level, each of these is done by the clock as it was.
+    low = replace(heated, co2=1000)
+    assert airing_progress(30, 30, start, low, time_constant=60, targets=target, limited_by="maximum")["state"] == "aired_enough"
+    assert airing_progress(5, 5, start, replace(stuffy, co2=1000), time_constant=60, targets=target, brief="humid")["state"] == "aired_enough"
+
+
 def test_an_airing_with_nothing_to_reach_is_measured_only_by_a_fresh_co2_reading():
     # A routine airing: no target, only the planned time.
     start = Conditions(temperature=20, humidity=50, outdoor_temperature=6)

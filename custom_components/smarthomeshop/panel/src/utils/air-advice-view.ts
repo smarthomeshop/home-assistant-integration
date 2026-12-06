@@ -71,6 +71,8 @@ export interface AirShared {
   rooms: string[];
   /** Every one of those rooms is aired to cool down. */
   rooms_cool?: boolean;
+  /** The temperature they cool down to, while every one of them does. */
+  cool_to?: number | null;
   /** The rooms the request asks for: Mark as aired and Pause count for all of them. */
   asked: string[];
   /** The room whose limit sets the time, by id. */
@@ -119,6 +121,8 @@ export interface AirAdvice {
   /** The number that stands is that sensor's last reading, untouched. */
   co2_last_reading?: boolean;
   outdoor_temperature: number | null;
+  /** The temperature this room cools down to, while cooling is among what it asks for. */
+  cool_to?: number | null;
   /** True or false from a window contact, null when none reports. */
   window_open?: boolean | null;
   /** Contacts of the room that Home Assistant no longer has. */
@@ -649,6 +653,14 @@ const COOL_VIA: Record<string, [now: string, later: string]> = {
   'many,many': ['Open the windows in {rooms} and keep the doors open to let cooler air in.', 'Open the windows in {rooms} and keep the doors open once it is cooler outside than inside.'],
 };
 
+/** The same once it helps, with the temperature this room goes down to. */
+const COOL_VIA_UNTIL: Record<string, string> = {
+  'one,one': 'Open a window in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
+  'one,many': 'Open a window in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
+  'many,one': 'Open the windows in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
+  'many,many': 'Open the windows in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
+};
+
 /**
  * The sentences that ask to close: for one window or all of them, in the room
  * itself or in the room it is aired through.
@@ -925,7 +937,15 @@ export const airHeadline = (
           // To cool the room. Without an outdoor temperature, say when it helps.
           const known = advice.outdoor_temperature != null;
           const many = windows === 'many';
+          // Where this room goes down to, when it is this room that cools:
+          // the request then says when it is done before the window opens,
+          // as its message does. Its unit stays on the line of its number.
+          const target = known && advice.cool_to != null
+            ? `${number(advice.cool_to, Number.isInteger(advice.cool_to) ? 0 : 1)}\u00a0°C`
+            : null;
+          if (via.length && target) return [COOL_VIA_UNTIL[`${windows},${doors}`], { rooms: via, target }];
           if (via.length) return [COOL_VIA[`${windows},${doors}`][known ? 0 : 1], { rooms: via }];
+          if (target) return [many ? 'Open the windows to let cooler air in, until the room is down to {target}.' : 'Open a window to let cooler air in, until the room is down to {target}.', { target }];
           if (known) return [many ? 'Open the windows to let cooler air in.' : 'Open a window to let cooler air in.'];
           return [many ? 'Open the windows once it is cooler outside than inside.' : 'Open a window once it is cooler outside than inside.'];
         }
@@ -1089,6 +1109,16 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
 };
 
 /**
+ * How warm a room is that asks for another reason and cools down as well:
+ * its airing has no time and ends on its temperature, so the card names it
+ * next to the reason, as the message of the room does.
+ */
+export const airWarmToo = (advice: AirAdvice | null, number: AirNumber = plainNumber): AirPhrase | null =>
+  advice && ADVISING.includes(advice.state) && advice.reason && advice.reason !== 'cooling' && advice.cool_to != null
+    ? airReason({ ...advice, reason: 'cooling' }, number)
+    : null;
+
+/**
  * What opening a window does to the humidity of the room. A room without a
  * way to air it gets no line: there is no airing to speak of.
  */
@@ -1134,13 +1164,22 @@ export const airMouldNote = (advice: AirAdvice | null): AirPhrase | null =>
  * also when only they ask: keep their doors open too, as the one request on
  * the phone says.
  */
-export const airShared = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
+export const airShared = (advice: AirAdvice | null, route: AirRoute | null, number: AirNumber = plainNumber): AirPhrase | null => {
   const rooms = advice?.shared?.rooms;
   // The rooms whose door to keep open too: aired through this room's window,
   // or for a room without a window, aired through the same window.
   if (!advice || !route || !(ADVISING.includes(advice.state) || windowAsked(advice, route)) || !rooms?.length) return null;
   const many = rooms.length > 1;
   if (advice.shared?.rooms_cool) {
+    // Until when, in the words of the message of this request: the airing
+    // has no time, and it is those rooms that tell when it is done.
+    const cool = advice.shared.cool_to;
+    if (cool != null) {
+      const target = `${number(cool, Number.isInteger(cool) ? 0 : 1)}\u00a0°C`;
+      return many
+        ? ['Keep the doors to {rooms} open too, until it is down to {target} there.', { rooms, target }]
+        : ['Keep the door to {rooms} open too, until it is down to {target} there.', { rooms, target }];
+    }
     return many
       ? ['Keep the doors to {rooms} open too, so they cool down as well.', { rooms }]
       : ['Keep the door to {rooms} open too, so it cools down as well.', { rooms }];

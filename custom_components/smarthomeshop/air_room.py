@@ -767,6 +767,11 @@ def step_room(
             },
             "modelled_time_constant": exchange_minutes(plain, conditions),
             "time_constant": advice.time_constant,
+            # The minutes of this airing it is known who was in the room, and
+            # the minutes somebody was: their CO2 is what the learning takes
+            # out of the drop, in a room of this size.
+            "presence": {"known": 0.0, "occupied": 0.0},
+            "volume": volume,
             "heating": heating,
             "max_drop": limits.max_temperature_drop,
             "cooling": cooling,
@@ -797,6 +802,13 @@ def step_room(
     else:
         started = _parse(session.get("started")) or now
         elapsed = max(0.0, (now - started).total_seconds() / 60)
+        if people is not None and step > 0:
+            tally = session.get("presence")
+            tally = tally if isinstance(tally, dict) else {}
+            session["presence"] = {
+                "known": _positive(tally.get("known")) + step,
+                "occupied": _positive(tally.get("occupied")) + step * people,
+            }
         if session.get("source") == "detected" and window_open is True:
             # A sensor on the window turned up: it knows better from here on.
             session["source"] = "window"
@@ -893,6 +905,8 @@ def step_room(
                 "outdoor_span": {
                     key: list(value) for key, value in session["outdoor_span"].items()
                 },
+                # Who was in the room up to here.
+                "presence": dict(session.get("presence") or {}),
             }
         # The clock ended it, so nothing says the air is fresh; also for a
         # room that only followed the time of the request.
@@ -1176,6 +1190,7 @@ def _finish(
         return
     learn_minutes, learn_end = elapsed, current
     outdoor_span = session.get("outdoor_span")
+    present = session.get("presence")
     reached = session.get("reached")
     if (
         isinstance(reached, dict)
@@ -1190,6 +1205,7 @@ def _finish(
             key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature", "held")
         }
         outdoor_span = reached.get("outdoor_span")
+        present = reached.get("presence")
     seen = False
     start = session.get("start") or {}
     if start.get("co2_held"):
@@ -1225,6 +1241,8 @@ def _finish(
             start=start,
             end=learn_end,
             outdoor=outdoor,
+            people=_people(present),
+            volume=session.get("volume") if _is_number(session.get("volume")) else None,
         )
     replaced = (
         fraction_replaced(elapsed, session["time_constant"])
@@ -1275,6 +1293,20 @@ def _finish(
             "learned": seen,
         }
     )
+
+
+def _people(tally: Any) -> float | None:
+    """Return how many were in the room on average, over the minutes that is known of.
+
+    None when nothing is known: the room has no presence sensor, or it said
+    nothing during the airing.
+    """
+    if not isinstance(tally, dict):
+        return None
+    known, occupied = tally.get("known"), tally.get("occupied")
+    if not _is_number(known) or not _is_number(occupied) or known <= 0:
+        return None
+    return min(1.0, max(0.0, occupied / known))
 
 
 def warming_until(state: dict[str, Any] | None, now: datetime) -> datetime | None:

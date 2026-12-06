@@ -2237,6 +2237,11 @@ def _window_requests(
                     for other in through
                     if other != member and set(via(other)) & set(via(member))
                 ]
+            # Every one of them is aired to cool down: no time, no heating.
+            rooms_cool = bool(sharing) and all(
+                data[other].get("minutes") is None and not data[other].get("heating")
+                for other in sharing
+            )
             data[member]["shared"] = {
                 "minutes": minutes,
                 "limited_by": limited_by,
@@ -2246,11 +2251,11 @@ def _window_requests(
                 "limit_room_id": limit_room,
                 "cut": cut,
                 "rooms": [name(other) for other in sharing],
-                # Every one of them is aired to cool down: no time, no heating.
-                "rooms_cool": bool(sharing) and all(
-                    data[other].get("minutes") is None and not data[other].get("heating")
-                    for other in sharing
-                ),
+                "rooms_cool": rooms_cool,
+                # The temperature they go down to, one for every room: the
+                # card of this room says until when their doors stay open,
+                # as the message does.
+                "cool_to": data[sharing[0]].get("cool_to") if rooms_cool else None,
                 "asked": list(asking),
                 # Every room of the request, for the rooms whose window it needs.
                 "members": list(members),

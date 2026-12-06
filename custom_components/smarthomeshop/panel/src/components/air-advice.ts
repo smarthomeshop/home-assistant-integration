@@ -31,6 +31,7 @@ import {
   airViaHelp,
   airWithoutLink,
   airShared,
+  airWarmToo,
   airWindowIsNeeded,
   airWindowOwn,
   airSnoozed,
@@ -1853,7 +1854,8 @@ export class AirAdviceSection extends LitElement {
     const paused = Boolean(advice && airPaused(advice, this._now)) && !needed;
     const airing = advice?.airing || null;
     const percent = airReplacedPercent(advice);
-    const reason = this._p(airReason(advice, this._number));
+    // A room that cools down as well says how warm it is next to its reason.
+    const reason = [airReason(advice, this._number), airWarmToo(advice, this._number)].map(phrase => this._p(phrase)).filter(Boolean).join(' ');
     const mouldNote = this._p(airMouldNote(advice));
     // A room that is dry enough now is not told what airing would dry.
     // Paused: what an airing would do or why it is short is not asked now.
@@ -1862,7 +1864,7 @@ export class AirAdviceSection extends LitElement {
       : null;
     const limitPhrase = airLimit(advice, overview.settings.max_temperature_drop, this._number);
     const limit = this._p(limitPhrase);
-    const shared = this._p(airShared(advice, room.plan));
+    const shared = this._p(airShared(advice, room.plan, this._number));
     // Its window is needed for the rooms behind it: how this room is itself.
     const own = snoozed ? '' : this._p(airWindowOwn(advice, room.plan));
     // Paused on its own while a request needs its window: its own reminders

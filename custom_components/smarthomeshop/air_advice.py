@@ -723,7 +723,10 @@ def airing_progress(
     The measurements decide when an airing has done its work. The clock only
     decides for what no sensor can check, and for the limits: in the heating
     season a planned time that was cut short to keep the warmth in ends the
-    airing, also when the air is not fresh yet.
+    airing, also when the air is not fresh yet. An estimated CO2 is judged
+    by the clock as well, with one thing the estimate does say: while it is
+    still where the room would go on asking for air, the planned time does
+    not call the airing done.
 
     An airing to cool the room (`cooling`) has no planned time and is done
     once the room is back at the temperature where cooling starts; fresh air
@@ -785,6 +788,19 @@ def airing_progress(
     sensed = False
     # The CO2 was only estimated from presence, so the clock judged it.
     clocked = False
+    time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
+    # An estimate never says the air is fresh, so the planned time decides.
+    # It does say that the room would ask for air again soon after the
+    # window closes: the planned time does not call an airing for CO2 done
+    # while the estimate is still where a room that asks keeps asking, the
+    # same margin under the level at which it starts to. (A reading that
+    # high is far from its target, which holds the airing.)
+    asks = (
+        now.co2 is not None
+        and targets.get("co2") is not None
+        and need_score(now.co2, settings.co2_good, settings.co2_action, settings.co2_urgent)
+        >= hold_levels(settings)["co2"]
+    )
     if measured_co2 and co2_target is not None:
         # Also when the sensor missed the start: its reading now still says
         # whether the air is fresh, only the share replaced is then guessed.
@@ -798,8 +814,7 @@ def airing_progress(
         # Never measured, only estimated from presence: the time decides, as
         # planned, and no sensor stopped reporting.
         clocked = True
-        checks.append((planned_minutes is not None and elapsed_minutes >= planned_minutes, None))
-    time_done = planned_minutes is not None and elapsed_minutes >= planned_minutes
+        checks.append((time_done and not asks, None))
     humidity_target = targets.get("absolute_humidity")
     # The room is about as humid as the outdoor air: airing longer does not
     # dry it any more.
@@ -858,7 +873,7 @@ def airing_progress(
     if unmeasured:
         # Without its reading a target can only be judged by the planned time,
         # and never before it: no airing ends early on a sensor that went away.
-        checks.append((time_done or cool_unknown, None))
+        checks.append(((time_done and not asks) or cool_unknown, None))
     if not checks and not humid:
         # No target to reach: a routine airing, or a room that follows the
         # time of its request. A CO2 reading in the good range says the air

@@ -15,7 +15,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from .air_physics import OUTDOOR_CO2_PPM, absolute_humidity_at, measured_time_constant
+from .air_physics import (
+    CO2_PER_PERSON_M3_H,
+    OUTDOOR_CO2_PPM,
+    absolute_humidity_at,
+    measured_time_constant,
+)
 
 # An airing shorter or longer than this says little about the room.
 MIN_AIRING_MINUTES = 2.0
@@ -95,13 +100,17 @@ def learn_from_airing(
     start: dict[str, float | None],
     end: dict[str, float | None],
     outdoor: dict[str, float | None],
+    people: float | None = None,
+    volume: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return the model after one airing, and what that airing showed.
 
     `start` and `end` hold `co2`, `absolute_humidity` and `temperature` of the
     room when the window opened and closed; `outdoor` the same for outside.
     `modelled_time_constant` is the estimate for that moment without any
-    learned correction.
+    learned correction. `people` is how many were in the room on average
+    while it was aired (None: nobody knows) and `volume` the room they were
+    in, in m3.
     """
     model = normalise_model(model)
     seen: dict[str, Any] = {"minutes": round(minutes, 1)}
@@ -109,13 +118,26 @@ def learn_from_airing(
         return model, seen
 
     air_time = None
+    # Who was in the room went on breathing, so its CO2 fell slower than the
+    # air was replaced. What is learned is the exchange of the window itself:
+    # the balance an estimate runs on adds who is in the room again, and
+    # would count them twice on a time that already had them in it.
+    occupied = bool(people and people > 0)
+    breathed = 0.0
+    if occupied and volume and volume > 0:
+        breathed = people * CO2_PER_PERSON_M3_H / volume * 1_000_000
     # CO2 is the cleanest tracer: nothing in the room stores or releases it.
-    co2_time = _decay(start, end, {"co2": outdoor.get("co2") or OUTDOOR_CO2_PPM},
-                      "co2", minutes, MIN_CO2_SPAN)
+    # Without the size of the room nothing says what its people added.
+    co2_time = None
+    if breathed or not occupied:
+        co2_time = _decay(start, end, {"co2": outdoor.get("co2") or OUTDOOR_CO2_PPM},
+                          "co2", minutes, MIN_CO2_SPAN, breathed)
     # Moisture mixes by its vapour pressure: every reading is taken at the
     # room's temperature as the window opened before the drop is measured.
+    # People add moisture as well, and nothing says how much: the moisture
+    # of an airing with somebody in the room is not learned from.
     room_temperature = start.get("temperature")
-    humidity_time = _decay(
+    humidity_time = None if occupied else _decay(
         _moisture_at(start, room_temperature),
         _moisture_at(end, room_temperature),
         _moisture_at(outdoor, room_temperature),
@@ -207,13 +229,14 @@ def _decay(
     key: str,
     minutes: float,
     min_span: float,
+    source_per_hour: float = 0.0,
 ) -> float | None:
     first, last, outside = start.get(key), end.get(key), outdoor.get(key)
     if first is None or last is None or outside is None:
         return None
     if first - outside < min_span:
         return None
-    return measured_time_constant(first, last, outside, minutes)
+    return measured_time_constant(first, last, outside, minutes, source_per_hour)
 
 
 def _moisture_at(

@@ -5,6 +5,7 @@ import math
 import pytest
 
 from custom_components.smarthomeshop import air_learning as learning
+from custom_components.smarthomeshop.air_physics import co2_after_presence
 
 
 def _after(start: float, outdoor: float, minutes: float, time_constant: float) -> float:
@@ -75,6 +76,98 @@ def test_humidity_is_used_when_there_is_no_co2():
     assert model["exchange_factor"] == pytest.approx(2.0, abs=0.01)
     # Outside was nearly as warm as inside: nothing to learn about cooling.
     assert model["thermal_samples"] == 0
+
+
+def test_who_was_in_the_room_is_taken_out_of_what_the_co2_showed():
+    # A room of 40 m3 behind a window that replaces its air in an hour, as
+    # the floor plan said. With one person in it half an hour leaves 1500 ppm
+    # at 1262, where the empty room would be at 1075.
+    def learned(end, **who):
+        return learning.learn_from_airing(
+            learning.default_model(),
+            minutes=30,
+            modelled_time_constant=60,
+            start={"co2": 1500, "absolute_humidity": None, "temperature": 21},
+            end={"co2": end, "absolute_humidity": None, "temperature": 21},
+            outdoor={"absolute_humidity": None, "temperature": 17},
+            **who,
+        )
+
+    used = co2_after_presence(1500, 1, 40, 30, 1.0)
+    assert used == pytest.approx(1262, abs=1)
+    model, seen = learned(used, people=1.0, volume=40.0)
+    # The window did what the plan said: nothing to correct.
+    assert seen["tracer"] == "co2"
+    assert seen["time_constant"] == pytest.approx(60, abs=0.1)
+    assert model["exchange_factor"] == pytest.approx(1.0, abs=0.002)
+    assert model["exchange_samples"] == 1
+    # Where nobody knows who was in the room, the drop is all there is: the
+    # window looks twice as slow. A room known to be empty reads the same
+    # way, and rightly so: nobody added anything there.
+    for who in ({}, {"people": None, "volume": 40.0}, {"people": 0.0, "volume": 40.0}):
+        model, seen = learned(used, **who)
+        assert seen["time_constant"] == pytest.approx(120, abs=1), who
+        assert model["exchange_factor"] == pytest.approx(2.0, abs=0.02), who
+    model, seen = learned(_after(1500, 420, 30, 60), people=0.0, volume=40.0)
+    assert model["exchange_factor"] == pytest.approx(1.0, abs=0.002)
+    # Somebody in the room for half of the time, counted as half a person.
+    model, seen = learned(co2_after_presence(1500, 0.5, 40, 30, 1.0), people=0.5, volume=40.0)
+    assert seen["time_constant"] == pytest.approx(60, abs=0.1)
+    # A smaller room has more of the same person in its air.
+    model, seen = learned(co2_after_presence(1500, 1, 20, 30, 1.0), people=1.0, volume=20.0)
+    assert seen["time_constant"] == pytest.approx(60, abs=0.1)
+    # Without the size of the room nothing says what the person added: the
+    # CO2 of that airing is not learned from, rather than read too slow.
+    for volume in (None, 0.0):
+        model, seen = learned(used, people=1.0, volume=volume)
+        assert "tracer" not in seen, volume
+        assert model["exchange_samples"] == 0, volume
+
+
+def test_moisture_is_not_learned_from_with_somebody_in_the_room():
+    def learned(**who):
+        return learning.learn_from_airing(
+            learning.default_model(),
+            minutes=10,
+            modelled_time_constant=5,
+            start={"co2": None, "absolute_humidity": 11, "temperature": 20},
+            end={"co2": None, "absolute_humidity": _after(11, 5, 10, 10), "temperature": 15},
+            outdoor={"absolute_humidity": 5, "temperature": 5},
+            **who,
+        )
+
+    # People add moisture as well, and nothing says how much.
+    model, seen = learned(people=1.0, volume=40.0)
+    assert "tracer" not in seen and "time_constant" not in seen
+    assert (model["exchange_factor"], model["exchange_samples"]) == (1.0, 0)
+    # The thermometer still teaches, against the plan as it stands.
+    assert model["thermal_samples"] == 1
+    assert seen["thermal_time_constant"] == pytest.approx(-10 / math.log(10 / 15), abs=0.1)
+    # In for a minute of the ten is in the room as well.
+    assert "tracer" not in learned(people=0.1, volume=40.0)[1]
+    # Nobody in, or nobody knows: learned from as before.
+    model, seen = learned()
+    assert seen["tracer"] == "humidity"
+    assert model["exchange_factor"] == pytest.approx(2.0, abs=0.05)
+    for who in ({"people": 0.0, "volume": 40.0}, {"people": None, "volume": 40.0}):
+        assert learned(**who) == (model, seen), who
+    # With a CO2 reading as well, the room in use learns from that alone.
+    model, seen = learning.learn_from_airing(
+        learning.default_model(),
+        minutes=10,
+        modelled_time_constant=5,
+        start={"co2": 1400, "absolute_humidity": 11, "temperature": 20},
+        end={
+            "co2": co2_after_presence(1400, 1, 40, 10, 60 / 6),
+            "absolute_humidity": _after(11, 5, 10, 10),
+            "temperature": 20,
+        },
+        outdoor={"absolute_humidity": 5, "temperature": 18},
+        people=1.0,
+        volume=40.0,
+    )
+    assert seen["tracer"] == "co2"
+    assert seen["time_constant"] == pytest.approx(6, abs=0.05)
 
 
 def test_moisture_is_compared_at_the_room_temperature():

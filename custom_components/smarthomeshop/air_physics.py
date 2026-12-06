@@ -211,13 +211,40 @@ def minutes_until_drop(
 
 
 def measured_time_constant(
-    start: float, end: float, outdoor: float, minutes: float
+    start: float, end: float, outdoor: float, minutes: float, source_per_hour: float = 0.0
 ) -> float | None:
-    """Return the time constant an airing showed, from its start and end value."""
+    """Return the time constant an airing showed, from its start and end value.
+
+    `source_per_hour` is what the room itself added meanwhile, in the unit of
+    the values: the CO2 of who was in it. The value then fell slower than the
+    air was replaced, and the time constant is the one whose balance ends
+    where the airing did: `co2_after_presence`, read the other way round.
+    """
     span = start - outdoor
     remaining = end - outdoor
     if minutes <= 0 or abs(span) < 1e-9:
         return None
+    if source_per_hour > 0 and span > 0:
+        hours = minutes / 60
+
+        def left(rate: float) -> float:
+            """What `rate` air changes per hour leave of the start value."""
+            balance = outdoor + source_per_hour / rate
+            return balance + (start - balance) * math.exp(-rate * hours)
+
+        # The same bounds as without a source: an airing that replaced nearly
+        # nothing or nearly everything of the air says too little.
+        slow, fast = -math.log(0.98) / hours, -math.log(0.02) / hours
+        if not left(fast) < end < left(slow):
+            return None
+        # More exchange always leaves less, so halving the range finds it.
+        for _ in range(60):
+            rate = (slow + fast) / 2
+            if left(rate) > end:
+                slow = rate
+            else:
+                fast = rate
+        return 60 / ((slow + fast) / 2)
     ratio = remaining / span
     if ratio <= 0.02 or ratio >= 0.98:
         # Nearly everything or nearly nothing changed: too little to learn from.

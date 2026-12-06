@@ -3537,9 +3537,9 @@ def test_a_stuffy_room_that_is_warm_as_well_is_told_both_ends_of_its_airing(monk
     # The CO2 is what the room asks for, and it cools down as well: no time.
     room = data["bedroom"]
     assert (room["reason"], room["minutes"], room["cool_to"]) == ("co2", None, 24.0)
-    message = coordinator.hass.calls[0][2]["message"]
-    assert message.startswith("CO2 is at 1700 ppm. ")
-    assert message.endswith(
+    # How warm it is goes next to the CO2: that is what the airing ends on.
+    assert coordinator.hass.calls[0][2]["message"] == (
+        "CO2 is at 1700 ppm. It is 28.0 °C inside. "
         "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
     )
 
@@ -3563,8 +3563,11 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     assert "for as long as it stays cooler outside" in message
     assert "minutes" not in message
     # Until when, with the room that cools down by name: the message comes
-    # from the bedroom, which asks for its CO2.
+    # from the bedroom, which asks for its CO2. It is not the bedroom that
+    # is warm, so its own temperature is not in it.
     assert "for as long as it stays cooler outside, until it is down to 24 °C in Bathroom. " in message
+    assert message.startswith("CO2 is at 1500 ppm. Open a window ")
+    assert "inside" not in message
     assert message.endswith("Keep the door to Bathroom open too, so it cools down as well.")
     # The cards say the same: no time, for as long as it is cooler outside.
     for room_id in ("bedroom", "bathroom"):
@@ -3574,10 +3577,80 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     # The card of the bedroom asks to keep the door open so the bathroom cools.
     assert data["bedroom"]["shared"]["rooms_cool"] is True
     assert data["bathroom"]["shared"]["rooms_cool"] is False
+    # Until when its door stays open, as the message says: what the bathroom
+    # goes down to. The bathroom has no room behind it to say that of.
+    assert data["bedroom"]["shared"]["cool_to"] == 24.0
+    assert data["bathroom"]["shared"]["cool_to"] is None
     # An airing that starts follows that request: no time, and no brief
     # airing of the bedroom cuts it off.
     assert set(coordinator._plans) == {"bedroom", "bathroom"}
     assert all(plan["minutes"] is None and plan["cooling"] for plan in coordinator._plans.values())
+
+
+def test_a_window_room_knows_what_the_rooms_behind_it_cool_down_to(monkeypatch):
+    """While every room behind the window cools down: one aired for its air has a time."""
+    door_left = {"id": "e", "wallIndex": 3, "position": 0.5, "width": 900}
+    rooms = [
+        _room("bathroom", 0, doors=[_DOOR_RIGHT]),
+        _room("bedroom", 4100, windows=[_WINDOW]),
+        _room("closet", 8200, doors=[door_left]),
+    ]
+
+    def shared(closet):
+        coordinator = _coordinator(
+            monkeypatch,
+            rooms,
+            settings={"notify": _NOTIFY, "heating": {"mode": "off"}},
+            snapshots={
+                "bathroom": _snapshot(temperature=28.0, co2=700.0, occupied=True),
+                # Fine itself: its window is needed for the rooms behind it.
+                "bedroom": _snapshot(co2=700.0),
+                "closet": closet,
+            },
+            services=["mobile_app_phone"],
+        )
+        data = _update(coordinator)
+        assert data["bedroom"]["recommended"] is False
+        return data["bedroom"]["shared"]
+
+    both = shared(_snapshot(temperature=27.0, co2=700.0, occupied=True))
+    assert (both["rooms"], both["rooms_cool"], both["cool_to"]) == (["Bathroom", "Closet"], True, 24.0)
+    # The closet asks for its CO2: the doors stay open for a time, and no
+    # temperature says until when.
+    mixed = shared(_snapshot(co2=1500.0, occupied=True))
+    assert (mixed["rooms"], mixed["rooms_cool"], mixed["cool_to"]) == (["Bathroom", "Closet"], False, None)
+
+
+def test_a_room_without_a_time_while_the_heating_is_on_is_not_said_to_cool_down():
+    """An airing to cool down is one outside the heating season: no time alone does not make it one."""
+    now = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+
+    def shared(heating):
+        data = {
+            "bedroom": {
+                "room_name": "Bedroom",
+                "has_window": True,
+                "recommended": False,
+                "minutes": 5,
+                "heating": heating,
+            },
+            "bathroom": {
+                "room_name": "Bathroom",
+                "has_window": False,
+                "via": ["bedroom"],
+                "recommended": True,
+                "minutes": None,
+                "heating": heating,
+                "cool_to": None if heating else 24.0,
+            },
+        }
+        air_runtime._window_requests(data, now)
+        return data["bedroom"]["shared"]
+
+    summer = shared(False)
+    assert (summer["rooms"], summer["rooms_cool"], summer["cool_to"]) == (["Bathroom"], True, 24.0)
+    heated = shared(True)
+    assert (heated["rooms"], heated["rooms_cool"], heated["cool_to"]) == (["Bathroom"], False, None)
 
 
 def test_a_shared_window_closes_once_it_is_no_longer_cooler_outside(monkeypatch):

@@ -133,18 +133,22 @@ def test_a_full_airing_with_a_window_sensor():
     assert room.result["airing"]["source"] == "window"
     assert room.result["airing"]["planned_minutes"] == planned
 
-    # The room really exchanges air with a time constant of 5 minutes.
+    # The room really exchanges air with a time constant of 5 minutes, and
+    # who is in it goes on breathing meanwhile.
+    def measured(minute):
+        return co2_after_presence(1500.0, 1.0, room.volume, minute, 60 / 5)
+
     seen = []
     for minute in range(1, 9):
-        co2 = 420 + (1500 - 420) * math.exp(-minute / 5)
-        seen += room.step(co2=co2, temperature=20.0 - minute * 0.1)
+        seen += room.step(co2=measured(minute), temperature=20.0 - minute * 0.1)
     assert "aired_enough" in seen
     assert seen.count("aired_enough") == 1
     assert room.result["state"] == "aired_enough"
-    assert room.result["airing"]["replaced"] == pytest.approx(0.8, abs=0.02)
+    # The share the CO2 shows: a little under the 0.80 the window replaced,
+    # by what the person added meanwhile.
+    assert room.result["airing"]["replaced"] == pytest.approx(0.77, abs=0.01)
 
-    last = 420 + (1500 - 420) * math.exp(-9 / 5)
-    assert room.step(window_open=False, co2=last) == ["airing_finished"]
+    assert room.step(window_open=False, co2=measured(9)) == ["airing_finished"]
     finished = room.events[-1]
     assert finished["aired_minutes"] == 9
     assert finished["learned"]["tracer"] == "co2"
@@ -153,7 +157,8 @@ def test_a_full_airing_with_a_window_sensor():
     assert room.result["airings_today"] == 1
     assert room.result["minutes_today"] == 9
     assert room.result["model"]["exchange_samples"] == 1
-    # The floor plan said about 3.6 minutes, the room showed 5.
+    # The floor plan said about 3.6 minutes, the room showed 5: the window
+    # itself, without the CO2 of the person that the readings had in them.
     assert finished["learned"]["time_constant"] == pytest.approx(5, abs=0.05)
     assert room.result["model"]["exchange_factor"] == pytest.approx(1.38, abs=0.03)
 
@@ -220,17 +225,21 @@ def test_an_airing_is_noticed_without_a_window_sensor():
     room = Room(co2=1400.0, window_open=None, occupied=True)
     for _ in range(4):
         room.step()
-    # The window opens half a minute after a reading and stays open for seven.
+    # The window opens half a minute after a reading and stays open for
+    # seven, in a room that exchanges its air in four with somebody in it.
+    def measured(minutes):
+        return co2_after_presence(1400.0, 1.0, room.volume, minutes, 60 / 4)
+
     kinds = []
     for minute in range(1, 8):
-        kinds += room.step(co2=420 + (1400 - 420) * math.exp(-(minute - 0.5) / 4))
+        kinds += room.step(co2=measured(minute - 0.5))
     assert "airing_started" in kinds
     assert room.result["airing"]["source"] == "detected"
     # It began when the CO2 started to fall, not when it was noticed.
     assert room.result["airing"]["elapsed_minutes"] >= 6
 
     # The window closes: CO2 creeps up again.
-    lowest = 420 + (1400 - 420) * math.exp(-7 / 4)
+    lowest = measured(7)
     kinds = []
     for rise in (1, 7, 14, 22, 31):
         kinds += room.step(co2=lowest + rise)
@@ -835,10 +844,14 @@ def test_who_is_in_the_room_goes_on_breathing_while_the_window_is_open():
         start = room.state["estimated_co2"] or 1500.0
         people = None if occupied is None else float(occupied)
         seen = []
+        # What the airing said along the way, and how the card showed it.
+        room.said, room.shown = [], []
         for minute in range(1, 31):
             if restart:
                 restarted(room)
-            room.step()
+            room.said += room.step()
+            airing = room.result["airing"]
+            room.shown.append((room.result["state"], airing["extended"], airing["remaining_minutes"]))
             lowered = room.state["co2_seen"].get("lowered")
             number = lowered if room.result["co2_held"] else room.state["estimated_co2"]
             # Minute by minute the balance of that window and who is in.
@@ -882,6 +895,14 @@ def test_who_is_in_the_room_goes_on_breathing_while_the_window_is_open():
     assert used_events == ["airing_finished", "airing_recommended"]
     assert empty.result["state"] == "ok"
     assert empty_events == ["airing_finished"]
+    # Half an hour was planned for both, the longest there is. The empty
+    # room is told that the time is over. The room in use is not: its
+    # estimate still asks, so it was never called done before it asked
+    # again. Its card says to keep the window open instead.
+    assert empty.shown[28:] == [("airing", False, 1), ("aired_enough", False, 0)]
+    assert empty.said == ["aired_enough"]
+    assert used.shown[28:] == [("airing", False, 1), ("airing", True, None)]
+    assert used.said == []
     # Closed again, the room in use fills up and the empty one settles, each
     # by the balance of the closed room.
     assert used.state["estimated_co2"] == pytest.approx(
@@ -898,11 +919,14 @@ def test_who_is_in_the_room_goes_on_breathing_while_the_window_is_open():
     assert [held for _, held in seen] == [False] * 30
     assert later_closed > 1200
     assert later.result["state"] == "air"
+    assert later.shown[28:] == [("airing", False, 1), ("airing", True, None)]
+    assert later.said == []
     # A restart of Home Assistant at every step changes none of it.
     for occupied, quiet_for, expected in ((True, 1, used_closed), (False, 1, empty_closed), (True, 12, later_closed)):
         again, _, _, closed, _ = slow_airing(occupied, quiet_for=quiet_for, restart=True)
         assert closed == expected, (occupied, quiet_for)
         assert again.result["state"] == ("air" if occupied else "ok"), (occupied, quiet_for)
+        assert again.said == ([] if occupied else ["aired_enough"]), (occupied, quiet_for)
 
     # Nobody ever knew who is in this room: the window is all that counts,
     # as for the empty room, and the number stands once it is closed.
@@ -910,6 +934,190 @@ def test_who_is_in_the_room_goes_on_breathing_while_the_window_is_open():
     assert unknown_closed == empty_closed
     assert unknown.state["estimated_co2"] == unknown_closed
     assert unknown.result["co2_standing"] is True
+    assert unknown.said == ["aired_enough"]
+
+
+def test_a_slow_airing_of_a_room_in_use_is_done_when_its_estimate_stops_asking():
+    # The same room in use behind its window on the tilt, with no CO2 reading
+    # for a quarter of an hour: an estimate, and the longest time planned.
+    room = Room(co2=1500.0, occupied=True, co2_sensor=True, volume=40.0, outdoor=STILL, opening=TILTED)
+    for _ in range(5):
+        room.step()
+    for _ in range(12):
+        room.step(co2=None)
+    room.step(co2=None, window_open=True)
+    assert room.result["airing"]["planned_minutes"] == 30
+    constant = room.state["session"]["time_constant"]
+    start = room.state["estimated_co2"]
+    said = []
+    for minute in range(1, 91):
+        kinds = room.step()
+        if kinds:
+            said.append((minute, kinds, round(room.result["co2"])))
+        airing = room.result["airing"]
+        if room.result["state"] == "airing" and minute >= 30:
+            # Past its time and still asking: kept open, and nothing says
+            # for how long, as the room goes on being used.
+            assert (airing["extended"], airing["timed"], airing["remaining_minutes"]) == (True, False, None), minute
+            assert room.result["co2"] >= 1130, minute
+    # Told once, when the estimate came under where a room that asked keeps
+    # asking: well past the half hour, and by the balance of that window
+    # and the person in the room.
+    assert [kinds for _, kinds, _ in said] == [["aired_enough"]]
+    minute, _, co2 = said[0]
+    assert 60 < minute < 70
+    assert co2 == round(_aired_co2(start, 1.0, 40.0, minute, constant))
+    assert 1120 <= co2 < 1130
+    # It is the clock that says so: an estimate never calls the air fresh.
+    assert room.result["state"] == "aired_enough"
+    assert (room.result["airing"]["timed"], room.result["airing"]["extended"]) == (True, False)
+    # Closed now, the room is fine for a while: it does not ask again
+    # straight after it was told it could close.
+    assert room.step(window_open=False) == ["airing_finished"]
+    assert room.result["state"] == "ok"
+    quiet = 0
+    while room.step() == []:
+        quiet += 1
+    assert room.kinds()[-1] == "airing_recommended"
+    assert quiet > 20
+
+    # In the heating season the half hour is a limit: the window closes at
+    # its end to keep the warmth in, and the room warms up before it asks.
+    # A stuffier room on a colder day, where that window is still too slow.
+    cold = {**STILL, "temperature": 12.0, "mean_temperature": 12.0}
+    heated = Room(co2=2000.0, occupied=True, co2_sensor=True, volume=40.0, outdoor=cold, opening=TILTED, heating=True)
+    for _ in range(5):
+        heated.step()
+    for _ in range(12):
+        heated.step(co2=None)
+    heated.step(co2=None, window_open=True)
+    planned = heated.result["airing"]["planned_minutes"]
+    assert heated.result["airing"]["limited_by"] in ("maximum", "temperature")
+    said = []
+    for _ in range(int(planned) + 1):
+        said += heated.step()
+    assert said == ["close_window"]
+    assert (heated.result["state"], heated.result["close_reason"]) == ("close_window", "limit")
+    assert heated.result["co2"] >= 1130
+    assert heated.step(window_open=False) == ["airing_finished"]
+    assert heated.result["state"] == "warming_up"
+
+
+def test_a_room_in_use_learns_its_window_and_not_who_is_in_it():
+    def restarted(room):
+        room.state = normalise_room_state(json.loads(json.dumps(room.state)))
+
+    def measured_airing(occupied, breathing, restart=False, leaves_after=None):
+        """Half an hour of a window on the tilt in a room whose CO2 sensor reports.
+
+        The readings are those of a room whose window does what the floor
+        plan says, with `breathing` people in it, for `leaves_after` minutes
+        or all the time.
+        """
+        room = Room(co2=1500.0, occupied=occupied, co2_sensor=True, volume=40.0, outdoor=STILL, opening=TILTED)
+        room.step()
+        room.step(window_open=True)
+        constant = room.state["session"]["time_constant"]
+        assert room.state["session"]["modelled_time_constant"] == constant
+        co2 = 1500.0
+        for minute in range(1, 32):
+            if restart:
+                restarted(room)
+            gone = leaves_after is not None and minute > leaves_after
+            co2 = co2_after_presence(co2, 0.0 if gone else breathing, 40.0, 1, 60 / constant)
+            room.step(co2=co2, window_open=minute < 31, **({"occupied": False} if gone else {}))
+            if minute == 30:
+                room.tally = dict(room.state["session"]["presence"])
+        finished = next(event for event in reversed(room.events) if event["type"] == "airing_finished")
+        return room, constant, co2, finished["learned"]
+
+    # Somebody in the room all the time. The CO2 came down far slower than
+    # the window replaced the air, by what that person breathed out.
+    used, constant, end, learned = measured_airing(True, 1.0)
+    assert 55 < constant < 70
+    assert end == pytest.approx(co2_after_presence(1500.0, 1.0, 40.0, 31, 60 / constant), abs=0.01)
+    assert used.tally == {"known": 30.0, "occupied": 30.0}
+    # Learned: the window, as the floor plan had it. Nothing to correct.
+    assert learned["tracer"] == "co2"
+    assert learned["time_constant"] == pytest.approx(constant, abs=0.1)
+    assert used.state["model"]["exchange_factor"] == pytest.approx(1.0, abs=0.002)
+    assert used.state["model"]["exchange_samples"] == 1
+    # The drop alone would have made that window twice as slow.
+    plain = -31 / math.log((end - OUTDOOR_CO2_PPM) / (1500 - OUTDOOR_CO2_PPM))
+    assert plain > 1.9 * constant
+    # Which is what a room learns where nobody knows who is in it: the
+    # readings are all it has, and its estimate adds nobody either.
+    unknown, _, _, learned = measured_airing(None, 1.0)
+    assert unknown.tally == {"known": 0.0, "occupied": 0.0}
+    assert learned["time_constant"] == pytest.approx(plain, abs=0.1)
+    assert unknown.state["model"]["exchange_factor"] == pytest.approx(plain / constant, abs=0.002)
+    # The empty room, with the readings of an empty room: its window too.
+    empty, _, _, learned = measured_airing(False, 0.0)
+    assert empty.tally == {"known": 30.0, "occupied": 0.0}
+    assert learned["time_constant"] == pytest.approx(constant, abs=0.1)
+    assert empty.state["model"]["exchange_factor"] == pytest.approx(1.0, abs=0.002)
+    # In the room for the first quarter of an hour: half a person over the
+    # whole of it, which reads the window nearly right.
+    half, _, _, learned = measured_airing(True, 1.0, leaves_after=15)
+    assert half.tally == {"known": 30.0, "occupied": 15.0}
+    assert half.state["model"]["exchange_factor"] == pytest.approx(1.0, abs=0.05)
+    # A restart of Home Assistant at every step learns the same.
+    again, _, _, learned_again = measured_airing(True, 1.0, restart=True)
+    assert again.tally == used.tally
+    assert again.state["model"] == used.state["model"]
+    assert learned_again["time_constant"] == pytest.approx(constant, abs=0.1)
+
+    # What was learned is used again once the CO2 sensor stops reporting:
+    # the same person behind the same window, now on an estimate.
+    for restart in (False, True):
+        room, constant, _, _ = measured_airing(True, 1.0, restart=restart)
+        for _ in range(12):
+            room.step(co2=None)
+        assert (room.result["co2_estimated"], room.result["co2_held"]) == (True, False)
+        if restart:
+            restarted(room)
+        room.step(window_open=True)
+        start = room.state["estimated_co2"]
+        # The window is taken for what it was learned to be.
+        assert room.state["session"]["time_constant"] == pytest.approx(constant, abs=0.1)
+        for _ in range(30):
+            if restart:
+                restarted(room)
+            room.step()
+        # The estimate is where that room really is after half an hour: the
+        # person counted once. On a window learned twice as slow it would
+        # be some 165 ppm higher.
+        real = co2_after_presence(start, 1.0, 40.0, 30, 60 / constant)
+        assert room.state["estimated_co2"] == pytest.approx(real, abs=2), restart
+        assert _aired_co2(start, 1.0, 40.0, 30, plain) > real + 150
+
+
+def test_an_airing_learned_up_to_its_target_counts_who_was_in_until_then():
+    # A window wide open in a room in use: fresh within minutes. The person
+    # then leaves and the window stays open for a while.
+    room = Room(co2=1500.0, occupied=True)
+    room.step()
+    room.step(window_open=True)
+
+    def measured(minute):
+        return co2_after_presence(1500.0, 1.0, room.volume, minute, 60 / 5)
+
+    minute = 0
+    while room.result["state"] != "aired_enough":
+        minute += 1
+        room.step(co2=measured(minute))
+    reached = room.state["session"]["reached"]
+    assert reached["minutes"] == minute
+    assert reached["presence"] == {"known": float(minute), "occupied": float(minute)}
+    for later in range(1, 11):
+        room.step(co2=430.0 + 10 / later, occupied=False)
+    assert room.state["session"]["presence"] == {"known": minute + 10.0, "occupied": float(minute)}
+    assert room.step(window_open=False, co2=431.0) == ["airing_finished"]
+    learned = room.events[-1]["learned"]
+    # Learned from the stretch up to the target, with the person who was in
+    # the room all of that time, not the share of the whole airing.
+    assert learned["minutes"] == minute
+    assert learned["time_constant"] == pytest.approx(5, abs=0.05)
 
 
 def test_an_airing_that_was_none_gives_a_quiet_co2_sensor_its_last_reading_back():
