@@ -3,6 +3,7 @@ import { property, state } from 'lit/decorators.js';
 import type { HomeAssistant, PanelConfig, PageType, Room } from './types';
 import type { ZonesPage } from './pages/zones-page';
 import { installPanelLocalization, panelText } from './utils/panel-translations';
+import { airLinkedRoom } from './utils/air-advice-view';
 import './pages/dashboard-page';
 import './pages/zones-page';
 import './pages/settings-page';
@@ -269,15 +270,25 @@ export class SmartHomeShopPanel extends LitElement {
     event.returnValue = '';
   };
 
+  /**
+   * A phone message about a room was tapped while another page of the panel
+   * was open: the card of that room is on the Dashboard, which shows it.
+   */
+  private _handleLocationChanged = (): void => {
+    if (airLinkedRoom(window.location.search) !== null && this._currentPage !== 'dashboard') this._navigateTo('dashboard');
+  };
+
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener('beforeunload', this._handleBeforeUnload);
+    window.addEventListener('location-changed', this._handleLocationChanged);
     if (this.hasUpdated) void this.updateComplete.then(() => this._startLocalization());
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('beforeunload', this._handleBeforeUnload);
+    window.removeEventListener('location-changed', this._handleLocationChanged);
     this._localization?.disconnect();
     this._localization = undefined;
   }

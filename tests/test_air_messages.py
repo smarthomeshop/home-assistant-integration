@@ -106,7 +106,7 @@ def test_a_message_about_an_airing_without_a_contact_says_how_it_was_noticed():
     # says it came from the readings and how to take it back, like the card.
     detected = {"started": "2026-01-10T07:00:00+00:00", "source": "detected", "elapsed_minutes": 8}
     seen = {**detected, "source": "window"}
-    hint = 'This airing was recognised from the measurements, not from a window contact. No window open? Tap "I did not air" on the room\'s card.'
+    hint = 'This airing was recognised from the measurements, not from a window contact. No window open? Tap this message and choose "I did not air" on the room\'s card.'
     for kind, state in (("enough", "aired_enough"), ("close", "close_window")):
         _title, text = build_message(kind, _room(state=state, airing=detected, close_reason="long"), "en")
         assert text.endswith(f" {hint}")
@@ -117,10 +117,10 @@ def test_a_message_about_an_airing_without_a_contact_says_how_it_was_noticed():
     _title, text = build_message("recommend", _room(airing=detected), "en")
     assert hint not in text
     for language, words in (
-        ("nl", '"Ik heb niet gelucht" op de kaart van de kamer.'),
-        ("de", 'Tippen Sie auf der Karte des Raums auf "Ich habe nicht gelüftet".'),
-        ("fr", "\"Je n'ai pas aéré\" sur la carte de la pièce."),
-        ("es", '"No he ventilado" en la tarjeta de la habitación.'),
+        ("nl", 'Tik op dit bericht en kies "Ik heb niet gelucht" op de kaart van de kamer.'),
+        ("de", 'Tippen Sie auf diese Nachricht und wählen Sie auf der Karte des Raums "Ich habe nicht gelüftet".'),
+        ("fr", "Touchez ce message, puis \"Je n'ai pas aéré\" sur la carte de la pièce."),
+        ("es", 'Toca este mensaje y elige "No he ventilado" en la tarjeta de la habitación.'),
     ):
         _title, text = build_message("enough", _room(state="aired_enough", airing=detected), language)
         assert text.endswith(words)

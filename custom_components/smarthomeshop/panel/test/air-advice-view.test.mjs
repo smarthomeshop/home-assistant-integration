@@ -18,9 +18,11 @@ import {
   airPaused,
   airReplacedPercent,
   airDoorRoute,
+  airLinkedRoom,
   airRebase,
   airRoute,
   airViaChoices,
+  airWithoutLink,
   airViaHelp,
   airShared,
   airSnoozed,
@@ -1002,7 +1004,13 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // ticked in this dialog stays listed until it closes.
   assert.ok(source.includes('const choices = airViaChoices({'));
   assert.ok(source.includes('doorRoute: doorIds,'));
+  assert.ok(source.includes('opened: saved?.via_room_ids ?? [],'));
   assert.ok(source.includes('kept: [...kept],'));
+  // Show all rooms goes once pressed: the keyboard moves to the first room
+  // it added, which is the box after the ones that were listed.
+  assert.ok(source.includes('@click=${() => this._showAllVia(id, others.length)}'));
+  assert.ok(source.includes('(boxes[shown] ?? boxes[boxes.length - 1])?.focus();'));
+  assert.ok(source.includes('<div class="checks" data-via-checks>'));
   assert.ok(source.includes('const kept = new Set([...(this._viaKept[id] ?? []), ...settings.via_room_ids]);'));
   assert.ok(source.includes('${repeat(others, other => other.room_id, other => html`'));
   assert.ok(source.includes('${repeat(goneVia, other => other, (other, index) => html`'));
@@ -1026,7 +1034,7 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("const closed = code === 'via_closed' ? told ?? this._closedRoute() ?? this._closedRoute(false) : undefined;"));
   assert.ok(source.includes('? airRebase(this._rooms[id], this._base.rooms[id], room.settings)'));
   assert.ok(source.includes('const home = airRebase(this._home, this._base.settings, stored.settings);'));
-  assert.ok(source.includes("`${this._t('The settings were changed somewhere else in the meantime. They are shown as they are now, with your changes kept.')} ${viaClosed}`"));
+  assert.ok(source.includes("`${this._t('The settings were changed in another window or on another device in the meantime. They are shown as they are now, with your changes kept.')} ${viaClosed}`"));
   // A Window choice other than the floor plan says it is used instead.
   assert.ok(source.includes("this._t('Windows that open in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })"));
   // Window is closed names the rooms it ends while it runs, on its own card
@@ -1322,7 +1330,7 @@ test('the boxes under Aired through keep their place when one is ticked', () => 
     { id: 'landing', opens: true },
     { id: 'study', opens: true },
   ];
-  const base = { roomId: 'bedroom', rooms, doors: ['landing', 'bathroom'], doorRoute: ['landing', 'kitchen'], current: [], kept: [] };
+  const base = { roomId: 'bedroom', rooms, doors: ['landing', 'bathroom'], doorRoute: ['landing', 'kitchen'], current: [], opened: [], kept: [] };
   const blank = airViaChoices(base);
   // The rooms the help names come first, in its order; the room itself and
   // a room without a window that opens are not offered.
@@ -1332,21 +1340,88 @@ test('the boxes under Aired through keep their place when one is ticked', () => 
   for (const kept of [['kitchen'], ['landing'], ['kitchen', 'landing']]) {
     assert.deepEqual(airViaChoices({ ...base, kept }), blank, kept.join());
   }
-  // A room ticked from the whole list stays in view once the list is short again.
+  // A room ticked from the whole list keeps its place there.
   const study = airViaChoices({ ...base, kept: ['study'] });
   assert.deepEqual(study.all, blank.all);
   assert.deepEqual(study.near, ['landing', 'kitchen', 'study']);
-  // A room that was ticked and has no window that opens stays listed, also
-  // once it is unticked: its box does not go away under the pointer.
-  const closed = airViaChoices({ ...base, kept: ['bathroom'] });
-  assert.deepEqual(closed.all, ['landing', 'kitchen', 'attic', 'bathroom', 'study']);
+  // A room ticked when the settings opened that has no window that opens
+  // stays listed, also once it is unticked: its box does not go away under
+  // the pointer. It stands with the rooms by the doors, before the rest.
+  const closed = airViaChoices({ ...base, opened: ['bathroom'], kept: ['bathroom'] });
   assert.deepEqual(closed.near, ['landing', 'kitchen', 'bathroom']);
+  assert.deepEqual(closed.all, ['landing', 'kitchen', 'bathroom', 'attic', 'study']);
+  assert.deepEqual(airViaChoices({ ...base, opened: ['bathroom'], kept: ['bathroom', 'attic'] }).all, closed.all);
   // The rooms it is aired through as saved follow the rooms by its doors.
-  const saved = airViaChoices({ ...base, current: ['study'], kept: ['study'] });
+  const saved = airViaChoices({ ...base, current: ['study'], opened: ['study'], kept: ['study'] });
   assert.deepEqual(saved.near, ['landing', 'kitchen', 'study']);
   assert.deepEqual(saved.all, ['landing', 'kitchen', 'study', 'attic']);
+  // A room a door leads to that the doors do not air it through (the hall
+  // behind the landing, say) stands before the rooms no door leads to.
+  const hall = airViaChoices({ ...base, rooms: [...rooms, { id: 'hall', opens: true }], doors: ['landing', 'bathroom', 'hall'] });
+  assert.deepEqual(hall.near, ['landing', 'kitchen', 'hall']);
+  assert.deepEqual(hall.all, ['landing', 'kitchen', 'hall', 'attic', 'study']);
+  // Show all rooms only adds rooms below the ones listed: with the ticks as
+  // they were when the settings opened, the short list is the start of the
+  // whole one.
+  for (const listed of [blank, closed, saved, hall]) {
+    assert.deepEqual(listed.all.slice(0, listed.near.length), listed.near);
+  }
   // No door and nothing ticked: nothing is near, so the whole list is offered.
   assert.deepEqual(airViaChoices({ ...base, doors: [], doorRoute: [] }).near, []);
+});
+
+test('a tapped phone message leads to the card of its room once', () => {
+  // The messages open the panel with the room in its address.
+  assert.equal(airLinkedRoom('?air=bedroom'), 'bedroom');
+  assert.equal(airLinkedRoom('?edit=1&air=room%201%26x%3D%2Fy'), 'room 1&x=/y');
+  assert.equal(airLinkedRoom(''), null);
+  assert.equal(airLinkedRoom('?energy-settings=automations'), null);
+  // Taken out of the address once read, with the rest left as it was.
+  assert.equal(airWithoutLink('?air=bedroom'), '');
+  assert.equal(airWithoutLink('?edit=1&air=bedroom'), '?edit=1');
+  assert.equal(airWithoutLink('?edit=1'), '?edit=1');
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes("window.addEventListener('location-changed', this._onLocation);"));
+  assert.ok(source.includes("window.removeEventListener('location-changed', this._onLocation);"));
+  assert.ok(source.includes("window.history.replaceState(window.history.state, '', `${window.location.pathname}${airWithoutLink(window.location.search)}${window.location.hash}`);"));
+  // The card comes into view once the advice is there, with the keyboard
+  // on the name of the room; the section when that room has no card.
+  assert.ok(source.includes('if (this._linked === null || !this._overview) return;'));
+  assert.ok(source.includes("const target = heading?.closest<HTMLElement>('[data-room-card]') ?? this.renderRoot.querySelector<HTMLElement>('.section-header');"));
+  assert.ok(source.includes("const show = (): void => target.scrollIntoView({ block: 'center' });"));
+  assert.ok(source.includes("(heading ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus({ preventScroll: true });"));
+  // Kept in view while the page above still loads, until the user scrolls.
+  assert.ok(source.includes('const observer = new ResizeObserver(show);'));
+  assert.ok(source.includes("const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];"));
+  // From another page of the panel, the Dashboard is shown first.
+  const shell = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  assert.ok(shell.includes("if (airLinkedRoom(window.location.search) !== null && this._currentPage !== 'dashboard') this._navigateTo('dashboard');"));
+  assert.ok(shell.includes("window.addEventListener('location-changed', this._handleLocationChanged);"));
+});
+
+test('an error is said in the text colour, with red on its icon', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Small red text on a red tint is too faint: no rule colours the sentence.
+  assert.ok(!/\.error\s*\{[^}]*color:/.test(source.replace(/\.status\.error ha-icon \{[^}]*\}/, '')));
+  assert.ok(source.includes('.status.error ha-icon { color: var(--error-color, #ef4444); }'));
+  // The alerts of the section and of the settings footer use the same notice as the cards.
+  assert.ok(source.includes('<p class="status error section-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._error}</span></p>'));
+  assert.ok(source.includes('<p class="status error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._dialogError}</span></p>'));
+});
+
+test('a box in the settings shows where the keyboard is', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Every control gets the ring; a text field swaps it for its line.
+  assert.ok(source.includes('button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; }'));
+  assert.ok(source.includes('.field select:focus-visible, .field input:not([type="checkbox"]):focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }'));
+  // No rule takes the ring off a box: a native box draws no line to show it on.
+  const rules = source.match(/[^{}]*\{[^{}]*outline:\s*none[^{}]*\}/g) ?? [];
+  for (const rule of rules) {
+    const selector = rule.slice(0, rule.indexOf('{'));
+    for (const part of selector.split(',')) {
+      if (/\binput\b/.test(part)) assert.ok(part.includes(':not([type="checkbox"])'), part.trim());
+    }
+  }
 });
 
 test('the help under Aired through says what a save does', () => {
@@ -1380,14 +1455,14 @@ test('the help under Aired through says what a save does', () => {
   ];
   assert.deepEqual(help(alone()), ['No room with a window that opens was found behind its doors. Choose the room it is aired through.']);
   // A ticked room airs it: without it nothing does.
-  assert.deepEqual(help(alone(['living'])), ['Leave blank and nothing airs it: no room behind its doors has a window that opens.']);
+  assert.deepEqual(help(alone(['living'])), ['If you leave this blank, nothing airs it: no room behind its doors has a window that opens.']);
   // The ticked room has no window that opens: it airs nothing, as said for no tick.
   assert.deepEqual(help(alone(['living'], 'none')), help(alone([], 'none')));
 
   // A home without any window drawn: a window is taken for granted.
   const bare = (via = []) => [room('toilet', [], 0, 'auto', via), room('living', [], 0, 'window')];
   assert.deepEqual(help(bare()), ['The advice assumes a window here. Tick a room with a window that opens to air it through.']);
-  assert.deepEqual(help(bare(['living'])), ['Leave blank and the advice assumes a window here.']);
+  assert.deepEqual(help(bare(['living'])), ['If you leave this blank, the advice assumes a window here.']);
 
   // A window of its own in the floor plan, with a room ticked from before
   // it was drawn: the tick wins until it is taken away.

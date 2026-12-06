@@ -365,29 +365,31 @@ The details:
   [Updating](#updating)); set one that does not to **Fixed window** in the
   floor plan.
   - **Choosing the room.** When no room to air it through can be found, the
-    advice asks you to choose one in the settings. The rooms its doors would
-    air it through are listed first, then the other rooms a door leads to, and
-    the boxes keep their place while you tick. The line under **Aired
-    through** says what a save does. With no room ticked that airs it, that is
-    how it is aired: through which rooms by its doors (the nearest ones with a
-    window that opens, at most two doors away), with a window that is assumed,
-    or not at all. With such a room ticked, it says what leaving the boxes
-    blank would give. That follows the settings as they stand, before you
-    save: set the room behind its door to **No window that opens** and the
-    next room by the doors is named. When none is left, the room is marked
-    **No way to air it**, or **Window assumed** when it follows the floor plan
-    and no window is drawn there. Up to six can be ticked: where there are
-    more rooms to choose from, the settings say how many can be ticked, and a
-    save with more is refused instead of cut short. A room to air through
-    needs a window that opens, drawn in the floor plan or set in its settings.
-    A ticked one without is marked **No window that opens**; a save that ticks
-    such a room waits until it is unticked or given a window that opens. One
-    ticked before (when a window was removed from the floor plan, for example)
-    stays marked but does not hold other changes, and it stays in view also
-    when the room gets a window of its own meanwhile, where a ticked room with
-    a window that opens would win. A room you untick stays in the list until
-    the settings close. A room, contact or phone you ticked that has since
-    gone stays listed, marked **No longer available**, until you untick it.
+    advice asks you to choose one under **Aired through** in the settings:
+    - **The list.** The rooms its doors would air it through come first, then
+      the other rooms a door leads to. **Show all rooms** adds the rest below
+      them. The boxes keep their place while you tick.
+    - **The line under it** says what a save does. With no room ticked that
+      airs it, that is how it is aired: through which rooms by its doors (the
+      nearest ones with a window that opens, at most two doors away), with a
+      window that is assumed, or not at all. With such a room ticked, it says
+      what leaving the boxes blank would give.
+    - **Before you save.** The line and the tags follow the settings as they
+      stand: set the room behind its door to **No window that opens** and the
+      next room by the doors is named. When none is left, the room is marked
+      **No way to air it**, or **Window assumed** when it follows the floor
+      plan and no window is drawn there.
+    - **How many.** Up to six rooms can be ticked. Where there are more to
+      choose from, the settings say so, and a save with more is refused
+      instead of cut short.
+    - **A room without a window that opens** cannot air another room. A ticked
+      one is marked **No window that opens**, and a save that ticks such a
+      room waits until it is unticked or given a window that opens, drawn in
+      the floor plan or set in its settings. One that was ticked before (a
+      window was removed from the floor plan, say) stays marked and in view,
+      and does not hold other changes.
+    - **A room, contact or phone that is gone** stays listed, marked **No
+      longer available**, until you untick it.
   - **Nothing to choose.** When no other room has a window that opens yet, the
     card offers **Open floor plan** instead of **Choose a room**, and the
     settings say to draw a window or to set **Window** to **A window that
@@ -473,12 +475,14 @@ meantime keeps its changes; when both change the same setting, the last save
 counts. When a save is refused because of what the other one changed (the room
 you ticked to air a room through was set to **No window that opens** there,
 say), the dialog shows the settings as they are now with your own changes
-kept, says so, and opens the room it is about.
+kept, says that they were changed in another window or on another device, and
+opens the room it is about.
 
 ### Notifications
 
 Turn on notifications in the air advice settings to get a message on your
-phone through the Home Assistant app:
+phone through the Home Assistant app. Tap a message to open the SmartHomeShop
+panel at the card of that room:
 
 - **Time to air**, with the reason and the number of minutes. It has an
   **Aired** button, which records the airing (the advice keeps following the
@@ -663,8 +667,9 @@ settings: **Airing need**, **Recommended airing time**, **Estimated humidity
 at the wall**, **Absolute humidity**, **Dew point**, **Airing time today**,
 **Airings today** and **Outdoor absolute humidity**. **Airing time today** and
 **Airings today** count the airings that ended today: one that ran over
-midnight counts whole for the new day, and one found afterwards to have ended
-before midnight stays with the day before. **Outdoor absolute humidity** is
+midnight counts whole for the new day. One found afterwards to have ended
+before midnight is left out of the new day's count; the day before was already
+closed, so it is not added there either. **Outdoor absolute humidity** is
 the air as measured outside; the advice compares it with the room at the
 room's temperature. When you turn the advice off for the home or a room, these
 entities stay in Home Assistant as unavailable, with the names, entity IDs and
@@ -727,8 +732,9 @@ actions:
 - **A door or a window.** Without a window contact an airing is recognised
   from the readings. A door opened to a room with fresher air, say a bedroom
   door after a night with it shut, can look the same. The card and the phone
-  message say the airing was recognised from the measurements: tap **I did not
-  air** and it is dropped. A window contact in the room takes the doubt away.
+  message say the airing was recognised from the measurements: tap the message
+  to open the card, then **I did not air**, and it is dropped. A window
+  contact in the room takes the doubt away.
 - **Stairs.** Air is not followed from one floor to another: the floor plan
   only finds the way to a window through doors on the same floor.
 - **Other sensors in the room.** Temperature, humidity and CO2 of a room come

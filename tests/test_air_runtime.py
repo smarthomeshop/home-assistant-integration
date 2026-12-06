@@ -826,6 +826,10 @@ def test_a_recommendation_is_sent_once_per_cooldown(monkeypatch):
     assert payload["title"] == "Bedroom: time to air"
     assert payload["message"].startswith("CO2 is at 1500 ppm. Open a window for")
     assert payload["data"]["tag"] == "shs-air-bedroom"
+    # A tap on the message opens the panel at the card of the room: `url`
+    # for the iOS app, `clickAction` for the Android app.
+    assert payload["data"]["url"] == "/smarthomeshop?air=bedroom"
+    assert payload["data"]["clickAction"] == "/smarthomeshop?air=bedroom"
     # The buttons name the room, the request of this message and when it
     # was sent.
     request = air_runtime._request_key([])
@@ -1728,6 +1732,8 @@ def test_a_test_message_goes_to_the_phones_and_says_which_failed(monkeypatch):
     payload = coordinator.hass.calls[0][2]
     assert payload["title"] == "SmartHomeShop: test message"
     assert payload["data"]["tag"] == "shs-air-test"
+    # A tap on the test message opens the panel, so that can be tried too.
+    assert payload["data"]["url"] == payload["data"]["clickAction"] == "/smarthomeshop"
 
     # Nobody at home: the phone that missed the last message still gets the
     # test, wherever it is, so it shows whether that phone works again.
@@ -2038,8 +2044,18 @@ def test_aired_from_a_phone_with_the_window_open_says_why_nothing_changed(monkey
     assert [call[2]["title"] for call in coordinator.hass.calls] == ["Bedroom: the window is still open"]
     payload = coordinator.hass.calls[0][2]
     assert payload["message"] == "This airing counts by itself once the window is closed."
-    # It replaces the message the button was on.
+    # It replaces the message the button was on, and a tap opens the card too.
     assert payload["data"]["tag"] == "shs-air-bedroom"
+    assert payload["data"]["url"] == payload["data"]["clickAction"] == "/smarthomeshop?air=bedroom"
+
+
+def test_a_tap_on_a_message_leads_to_the_card_of_its_room():
+    """The path of the panel with the room, whatever its id holds."""
+    assert air_runtime._tap_target() == {"url": "/smarthomeshop", "clickAction": "/smarthomeshop"}
+    assert air_runtime._tap_target("room 1&x=/y") == {
+        "url": "/smarthomeshop?air=room%201%26x%3D%2Fy",
+        "clickAction": "/smarthomeshop?air=room%201%26x%3D%2Fy",
+    }
 
 
 def test_aired_on_every_copy_of_a_message_counts_once(monkeypatch):
@@ -2127,8 +2143,11 @@ def test_a_message_about_an_airing_noticed_from_the_readings_says_so(monkeypatch
     assert len(texts) == 1
     assert texts[0].endswith(
         'This airing was recognised from the measurements, not from a window contact. '
-        'No window open? Tap "I did not air" on the room\'s card.'
+        'No window open? Tap this message and choose "I did not air" on the room\'s card.'
     )
+    # A tap on it opens the panel at the card of that room.
+    sent = next(call[2] for call in coordinator.hass.calls if call[2].get("title") == "Bedroom: aired enough")
+    assert sent["data"]["url"] == sent["data"]["clickAction"] == "/smarthomeshop?air=bedroom"
 
 
 def test_an_airing_lost_in_a_gap_over_midnight_is_not_counted_for_the_new_day(monkeypatch):

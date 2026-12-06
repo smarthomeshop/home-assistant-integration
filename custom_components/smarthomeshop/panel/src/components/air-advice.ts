@@ -22,10 +22,12 @@ import {
   airReplacedLabel,
   airReplacedPercent,
   airDoorRoute,
+  airLinkedRoom,
   airRebase,
   airRoute,
   airViaChoices,
   airViaHelp,
+  airWithoutLink,
   airShared,
   airWindowIsNeeded,
   airWindowOwn,
@@ -140,6 +142,8 @@ interface FocusSpot {
 }
 
 const REFRESH_MS = 20000;
+// How long the card a phone message leads to is kept in view while the page above it still loads.
+const LINK_SETTLE_MS = 4000;
 const NOTICE_MS = 8000;
 /** A notice that stays while the sensors still ask goes after ten minutes. */
 const STAY_MS = 600000;
@@ -220,6 +224,10 @@ export class AirAdviceSection extends LitElement {
   // Per room, the rooms ticked under Aired through when the settings opened
   // or since: they stay listed until the settings close, also once unticked.
   private _viaKept: Record<string, string[]> = {};
+  /** The room a phone message was tapped for, until its card was shown. */
+  private _linked: string | null = null;
+  /** Ends keeping that card in view. */
+  private _linkSettled?: () => void;
   @state() private _testing = false;
   @state() private _testResult: { text: string; error?: boolean; info?: boolean; everyPhone?: boolean } | null = null;
   /** Said to a screen reader in the settings: that it is saving, and what Forget did. */
@@ -327,6 +335,7 @@ export class AirAdviceSection extends LitElement {
     .progress.info > span { background: #0ea5e9; }
     .status { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; line-height: 1.45; color: var(--primary-text-color); background: color-mix(in srgb, var(--shs-primary) 9%, transparent); }
     .status ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; margin-top: 1px; color: var(--shs-primary); }
+    /* The sentence keeps the text colour: red as small text on its own tint is too faint to read. */
     .status.error { background: color-mix(in srgb, var(--error-color, #ef4444) 10%, transparent); }
     .status.error ha-icon { color: var(--error-color, #ef4444); }
     .status.info { background: color-mix(in srgb, #0ea5e9 10%, transparent); }
@@ -407,7 +416,7 @@ export class AirAdviceSection extends LitElement {
     .hint .own-on, .hint [data-contact-settings] { display: block; padding: 2px 0; text-align: start; }
     .link[aria-disabled="true"] { opacity: .55; cursor: progress; }
     :host([dark]) .link { color: #93a5fb; }
-    .error { margin: 0 0 12px; color: var(--error-color, #ef4444); font-size: 12.5px; }
+    .section-error { margin-bottom: 12px; }
 
     .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, 0.56); }
     .dialog:focus { outline: none; }
@@ -470,7 +479,8 @@ export class AirAdviceSection extends LitElement {
       .test-row .status.sending { border: none; }
       .chip-toggle { border: 1px solid ButtonText; }
     }
-    .field select:focus-visible, .field input:focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
+    /* A text field shows the focus on its line; a box keeps the ring, as it has no line. */
+    .field select:focus-visible, .field input:not([type="checkbox"]):focus-visible { outline: none; border-bottom: 2px solid var(--shs-primary); }
     .test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
     .test-row .status { flex: 1 1 220px; margin: 0; }
     .test-row .status.sending { background: none; padding: 0; color: var(--secondary-text-color); }
@@ -552,6 +562,9 @@ export class AirAdviceSection extends LitElement {
       if (!document.hidden && !this._dialog) void this._load();
     }, REFRESH_MS);
     document.addEventListener('visibilitychange', this._onVisible);
+    // Home Assistant says so when the address changes while the panel is open.
+    window.addEventListener('location-changed', this._onLocation);
+    this._onLocation();
   }
 
   disconnectedCallback(): void {
@@ -560,6 +573,8 @@ export class AirAdviceSection extends LitElement {
     if (this._timer) window.clearInterval(this._timer);
     this._timer = undefined;
     document.removeEventListener('visibilitychange', this._onVisible);
+    window.removeEventListener('location-changed', this._onLocation);
+    this._linkSettled?.();
     for (const timer of this._noticeTimers.values()) window.clearTimeout(timer);
     this._noticeTimers.clear();
   }
@@ -574,6 +589,53 @@ export class AirAdviceSection extends LitElement {
     this._now = Date.now();
     if (!this._dialog) void this._load();
   };
+
+  /**
+   * A phone message was tapped: the panel opens with the room in its
+   * address (`?air=<room>`). The room is taken from the address once, so
+   * coming back to the Dashboard later does not jump to it again.
+   */
+  private _onLocation = (): void => {
+    const room = airLinkedRoom(window.location.search);
+    if (room === null) return;
+    this._linked = room;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${airWithoutLink(window.location.search)}${window.location.hash}`);
+    void this._showLinked();
+  };
+
+  /**
+   * Bring the card of the room a message was tapped for into view, with the
+   * keyboard on its name; the section and its title when that room has no
+   * card (any more).
+   * The devices above may still be loading, so the card is put back in
+   * view when the page grows, until it settles or the user scrolls.
+   */
+  private async _showLinked(): Promise<void> {
+    if (this._linked === null || !this._overview) return;
+    const roomId = this._linked;
+    this._linked = null;
+    await this.updateComplete;
+    const heading = roomId ? this.renderRoot.querySelector<HTMLElement>(`[data-room-heading="${CSS.escape(roomId)}"]`) : null;
+    const target = heading?.closest<HTMLElement>('[data-room-card]') ?? this.renderRoot.querySelector<HTMLElement>('.section-header');
+    if (!target) return;
+    const show = (): void => target.scrollIntoView({ block: 'center' });
+    show();
+    (heading ?? this.renderRoot.querySelector<HTMLElement>('h2.section-title'))?.focus({ preventScroll: true });
+    this._linkSettled?.();
+    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const page = (this.getRootNode() as ShadowRoot).host ?? document.body;
+    const observer = new ResizeObserver(show);
+    const settled = (): void => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      for (const move of moves) window.removeEventListener(move, settled, true);
+      this._linkSettled = undefined;
+    };
+    const timer = window.setTimeout(settled, LINK_SETTLE_MS);
+    for (const move of moves) window.addEventListener(move, settled, { capture: true, passive: true });
+    observer.observe(page);
+    this._linkSettled = settled;
+  }
 
   protected willUpdate(): void {
     this.toggleAttribute('dark', Boolean(this.hass?.themes?.darkMode));
@@ -639,6 +701,7 @@ export class AirAdviceSection extends LitElement {
       this._error = '';
       this._pruneNotices();
       this._keepFocus(spot);
+      void this._showLinked();
       if (recovering && onRetry) {
         // Try again is gone with its note: the keyboard goes to the settings
         // button, or to the heading for those who cannot open the settings.
@@ -1162,6 +1225,18 @@ export class AirAdviceSection extends LitElement {
   }
 
   /**
+   * Show every room under Aired through. The button goes with that, so the
+   * keyboard moves to the first room it added: `shown` rooms were listed.
+   */
+  private _showAllVia(roomId: string, shown: number): void {
+    this._allVia = [...this._allVia, roomId];
+    void this.updateComplete.then(() => {
+      const boxes = this.renderRoot.querySelectorAll<HTMLElement>(`details[data-room="${CSS.escape(roomId)}"] [data-via-checks] input`);
+      (boxes[shown] ?? boxes[boxes.length - 1])?.focus();
+    });
+  }
+
+  /**
    * Tick or untick a room under Aired through. A room ticked here stays
    * listed until the settings close, and so does the whole list when it was
    * shown in full: a box does not move or go away under the pointer.
@@ -1348,7 +1423,7 @@ export class AirAdviceSection extends LitElement {
           : this._t('More rooms, contacts or phones are ticked than can be kept. Untick some and save again.')
         : code === 'via_closed'
           ? caughtUp
-            ? `${this._t('The settings were changed somewhere else in the meantime. They are shown as they are now, with your changes kept.')} ${viaClosed}`
+            ? `${this._t('The settings were changed in another window or on another device in the meantime. They are shown as they are now, with your changes kept.')} ${viaClosed}`
             : viaClosed
           : this._t('Could not save the air advice settings.');
       const show = over ?? closed?.room_id;
@@ -1576,7 +1651,7 @@ export class AirAdviceSection extends LitElement {
             ` : nothing}
           </div>
         </div>
-        ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+        ${this._error ? html`<p class="status error section-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._error}</span></p>` : nothing}
         <div role="status">${gone ? html`<p class="status info" tabindex="-1" data-air-gone><ha-icon icon="mdi:information-outline"></ha-icon><span>${this._t('Air advice was turned off for {room}.', { room: gone.name })}</span></p>` : nothing}</div>
         <div role="status">${overview.settings.enabled && overview.available === false && rooms.length ? html`
           <div class="note stale">
@@ -2246,7 +2321,7 @@ export class AirAdviceSection extends LitElement {
               <button class="btn discard-keep" type="button" @click=${() => this._keepEditing()}>${this._t('Keep editing')}</button>
               <button class="btn danger" type="button" @click=${() => this._closeSettings(true)}>${this._t('Discard')}</button>
             ` : html`
-              ${this._dialogError ? html`<p class="error" role="alert">${this._dialogError}</p>` : nothing}
+              ${this._dialogError ? html`<p class="status error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._dialogError}</span></p>` : nothing}
               <button class="btn dialog-cancel" type="button" ?disabled=${this._saving} @click=${() => this._closeSettings()}>${this._t('Cancel')}</button>
               <button class="btn primary" type="button" aria-disabled=${this._saving ? 'true' : 'false'} @click=${() => this._save()}>${this._saving ? html`<span class="spinner" aria-hidden="true"></span>${this._t('Saving...')}` : this._t('Save')}</button>
             `}
@@ -2286,13 +2361,17 @@ export class AirAdviceSection extends LitElement {
     const kept = new Set([...(this._viaKept[id] ?? []), ...settings.via_room_ids]);
     const named = (ids: string[]): AirRoom[] =>
       ids.map(otherId => overview.rooms.find(other => other.room_id === otherId)).filter((other): other is AirRoom => Boolean(other));
-    // The rooms to tick, in an order that does not follow the ticks.
+    // Ticked rooms and contacts that are gone stay listed until they are unticked.
+    const saved = this._base?.rooms[id];
+    // The rooms to tick, in an order that does not follow the ticks made
+    // since the settings opened.
     const choices = airViaChoices({
       roomId: id,
       rooms: overview.rooms.map(other => ({ id: other.room_id, opens: opens(other) })),
       doors: room.plan.door_neighbours ?? [],
       doorRoute: doorIds,
       current: room.plan.via,
+      opened: saved?.via_room_ids ?? [],
       kept: [...kept],
     });
     const candidates = named(choices.all);
@@ -2300,8 +2379,6 @@ export class AirAdviceSection extends LitElement {
     const showAll = this._allVia.includes(id) || !near.length;
     const others = showAll ? candidates : near;
     const hidden = candidates.length - others.length;
-    // Ticked rooms and contacts that are gone stay listed until they are unticked.
-    const saved = this._base?.rooms[id];
     const goneVia = airGone(saved?.via_room_ids, settings.via_room_ids, overview.rooms.map(other => other.room_id));
     // More rooms than are kept: said, and the rest cannot be ticked once full.
     const viaCapped = candidates.length + goneVia.length > AIR_MAX_VIA_ROOMS;
@@ -2399,7 +2476,7 @@ export class AirAdviceSection extends LitElement {
             <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${closedVia.length ? ` air-via-${id}-closed` : ''}${viaCapped || viaFull ? ` air-via-${id}-limit` : ''}">
               <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
               <small class="help" id="air-via-${id}-help">${viaHelp}</small>
-              <div class="checks">
+              <div class="checks" data-via-checks>
                 ${repeat(others, other => other.room_id, other => html`
                   <label class="check">
                     <input type="checkbox" .checked=${settings.via_room_ids.includes(other.room_id)} ?disabled=${viaFull && !settings.via_room_ids.includes(other.room_id)} @change=${(event: Event) => this._setVia(id, other.room_id, checked(event), showAll)}>
@@ -2416,7 +2493,7 @@ export class AirAdviceSection extends LitElement {
               ${closedVia.length ? html`<small class="phones-help" id="air-via-${id}-closed">${this._t('A ticked room has no window that opens, so it cannot air this room. Untick it, or set a window that opens there.')}</small>` : nothing}
               ${this._limitLine(`air-via-${id}-limit`, AIR_MAX_VIA_ROOMS, viaCapped, viaFull)}
               ${hidden > 0 ? html`
-                <button class="link via-more" type="button" @click=${() => { this._allVia = [...this._allVia, id]; }}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
+                <button class="link via-more" type="button" @click=${() => this._showAllVia(id, others.length)}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
               ` : nothing}
             </div>
           ` : nothing}

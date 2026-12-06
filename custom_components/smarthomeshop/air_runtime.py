@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 import math
 from typing import Any
+from urllib.parse import quote
 import zlib
 
 import voluptuous as vol
@@ -1311,6 +1312,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         details: dict[str, Any] = {
             "tag": f"shs-air-{room['room_id']}",
             "group": "shs-air",
+            **_tap_target(room["room_id"]),
         }
         if kind == "recommend":
             done, snooze = action_titles(language)
@@ -1376,7 +1378,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         payload = {
             "title": title,
             "message": message,
-            "data": {"tag": "shs-air-test", "group": "shs-air"},
+            "data": {"tag": "shs-air-test", "group": "shs-air", **_tap_target()},
         }
         results = await asyncio.gather(
             *(self._send(service, payload) for service in targets)
@@ -1505,7 +1507,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             payload = {
                 "title": title,
                 "message": message,
-                "data": {"tag": f"shs-air-{room_id}", "group": "shs-air"},
+                "data": {
+                    "tag": f"shs-air-{room_id}",
+                    "group": "shs-air",
+                    **_tap_target(room_id),
+                },
             }
             await asyncio.gather(
                 *(
@@ -1963,6 +1969,18 @@ def _action_rooms(
     if not shown.get("recommended") and not (shown.get("has_window") and shared.get("rooms")):
         return [room_id]
     return [room_id, *_request_rooms(data, shared, room_id)]
+
+
+def _tap_target(room_id: str | None = None) -> dict[str, str]:
+    """Return where a tap on a message leads: the panel, at the room's card.
+
+    The iOS app reads `url` and the Android app `clickAction`; each leaves
+    the other alone.
+    """
+    path = f"/{DOMAIN}"
+    if room_id:
+        path = f"{path}?air={quote(room_id, safe='')}"
+    return {"url": path, "clickAction": path}
 
 
 def _request_key(room_ids: Iterable[str]) -> str:

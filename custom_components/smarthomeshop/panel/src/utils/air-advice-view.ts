@@ -268,10 +268,12 @@ export function airRoute(roomId: string, rooms: AirRouteRoom[]): AirRouteFound {
  * The rooms offered under Aired through, in the order shown: `near` at
  * first, `all` on request. The rooms its doors would air it through come
  * first, in the order the help names them, then the rooms it is aired
- * through now. Neither the order nor what is listed follows the ticks, so a
- * box stays where it is when it is ticked or unticked: a room ticked when
- * the settings opened or since (`kept`) stays listed, also without a window
- * that opens.
+ * through now, then the other rooms a door leads to and the rooms ticked
+ * when the settings opened (`opened`), then the rest. So the whole list is
+ * the short one with rooms added below it. Neither the order nor what is
+ * listed follows the ticks made since, so a box stays where it is when it
+ * is ticked or unticked: a room ticked when the settings opened or since
+ * (`kept`) stays listed, also without a window that opens.
  */
 export function airViaChoices(options: {
   roomId: string;
@@ -282,19 +284,40 @@ export function airViaChoices(options: {
   doorRoute: string[];
   /** The rooms it is aired through as saved. */
   current: string[];
+  /** The rooms ticked when the settings opened. */
+  opened: string[];
+  /** Those, and the rooms ticked since. */
   kept: string[];
 }): { all: string[]; near: string[] } {
-  const { roomId, rooms, doors, doorRoute, current, kept } = options;
+  const { roomId, rooms, doors, doorRoute, current, opened, kept } = options;
   const lead = [...doorRoute, ...current];
-  const rank = (id: string): number => (lead.indexOf(id) + 1) || lead.length + 1;
+  const next = new Set([...doors, ...opened]);
+  const rank = (id: string): number => (lead.indexOf(id) + 1) || lead.length + (next.has(id) ? 1 : 2);
   const listed = new Set(kept);
   const all = rooms
     .filter(other => other.id !== roomId && (other.opens || listed.has(other.id)))
     .map(other => other.id)
     .sort((left, right) => rank(left) - rank(right));
   // A door leads to the likely ones: those first, the rest on request.
-  const close = new Set([...doors, ...lead, ...kept]);
+  const close = new Set([...lead, ...next, ...kept]);
   return { all, near: all.filter(id => close.has(id)) };
+}
+
+/**
+ * The room a phone message was tapped for: the messages open the panel with
+ * `?air=<room>` in its address (`_tap_target` in air_runtime.py). Null
+ * without one.
+ */
+export function airLinkedRoom(search: string): string | null {
+  return new URLSearchParams(search).get('air');
+}
+
+/** The same address without it, so its card is shown once. */
+export function airWithoutLink(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete('air');
+  const rest = params.toString();
+  return rest ? `?${rest}` : '';
 }
 
 /**
@@ -321,12 +344,12 @@ export function airViaHelp(
   }
   if (!blank.hasWindow) {
     return chosen
-      ? ['Leave blank and nothing airs it: no room behind its doors has a window that opens.']
+      ? ['If you leave this blank, nothing airs it: no room behind its doors has a window that opens.']
       : ['No room with a window that opens was found behind its doors. Choose the room it is aired through.'];
   }
   if (blank.source === 'assumed') {
     return chosen
-      ? ['Leave blank and the advice assumes a window here.']
+      ? ['If you leave this blank, the advice assumes a window here.']
       : ['The advice assumes a window here. Tick a room with a window that opens to air it through.'];
   }
   return chosen
