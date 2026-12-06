@@ -522,6 +522,14 @@ The details:
   says why it is kept and which sensors to check, and a room that asked for
   fresh air goes on asking until it is aired or the sensor reports again. An
   airing still lowers the estimate.
+  - **While the window is open.** An estimate falls by what the open window
+    replaces. Somebody who is known to be in the room goes on breathing
+    meanwhile, so a slow airing of a room in use (a window on the tilt on a
+    mild day without wind) ends higher than the same airing of an empty room,
+    and can leave the room asking for more. When nobody knows who is in the
+    room, only the window counts. Without a window contact an airing is
+    noticed from the measurements a little after it began and a little after
+    it ended, so its minutes are approximate.
   - **A CO2 sensor that stops reporting.** The same goes for a CO2 sensor
     that goes quiet in a room nobody is known to be in: after its ten minutes
     the last reading stands, so a stuffy room does not turn fresh by losing
@@ -531,7 +539,8 @@ The details:
     estimate. While a presence sensor still tells who is in the room, the
     estimate goes on from that reading as in a room without a CO2 sensor.
     The card says then, too, that the sensors are not reporting CO2 readings
-    and that the CO2 is estimated.
+    and that the CO2 is estimated. A CO2 sensor that never gave a reading is
+    not called quiet: the room is told what a room without one is told.
   - **Aired after the last reading.** A window that is open while the CO2
     sensor is quiet lowers that last reading by what the airing did in the
     minutes it was open, whether the ten minutes had run out or not. A short
@@ -623,10 +632,15 @@ Turn on notifications in the air advice settings to get a message on your
 phone through the Home Assistant app. Tap a message to open the SmartHomeShop
 panel at the card of that room. The messages:
 
-- **Time to air**, with the reason and the number of minutes. It has an
-  **Aired** button, which records the airing (the advice keeps following the
-  sensors), and a **Pause 1 hour** button. On the Dashboard you can pause a
-  room for 1, 2, 4 or 8 hours, and resume it.
+- **Time to air**, with the reason and the number of minutes. To cool a room
+  down it has no minutes: it says to keep the window open for as long as it
+  stays cooler outside, until the room is down to 24 °C. A room that is
+  stuffy and warm at once is told the same, with its CO2 as the reason.
+  Through another room, or at a window that several rooms cool down through,
+  it names the rooms that have to get that cool. It has an **Aired** button,
+  which records the airing (the advice keeps following the sensors), and a
+  **Pause 1 hour** button. On the Dashboard you can pause a room for 1, 2, 4
+  or 8 hours, and resume it.
 - **Aired enough**, when the air is fresh again, or **Cool enough** after
   airing to cool down. When a sensor stopped reporting, the outdoor humidity
   is unknown, or the room asked for nothing and no CO2 reading shows fresh
@@ -722,7 +736,8 @@ join the same request too:
   that would cool down too far first sets the end, and the message names it
   ("longer would cool Bedroom too far"); otherwise the longest airing does. A
   room that needs cooling makes it open-ended: keep the window open while it
-  is cooler outside.
+  is cooler outside, until that room is down to 24 °C. The message names that
+  room, also when it comes from a room that asks for another reason.
 - **The same everywhere.** The cards, Live Home, the `shared_minutes`
   attribute and the airing that starts when you open the window follow that
   time, so the window does not close earlier than the message said. The

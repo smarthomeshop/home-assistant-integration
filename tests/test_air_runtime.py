@@ -2493,8 +2493,8 @@ def test_an_estimate_stands_for_a_sensor_that_can_come_back_and_not_for_one_take
     monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
 
-    def snapshot(occupied, *, capable, sources):
-        result = _snapshot(co2=None, occupied=occupied)
+    def snapshot(occupied, *, capable, sources, co2=None):
+        result = _snapshot(co2=co2, occupied=occupied)
         result["climate"]["co2"]["capable_sources"] = capable
         result["presence"].update(
             positive_sources=sources if occupied else [],
@@ -2503,8 +2503,8 @@ def test_an_estimate_stands_for_a_sensor_that_can_come_back_and_not_for_one_take
         )
         return result
 
-    def estimate(last, **kwargs):
-        snapshots = {"bedroom": snapshot(True, capable=0, sources=["binary_sensor.presence"])}
+    def estimate(last, first=None, **kwargs):
+        snapshots = {"bedroom": first or snapshot(True, capable=0, sources=["binary_sensor.presence"])}
         coordinator = _coordinator(monkeypatch, [_room("bedroom")], snapshots=snapshots)
         for _ in range(60):
             clock[0] += timedelta(minutes=1)
@@ -2527,11 +2527,18 @@ def test_an_estimate_stands_for_a_sensor_that_can_come_back_and_not_for_one_take
     assert built > 450
     assert (room["co2"], room["co2_standing"]) == (built, True)
     assert room["co2_sensor_silent"] is False
-    # A CO2 sensor that is linked and quiet keeps it just the same, and the
-    # room is told that this sensor is what is quiet.
+    # A CO2 sensor that is linked and quiet keeps it just the same. This one
+    # never gave a reading, so nothing says a sensor is behind it: it is not
+    # what the room is told is quiet.
     built, room = estimate(snapshot, occupied=None, capable=1, sources=[])
     assert (room["co2"], room["co2_standing"]) == (built, True)
-    assert (room["co2_sensor_silent"], room["co2_last_reading"]) == (True, False)
+    assert (room["co2_sensor_silent"], room["co2_last_reading"]) == (False, False)
+    # One that did report before is: the room is told that this sensor is
+    # what is quiet.
+    measured = snapshot(True, capable=1, sources=["binary_sensor.presence"], co2=900.0)
+    built, room = estimate(snapshot, first=measured, occupied=None, capable=1, sources=[])
+    assert (built, room["co2"], room["co2_standing"]) == (900, 900, True)
+    assert (room["co2_sensor_silent"], room["co2_last_reading"]) == (True, True)
 
     # CO2 sensors kept separate give the room no CO2 of its own, however
     # many are linked: that is no CO2 sensor to wait for.
@@ -3518,6 +3525,25 @@ def test_a_brief_airing_raised_for_the_room_behind_is_no_brief_airing_any_more(m
     assert "already dry" in message
 
 
+def test_a_stuffy_room_that_is_warm_as_well_is_told_both_ends_of_its_airing(monkeypatch):
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", 0, windows=[_WINDOW])],
+        settings={"notify": _NOTIFY, "heating": {"mode": "off"}},
+        snapshots={"bedroom": _snapshot(temperature=28.0, co2=1700.0, occupied=True)},
+        services=["mobile_app_phone"],
+    )
+    data = _update(coordinator)
+    # The CO2 is what the room asks for, and it cools down as well: no time.
+    room = data["bedroom"]
+    assert (room["reason"], room["minutes"], room["cool_to"]) == ("co2", None, 24.0)
+    message = coordinator.hass.calls[0][2]["message"]
+    assert message.startswith("CO2 is at 1700 ppm. ")
+    assert message.endswith(
+        "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
+    )
+
+
 def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monkeypatch):
     coordinator = _coordinator(
         monkeypatch,
@@ -3536,6 +3562,9 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     # Not the bedroom's few minutes: the bathroom cools for as long as it can.
     assert "for as long as it stays cooler outside" in message
     assert "minutes" not in message
+    # Until when, with the room that cools down by name: the message comes
+    # from the bedroom, which asks for its CO2.
+    assert "for as long as it stays cooler outside, until it is down to 24 °C in Bathroom. " in message
     assert message.endswith("Keep the door to Bathroom open too, so it cools down as well.")
     # The cards say the same: no time, for as long as it is cooler outside.
     for room_id in ("bedroom", "bathroom"):

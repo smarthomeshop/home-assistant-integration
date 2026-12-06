@@ -171,6 +171,82 @@ def test_cooling_has_no_fixed_time():
     assert text.endswith("Open the windows for as long as it stays cooler outside.")
 
 
+def test_cooling_says_both_ends_of_the_airing():
+    # The room says to what temperature it cools down: the first message
+    # names that next to the outdoor air, so it is complete without the
+    # message that follows when the room is cool.
+    cooling = {"reason": "cooling", "minutes": None, "outdoor_temperature": 17.6, "cool_to": 24.0}
+    expected = {
+        "en": "It is cooler outside (17.6 °C). Open a window for as long as it stays cooler outside, until the room is down to 24 °C.",
+        "nl": "Buiten is het koeler (17,6 °C). Zet een raam open zolang het buiten koeler blijft, tot de kamer is afgekoeld naar 24 °C.",
+        "de": "Draußen ist es kühler (17,6 °C). Öffnen Sie ein Fenster, solange es draußen kühler bleibt, bis der Raum auf 24 °C abgekühlt ist.",
+        "fr": "Il fait plus frais dehors (17,6 °C). Ouvrez une fenêtre tant qu'il fait plus frais dehors, jusqu'à ce que la pièce soit redescendue à 24 °C.",
+        "es": "Fuera hace más fresco (17,6 °C). Abre una ventana mientras fuera siga haciendo más fresco, hasta que la habitación baje a 24 °C.",
+    }
+    for language, text in expected.items():
+        assert build_message("recommend", _room(**cooling), language)[1] == text, language
+    # A limit set in tenths is said in tenths, with the comma of the language.
+    _title, half = build_message("recommend", _room(**{**cooling, "cool_to": 24.5}), "nl")
+    assert half.endswith("tot de kamer is afgekoeld naar 24,5 °C.")
+    _title, many = build_message("recommend", _room(**cooling, route_windows=2), "en")
+    assert many.endswith("Open the windows for as long as it stays cooler outside, until the room is down to 24 °C.")
+
+    # Through another room "the room" could be either, so the room that
+    # cools down is named.
+    via = {
+        "en": "Open a window in Hall and keep the door open for as long as it stays cooler outside, until it is down to 24 °C in Bedroom.",
+        "nl": "Zet een raam in Hall open en laat de deur openstaan zolang het buiten koeler blijft, tot het in Bedroom is afgekoeld naar 24 °C.",
+        "de": "Öffnen Sie ein Fenster in Hall und lassen Sie die Tür offen, solange es draußen kühler bleibt, bis es in Bedroom auf 24 °C abgekühlt ist.",
+        "fr": "Ouvrez une fenêtre dans Hall et laissez la porte ouverte tant qu'il fait plus frais dehors, jusqu'à ce que la température soit redescendue à 24 °C dans Bedroom.",
+        "es": "Abre una ventana en Hall y deja la puerta abierta mientras fuera siga haciendo más fresco, hasta que la temperatura en Bedroom baje a 24 °C.",
+    }
+    for language, text in via.items():
+        _title, message = build_message("recommend", _room(**cooling, via_names=["Hall"]), language)
+        assert message.endswith(text), (language, message)
+
+    # At a shared window the airing lasts until every room that cools down
+    # is cool: those are named, also when the message comes from a room that
+    # asks for another reason.
+    _title, both = build_message(
+        "recommend",
+        _room(**cooling, cool_rooms=["Bedroom", "Bathroom"], also_for=["Bathroom"], also_cooling=True),
+        "en",
+    )
+    assert both == (
+        "It is cooler outside (17.6 °C). Open a window for as long as it stays cooler outside, "
+        "until it is down to 24 °C in Bedroom and Bathroom. "
+        "Keep the door to Bathroom open too, so it cools down as well."
+    )
+    _title, other = build_message(
+        "recommend",
+        _room(minutes=None, cool_to=24.0, cool_rooms=["Bathroom"], also_for=["Bathroom"], also_cooling=True),
+        "en",
+    )
+    assert other == (
+        "CO2 is at 1420 ppm. Open a window for as long as it stays cooler outside, "
+        "until it is down to 24 °C in Bathroom. "
+        "Keep the door to Bathroom open too, so it cools down as well."
+    )
+    for language, clause in {
+        "nl": "tot het in Bedroom en Bathroom is afgekoeld naar 24 °C.",
+        "de": "bis es in Bedroom und Bathroom auf 24 °C abgekühlt ist.",
+        "fr": "jusqu'à ce que la température soit redescendue à 24 °C dans Bedroom et Bathroom.",
+        "es": "hasta que la temperatura en Bedroom y Bathroom baje a 24 °C.",
+    }.items():
+        _title, message = build_message("recommend", _room(**cooling, cool_rooms=["Bedroom", "Bathroom"]), language)
+        assert message.endswith(clause), (language, message)
+    # A room that is stuffy and warm at once asks for its CO2 and cools down
+    # as well: its message has no time either, and says the same two ends.
+    _title, stuffy = build_message("recommend", _room(minutes=None, cool_to=24.0), "en")
+    assert stuffy == (
+        "CO2 is at 1420 ppm. Open a window for as long as it stays cooler outside, "
+        "until the room is down to 24 °C."
+    )
+    # Only this room cools down at its own window: it is "the room".
+    _title, alone = build_message("recommend", _room(**cooling, cool_rooms=["Bedroom"]), "en")
+    assert alone.endswith("until the room is down to 24 °C.")
+
+
 def test_a_room_without_a_window_is_aired_through_its_neighbours():
     _title, one = build_message("recommend", _room(via_names=["Hall"]), "en")
     assert one.endswith("Open a window in Hall for about 7 minutes and keep the door open.")

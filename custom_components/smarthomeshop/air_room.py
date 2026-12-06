@@ -520,6 +520,8 @@ def step_room(
     # A window is open, and whether this is the step it is found closed.
     aired = session is not None and bool(session.get("time_constant"))
     ends = aired and _airing_ends(session, window_open, samples, now)
+    # Who is in the room, where that is known. Nobody knows is not nobody.
+    people = None if occupied is None else (1.0 if occupied else 0.0)
     co2_held = False
     co2_standing = False
     effective_co2: float | None = None
@@ -545,8 +547,8 @@ def step_room(
             # The window is open meanwhile. What that does to the air is
             # kept next to the reading: it is where the estimate starts if
             # the sensor stays quiet, however short or long the airing was.
-            lowered = OUTDOOR_CO2_PPM + ((held if lowered is None else lowered) - OUTDOOR_CO2_PPM) * math.exp(
-                -step / session["time_constant"]
+            lowered = _aired_co2(
+                held if lowered is None else lowered, people, volume, step, session["time_constant"]
             )
             state["co2_seen"] = {**seen, "lowered": round(lowered, 1)}
             session["lowered_reading"] = True
@@ -556,7 +558,6 @@ def step_room(
         # estimate stands where it was and a room that asked for air goes on
         # asking. An open window still lowers it: that is the airing,
         # whoever is in the room.
-        people = None if occupied is None else (1.0 if occupied else 0.0)
         # Whether anything of the room itself still reports.
         alive = temperature is not None or humidity is not None
         estimate = state["estimated_co2"]
@@ -608,9 +609,7 @@ def step_room(
                         1,
                     )
                 if aired:
-                    estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
-                        -step / session["time_constant"]
-                    )
+                    estimate = _aired_co2(estimate, people, volume, step, session["time_constant"])
                 elif people is not None:
                     estimate = co2_after_presence(
                         estimate,
@@ -621,14 +620,19 @@ def step_room(
                     )
             state["estimated_co2"] = round(estimate, 1)
             effective_co2 = estimate
-            co2_standing = people is None and not aired
+            # From the step the window is found closed the airing lowers
+            # nothing more: with nobody known to be in, the number stands.
+            co2_standing = people is None and (not aired or ends)
     # The CO2 of the room is an estimate, or kept out of sight, while a
-    # sensor linked to the room measures CO2: that sensor is what is quiet,
-    # whether the estimate stands still or moves with who is in the room.
+    # sensor linked to the room measures CO2 and has reported before: that
+    # sensor is what is quiet, whether the estimate stands still or moves
+    # with who is in the room. A CO2 entity that never gave a reading is
+    # not called quiet: nothing says a sensor is behind it.
     co2_sensor_silent = bool(
         co2_sensor is True
         and co2 is None
         and not co2_held
+        and held is not None
         and (co2_standing or effective_co2 is not None)
     )
     # The number that stands is that sensor's last reading, untouched.
@@ -1042,10 +1046,16 @@ def step_room(
             # not known. Without its number while nothing else of the room
             # reports either.
             "co2_standing": co2_standing,
-            # It stands because a CO2 sensor of the room is quiet, and
-            # whether the number is still that sensor's last reading.
+            # A CO2 sensor of the room that reported before is quiet, while
+            # the estimate stands or moves, and whether the number is still
+            # that sensor's last reading.
             "co2_sensor_silent": co2_sensor_silent,
             "co2_last_reading": co2_last_reading,
+            # The temperature a room that asks to cool down goes to, for the
+            # message that asks to open the window. Also when the reason it
+            # names is another one, the CO2 of a room that is warm as well:
+            # cooling among what asks is what leaves the airing without a time.
+            "cool_to": limits.cooling_from if "cooling" in advice.asking else None,
             "occupied": occupied,
             "window_open": window_open,
             "heating": heating,
@@ -1084,6 +1094,22 @@ def _brief_reason(advice: Any, temperature: float | None, outdoor: float | None)
     ):
         return "hot"
     return "humid"
+
+
+def _aired_co2(
+    start: float, people: float | None, volume: float, minutes: float, time_constant: float
+) -> float:
+    """Return what `minutes` of an open window leave of `start` ppm.
+
+    The window replaces the room air at the rate of this airing. Whoever is
+    known to be in the room goes on breathing meanwhile: the same balance as
+    in the closed room, with the window as the way out. So a slow airing of
+    a room in use ends higher than the same airing of an empty one. When
+    nobody knows who is in, only the window counts.
+    """
+    if not people or volume <= 0:
+        return OUTDOOR_CO2_PPM + (start - OUTDOOR_CO2_PPM) * math.exp(-minutes / time_constant)
+    return co2_after_presence(start, people, volume, minutes, 60 / time_constant)
 
 
 def _airing_ends(

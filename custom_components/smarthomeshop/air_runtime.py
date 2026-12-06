@@ -973,9 +973,15 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if minutes is None and not plan["cooling"]:
                 # No room in the request has a time: this room keeps its own.
                 minutes = own
+            # The rooms of the request that are aired to cool down: an
+            # airing without a time lasts until these are cool, so the
+            # message names them and the temperature they go down to.
+            cooling = [other for other in (room_id, *asking) if data[other].get("cool_to") is not None]
             return {
                 **room,
                 "minutes": minutes,
+                "cool_to": data[cooling[0]]["cool_to"] if cooling else None,
+                "cool_rooms": [str(data[other].get("room_name") or "Room") for other in cooling],
                 # Longer than this room asked for: not a brief airing any more.
                 "raised": own is not None and (minutes is None or minutes > own),
                 # Shorter than a room at this window needs, to keep the warmth

@@ -31,6 +31,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "open_via": "Open {window} in {via} for about {duration} and {keep_door}.",
         "open_via_briefly": "Open {window} in {via} for only {duration} and {keep_door}: {why}",
         "open_cooling_via": "Open {window} in {via} and {keep_door} for as long as it stays cooler outside.",
+        "open_cooling_until": "Open {window} for as long as it stays cooler outside, {until}.",
+        "open_cooling_via_until": "Open {window} in {via} and {keep_door} for as long as it stays cooler outside, {until}.",
+        "cool_until_room": "until the room is down to {target} °C",
+        "cool_until_in": "until it is down to {target} °C in {rooms}",
         "why_humid": "the air outside is more humid.",
         "why_hot": "it is warmer outside.",
         "why_dry": "the room is already dry.",
@@ -99,6 +103,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "open_via": "Zet {window} in {via} ongeveer {duration} open en {keep_door}.",
         "open_via_briefly": "Zet {window} in {via} maar {duration} open en {keep_door}: {why}",
         "open_cooling_via": "Zet {window} in {via} open en {keep_door} zolang het buiten koeler blijft.",
+        "open_cooling_until": "Zet {window} open zolang het buiten koeler blijft, {until}.",
+        "open_cooling_via_until": "Zet {window} in {via} open en {keep_door} zolang het buiten koeler blijft, {until}.",
+        "cool_until_room": "tot de kamer is afgekoeld naar {target} °C",
+        "cool_until_in": "tot het in {rooms} is afgekoeld naar {target} °C",
         "why_humid": "de buitenlucht is vochtiger.",
         "why_hot": "buiten is het warmer.",
         "why_dry": "de kamer is al droog.",
@@ -167,6 +175,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "open_via": "Öffnen Sie {window} in {via} für etwa {duration} und {keep_door}.",
         "open_via_briefly": "Öffnen Sie {window} in {via} nur {duration} und {keep_door}: {why}",
         "open_cooling_via": "Öffnen Sie {window} in {via} und {keep_door}, solange es draußen kühler bleibt.",
+        "open_cooling_until": "Öffnen Sie {window}, solange es draußen kühler bleibt, {until}.",
+        "open_cooling_via_until": "Öffnen Sie {window} in {via} und {keep_door}, solange es draußen kühler bleibt, {until}.",
+        "cool_until_room": "bis der Raum auf {target} °C abgekühlt ist",
+        "cool_until_in": "bis es in {rooms} auf {target} °C abgekühlt ist",
         "why_humid": "die Außenluft ist feuchter.",
         "why_hot": "draußen ist es wärmer.",
         "why_dry": "der Raum ist bereits trocken.",
@@ -235,6 +247,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "open_via": "Ouvrez {window} dans {via} pendant environ {duration} et {keep_door}.",
         "open_via_briefly": "Ouvrez {window} dans {via} seulement {duration} et {keep_door} : {why}",
         "open_cooling_via": "Ouvrez {window} dans {via} et {keep_door} tant qu'il fait plus frais dehors.",
+        "open_cooling_until": "Ouvrez {window} tant qu'il fait plus frais dehors, {until}.",
+        "open_cooling_via_until": "Ouvrez {window} dans {via} et {keep_door} tant qu'il fait plus frais dehors, {until}.",
+        "cool_until_room": "jusqu'à ce que la pièce soit redescendue à {target} °C",
+        "cool_until_in": "jusqu'à ce que la température soit redescendue à {target} °C dans {rooms}",
         "why_humid": "l'air extérieur est plus humide.",
         "why_hot": "il fait plus chaud dehors.",
         "why_dry": "la pièce est déjà sèche.",
@@ -303,6 +319,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "open_via": "Abre {window} en {via} durante aproximadamente {duration} y {keep_door}.",
         "open_via_briefly": "Abre {window} en {via} solo {duration} y {keep_door}: {why}",
         "open_cooling_via": "Abre {window} en {via} y {keep_door} mientras fuera siga haciendo más fresco.",
+        "open_cooling_until": "Abre {window} mientras fuera siga haciendo más fresco, {until}.",
+        "open_cooling_via_until": "Abre {window} en {via} y {keep_door} mientras fuera siga haciendo más fresco, {until}.",
+        "cool_until_room": "hasta que la habitación baje a {target} °C",
+        "cool_until_in": "hasta que la temperatura en {rooms} baje a {target} °C",
         "why_humid": "el aire exterior es más húmedo.",
         "why_hot": "fuera hace más calor.",
         "why_dry": "la habitación ya está seca.",
@@ -566,9 +586,25 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
     many_doors = len(via_names) > 1 or (room.get("route_doors") or 1) > 1
     keep_door = text["keep_doors" if many_doors else "keep_door"]
     if minutes is None:
-        # Cooling has no fixed time: it lasts while it is cooler outside.
-        how = text["open_cooling_via" if via else "open_cooling"].format(
-            via=via, keep_door=keep_door, window=window
+        # Cooling has no fixed time: it lasts while it is cooler outside, and
+        # no longer than until the room is cool. The message says both ends,
+        # as the card does while the window is open, so it is complete
+        # without the message that follows when the room is cool.
+        target = room.get("cool_to")
+        if target is None:
+            how = text["open_cooling_via" if via else "open_cooling"].format(
+                via=via, keep_door=keep_door, window=window
+            )
+            return title, f"{why} {how}{also}"
+        # At a shared window the rooms that cool down are named: the message
+        # can come from a room that asks for another reason.
+        cooling = [str(item) for item in room.get("cool_rooms") or []] or [name]
+        until = text["cool_until_in" if via or cooling != [name] else "cool_until_room"].format(
+            rooms=_names(cooling, text),
+            target=_number(target, 0 if float(target).is_integer() else 1, text),
+        )
+        how = text["open_cooling_via_until" if via else "open_cooling_until"].format(
+            via=via, keep_door=keep_door, window=window, until=until
         )
         return title, f"{why} {how}{also}"
     duration = (

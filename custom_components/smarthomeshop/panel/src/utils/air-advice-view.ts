@@ -1014,6 +1014,13 @@ export const airStanding = (advice: AirAdvice | null, admin = true): AirPhrase |
     // An estimate that moves is what a room without a CO2 sensor has too:
     // only a sensor that is linked and quiet is named.
     if (!advice.co2_sensor_silent || advice.airing) return null;
+    // The reason above this line already says that the CO2 is estimated
+    // (airReason): the line then only names the sensor.
+    if (advice.reason === 'co2' && airReason(advice)) {
+      return [admin
+        ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings. Check them in Home Assistant.'
+        : 'The SmartHomeShop sensors of this room are not reporting CO2 readings. An administrator can check them.'];
+    }
     return [admin
       ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. Check them in Home Assistant.'
       : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. An administrator can check them.'];
@@ -1027,12 +1034,12 @@ export const airStanding = (advice: AirAdvice | null, admin = true): AirPhrase |
   if (advice.co2_sensor_silent) {
     // Aired, or estimated on from that reading while the room was in use.
     return [admin
-      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. Check them in Home Assistant.'
-      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. An administrator can check them.'];
+      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate stays where it is. Check them in Home Assistant.'
+      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate stays where it is. An administrator can check them.'];
   }
   return [admin
-    ? 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. Check the SmartHomeShop sensors of this room in Home Assistant.'
-    : 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. An administrator can check its sensors.'];
+    ? 'Whether this room is in use is not known now, so its CO2 estimate stays where it is. Check the SmartHomeShop sensors of this room in Home Assistant.'
+    : 'Whether this room is in use is not known now, so its CO2 estimate stays where it is. An administrator can check its sensors.'];
 };
 
 /** Why the room asks for fresh air, or why airing has to wait. */
