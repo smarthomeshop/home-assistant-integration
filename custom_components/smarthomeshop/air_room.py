@@ -388,6 +388,10 @@ def step_room(
         )
         if measured is None and used is not None
     ]
+    # A presence sensor that misses a few readings is no different: what it
+    # last said stands for those minutes. After that nobody knows whether the
+    # room is in use, and that is not an empty room.
+    occupied = _hold_presence(state, occupied, now)
 
     volume = volume or DEFAULT_ROOM_VOLUME_M3
     opening = opening or DEFAULT_OPENING
@@ -474,6 +478,7 @@ def step_room(
     seen_at = _parse(seen.get("at"))
     held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
     co2_held = False
+    co2_standing = False
     if co2 is not None:
         state["estimated_co2"] = None
         state["co2_seen"] = {"value": co2, "at": now.isoformat()}
@@ -494,32 +499,40 @@ def step_room(
         provisional = session is not None and session.get("source") == "detected"
         if provisional and not _is_number(session.get("closed_co2")):
             session["closed_co2"] = round(estimate, 1)
+        # Nobody knows whether the room is in use: that is not an empty room.
+        # What the closed room does meanwhile cannot be worked out, so its
+        # estimate stands where it was and a room that asked for air goes on
+        # asking. An open window still lowers it: that is the airing,
+        # whoever is in the room.
+        people = None if occupied is None else (1.0 if occupied else 0.0)
+        aired = session is not None and bool(session.get("time_constant"))
         if step > 0:
-            if provisional:
+            if provisional and people is not None:
                 session["closed_co2"] = round(
                     co2_after_presence(
                         float(session["closed_co2"]),
-                        1.0 if occupied else 0.0,
+                        people,
                         volume,
                         step,
                         CLOSED_AIR_CHANGES_PER_HOUR,
                     ),
                     1,
                 )
-            if session is not None and session.get("time_constant"):
+            if aired:
                 estimate = OUTDOOR_CO2_PPM + (estimate - OUTDOOR_CO2_PPM) * math.exp(
                     -step / session["time_constant"]
                 )
-            else:
+            elif people is not None:
                 estimate = co2_after_presence(
                     estimate,
-                    1.0 if occupied else 0.0,
+                    people,
                     volume,
                     step,
                     CLOSED_AIR_CHANGES_PER_HOUR,
                 )
         state["estimated_co2"] = round(estimate, 1)
         effective_co2 = estimate
+        co2_standing = people is None and not aired
 
     conditions = Conditions(
         temperature=temperature,
@@ -920,12 +933,15 @@ def step_room(
                     second=0, microsecond=0
                 )
 
-    # A temperature alone says nothing about the air itself: with nothing
-    # else measured, the room has advice only while it asks to cool down or
-    # to keep the windows closed, or while it is being aired.
-    cooling_only = set(advice.scores) == {"cooling"}
+    # A temperature alone says nothing about the air itself, and neither does
+    # an estimate that stands still because nobody knows whether the room is
+    # in use: with nothing else measured, the room has advice only while it
+    # asks for something or while it is being aired. It never says the air is
+    # fine on those alone.
+    unmeasured = {"cooling", "co2"} if co2_standing else {"cooling"}
+    nothing_measured = set(advice.scores) <= unmeasured
     available = bool(advice.scores) and not (
-        cooling_only and advice.state in ("ok", "unknown") and airing is None
+        nothing_measured and advice.state in ("ok", "unknown") and airing is None
     )
     result = advice.as_dict()
     result.update(
@@ -939,6 +955,9 @@ def step_room(
             "co2_estimated": conditions.co2_estimated,
             # The last reading, standing in for a few missed ones.
             "co2_held": co2_held,
+            # An estimate that stands still: whether the room is in use is
+            # not known.
+            "co2_standing": co2_standing,
             "occupied": occupied,
             "window_open": window_open,
             "heating": heating,
@@ -1259,6 +1278,22 @@ def _hold_reading(
         at = _parse(seen.get("at"))
         if at is not None and 0 <= (now - at).total_seconds() <= CO2_HOLD_MINUTES * 60:
             return float(seen["value"])
+    return None
+
+
+def _hold_presence(
+    state: dict[str, Any], occupied: bool | None, now: datetime
+) -> bool | None:
+    """Return whether the room is in use, or for a few minutes what was last known."""
+    held = state["held"]
+    if isinstance(occupied, bool):
+        held["presence"] = {"value": occupied, "at": now.isoformat()}
+        return occupied
+    seen = held.get("presence")
+    if isinstance(seen, dict) and isinstance(seen.get("value"), bool):
+        at = _parse(seen.get("at"))
+        if at is not None and 0 <= (now - at).total_seconds() <= CO2_HOLD_MINUTES * 60:
+            return seen["value"]
     return None
 
 

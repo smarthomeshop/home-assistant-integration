@@ -154,10 +154,15 @@ def test_cooling_has_no_fixed_time():
     _title, text = build_message(
         "recommend", _room(reason="cooling", minutes=None, outdoor_temperature=17.6), "en"
     )
+    # In tenths, as the card gives it.
     assert text == (
-        "It is cooler outside (18 °C). "
+        "It is cooler outside (17.6 °C). "
         "Open a window for as long as it stays cooler outside."
     )
+    _title, dutch = build_message(
+        "recommend", _room(reason="cooling", minutes=None, outdoor_temperature=19.5), "nl"
+    )
+    assert dutch.startswith("Buiten is het koeler (19,5 °C). ")
     _title, text = build_message(
         "recommend",
         _room(reason="cooling", minutes=None, outdoor_temperature=17.6, route_windows=2),

@@ -2139,6 +2139,104 @@ def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():
     assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1, "limited_by": None, "brief": None}
 
 
+def _landing(landing=("airing", None, 28.0), study=("close_window", "heat"), bedroom=29.0):
+    """A landing without a window, aired through a bedroom and a study, at 27 degrees outside."""
+    started = "2026-07-10T15:00:00+00:00"
+    data = {
+        "bedroom": {
+            "room_id": "bedroom", "room_name": "Bedroom", "has_window": True, "via": [],
+            "state": "airing", "close_reason": None,
+            "temperature": bedroom, "outdoor_temperature": 27.0,
+            "airing": {"started": started, "remaining_minutes": None},
+        },
+        "study": {
+            "room_id": "study", "room_name": "Study", "has_window": True, "via": [],
+            "state": study[0], "close_reason": study[1],
+            "temperature": 26.0, "outdoor_temperature": 27.0,
+            "airing": {"started": started, "remaining_minutes": 0} if study[0] != "ok" else None,
+        },
+        "landing": {
+            "room_id": "landing", "room_name": "Landing", "has_window": False,
+            "via": ["bedroom", "study"], "state": landing[0], "close_reason": landing[1],
+            "temperature": landing[2], "outdoor_temperature": 27.0,
+            "airing": {"started": started, "remaining_minutes": None},
+        },
+    }
+    return data, {"bedroom": {}, "study": {}, "landing": {}}
+
+
+def _said(data):
+    return {
+        room_id: (room["state"], room["close_reason"], room.get("close_from"))
+        for room_id, room in data.items()
+    }
+
+
+def test_the_heat_of_one_room_leaves_the_window_open_that_still_cools_another():
+    # The study is cooler than it is outside and closes for the heat. The
+    # bedroom, linked to it through the landing, is still cooling down.
+    data, runtime = _landing()
+    air_runtime._share_windows(data, runtime)
+    assert _said(data) == {
+        # Closing its window keeps no heat out of the study.
+        "bedroom": ("airing", None, None),
+        "study": ("close_window", "heat", None),
+        # Still aired through the bedroom's window.
+        "landing": ("airing", None, None),
+    }
+    assert "group_close_reason" not in runtime["bedroom"]
+    kept = {room_id: dict(data[room_id]) for room_id in ("bedroom", "landing")}
+    # The study's window is shut: nothing changes for the other two.
+    data, runtime = _landing(study=("ok", None))
+    air_runtime._share_windows(data, runtime)
+    assert {room_id: data[room_id] for room_id in kept} == kept
+
+    # A landing that is itself cooler than it is outside waits for the room
+    # that its window still cools, with the study's window open or shut.
+    for study in (("close_window", "heat"), ("ok", None)):
+        data, runtime = _landing(landing=("close_window", "heat", 26.2), study=study)
+        air_runtime._share_windows(data, runtime)
+        assert _said(data)["bedroom"] == ("airing", None, None)
+        assert _said(data)["landing"] == ("airing", None, None)
+        held = data["landing"]["airing"]
+        assert (held["warmer_outside"], held["still_cools"]) == (True, ["Bedroom"])
+        assert held["waiting_for"] == ["Bedroom"]
+
+
+def test_the_heat_of_one_room_still_closes_a_linked_window_that_cools_nothing():
+    # The bedroom airs for fresh air and is as warm as it is outside: heat
+    # comes in there too, so the windows close together as before.
+    data, runtime = _landing(bedroom=27.0)
+    runtime["bedroom"]["session"] = session = {}
+    air_runtime._share_windows(data, runtime)
+    closed_for = {"room_name": "Study", "cooled": None, "limited_by": None, "brief": None}
+    assert _said(data) == {
+        "bedroom": ("close_window", "heat", closed_for),
+        "study": ("close_window", "heat", None),
+        "landing": ("close_window", "heat", closed_for),
+    }
+    assert session == {"group_close_reason": "heat"}
+    # Closed for that heat, it opens again for a clearly warmer bedroom only.
+    for temperature, state in ((27.4, "close_window"), (27.6, "airing"), (27.2, "airing")):
+        data, runtime = _landing(bedroom=temperature)
+        runtime["bedroom"]["session"] = session
+        air_runtime._share_windows(data, runtime)
+        assert data["bedroom"]["state"] == state, temperature
+    assert session == {}
+    # The heat of a room behind the window itself is about that window: it
+    # closes it for a room at it that is done, however warm that room is.
+    data, runtime = _shared("aired_enough", "close_window", temperature=29.0, outdoor_temperature=26.5)
+    data["bathroom"].update({"close_reason": "heat", "temperature": 25.0, "outdoor_temperature": 26.5})
+    air_runtime._share_windows(data, runtime)
+    assert (data["bedroom"]["state"], data["bedroom"]["close_reason"]) == ("close_window", "heat")
+    assert data["bedroom"]["close_from"]["room_name"] == "Bathroom"
+    # Another limit of the study, such as a room that cooled too far in
+    # winter, closes both windows whatever the bedroom's temperature.
+    data, runtime = _landing(study=("close_window", "cooled"))
+    air_runtime._share_windows(data, runtime)
+    assert [state for state, _reason, _from in _said(data).values()] == ["close_window"] * 3
+
+
 def test_mark_as_aired_asks_the_window_right_now(monkeypatch):
     coordinator = _coordinator(
         monkeypatch,

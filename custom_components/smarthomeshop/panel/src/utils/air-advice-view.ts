@@ -106,6 +106,8 @@ export interface AirAdvice {
   co2_estimated: boolean;
   /** The CO2 sensor is quiet for a moment: this is its last reading. */
   co2_held?: boolean;
+  /** An estimate that stands still: whether the room is in use is not known. */
+  co2_standing?: boolean;
   outdoor_temperature: number | null;
   /** True or false from a window contact, null when none reports. */
   window_open?: boolean | null;
@@ -712,7 +714,7 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     if (airing.cool_unknown) return ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
     // Why a window stays open while it is warmer outside: it still cools
     // the room it is in. Another room behind it may wait for it as well.
-    if (airing.warmer_outside) return ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open a little longer.', { rooms: airing.still_cools?.length ? airing.still_cools : rooms }];
+    if (airing.warmer_outside) return ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open while it does.', { rooms: airing.still_cools?.length ? airing.still_cools : rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.not_cooler) return ['This room will not get any cooler now. Keep the window open a little longer for {rooms}.', { rooms }];
@@ -949,6 +951,11 @@ export const airReason = (advice: AirAdvice | null, number: AirNumber = plainNum
       if (advice.co2 == null) return null;
       // Held for a few minutes while the sensor is quiet: a reading, not a guess.
       if (advice.co2_held) return ['CO2 was {value} ppm at the last reading.', { value: advice.co2 }];
+      // Nobody knows whether the room is in use: no empty room, so the
+      // estimate does not fall and the room goes on asking.
+      if (advice.co2_estimated && advice.co2_standing) {
+        return ['CO2 was last estimated at {value} ppm. Whether the room is in use is not known now, so the estimate stays where it was.', { value: advice.co2 }];
+      }
       return advice.co2_estimated
         ? ['CO2 is estimated at {value} ppm from how long the room is in use.', { value: advice.co2 }]
         : ['CO2 is {value} ppm.', { value: advice.co2 }];

@@ -1956,7 +1956,7 @@ export class AirAdviceSection extends LitElement {
           : this._t(missing.length === 1 ? 'An administrator can untick it in the settings.' : 'An administrator can untick them in the settings.')}</span></p>` : nothing}
         ${advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`
           <div class="chips">
-            ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('CO2')} </span>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t('estimated')}</small>` : nothing}</span>` : nothing}
+            ${advice.co2 != null ? html`<span class="chip"><ha-icon class="co2" icon="mdi:molecule-co2" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('CO2')} </span>${advice.co2} ppm${advice.co2_estimated && !advice.co2_held ? html` <small>${this._t(advice.co2_standing ? 'last estimate' : 'estimated')}</small>` : nothing}</span>` : nothing}
             ${advice.temperature != null ? html`<span class="chip"><ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('Temperature')} </span>${this._number(advice.temperature, 1)} °C</span>` : nothing}
             ${advice.humidity != null ? html`<span class="chip"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon><span class="sr-only">${this._t('Humidity')} </span>${Math.round(advice.humidity)}%</span>` : nothing}
             ${mould ? html`

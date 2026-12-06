@@ -540,7 +540,7 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
             else text["mould"].format(surface=_number(surface))
         )
     elif reason == "cooling":
-        why = text["cooling"].format(outdoor=_number(room.get("outdoor_temperature")))
+        why = text["cooling"].format(outdoor=_number(room.get("outdoor_temperature"), 1, text))
     else:
         why = text["stale"]
 

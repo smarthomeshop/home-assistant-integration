@@ -310,6 +310,14 @@ The details:
       unknown, the heat closes the window for both. It then stays closed until
       the room at the window is half a degree warmer than it is outside, so a
       reading that wavers does not close and open it in turns.
+    - **Rooms linked through a hallway.** A hallway aired through two rooms
+      links their windows, but the heat one of those rooms closes for is about
+      its own window: closing the other one keeps no heat out of it. A room
+      that is still warmer than it is outside goes on cooling through its own
+      window, the hallway goes on being aired through that window, and only
+      the room that is cooler than it is outside is asked to close. A room
+      that is not warmer than it is outside lets the heat in as well and
+      closes with it.
     - **The room's temperature is gone.** When it is not reported for more
       than ten minutes, nothing can tell when the room is cool enough. A room
       that was stuffy when the window opened then waits until its CO2 is
@@ -479,7 +487,8 @@ The details:
     counts for both, naming the room it is about. A room that still cools down
     through the window is not closed for the heat of a room behind it (see **A
     room behind the window** above). A hallway aired through two rooms closes
-    both windows together.
+    both windows together, except for the heat of one room while the other
+    still cools down (see **Rooms linked through a hallway** above).
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. An airing that is
@@ -490,7 +499,14 @@ The details:
   sensor the advice estimates the stale air from how long somebody has been in
   the room. No reading can then tell when that air is fresh again, so the
   advised time ends the airing: the room says **Airing time is over**, not
-  **Aired enough**.
+  **Aired enough**. When the presence sensor stops reporting, what it last
+  said stands for ten minutes, like any missed reading. After that nobody
+  knows whether the room is in use, and that is not an empty room: the
+  estimate stands where it was, the card calls it the **last estimate**, and a
+  room that asked for fresh air goes on asking until it is aired or the sensor
+  reports again. An airing still lowers the estimate. A last estimate alone
+  never says the air is fine: a room with nothing else measured shows advice
+  only while it still asks.
 - **Missed and faulty readings.** When a sensor misses a few readings, its
   last CO2, temperature or humidity value stands for ten minutes, so a stuffy
   room does not look fresh for a moment and an airing still ends on the

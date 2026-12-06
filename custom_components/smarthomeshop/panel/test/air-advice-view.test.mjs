@@ -442,6 +442,7 @@ test('every sentence is translated in every language', () => {
     collect(airReason(advice({ reason, day_hours: 8 })));
     collect(airReason(advice({ reason, co2_estimated: true })));
     collect(airReason(advice({ reason, co2_estimated: true, co2_held: true })));
+    collect(airReason(advice({ reason, co2_estimated: true, co2_standing: true })));
     collect(airReason(advice({ reason, outdoor_temperature: null })));
   }
   for (const effect of ['dries', 'neutral', 'moistens']) {
@@ -676,7 +677,7 @@ test('an airing to cool down follows the outdoor temperature', () => {
   // Another room behind that window may wait for it too, and is not named.
   const behind = advice({ state: 'airing', temperature: 26, outdoor_temperature: 27, airing: { elapsed_minutes: 32, planned_minutes: 30, timed: true, warmer_outside: true, waiting_for: ['Bedroom', 'Study'], still_cools: ['Bedroom'] } });
   assert.deepEqual(airBadge(behind, NOW), { label: 'Airing', tone: 'active' });
-  assert.deepEqual(airHeadline(behind, through), ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open a little longer.', { rooms: ['Bedroom'] }]);
+  assert.deepEqual(airHeadline(behind, through), ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open while it does.', { rooms: ['Bedroom'] }]);
   // An integration that does not name them yet: the rooms it waits for.
   const unnamed = advice({ ...behind, airing: { ...behind.airing, still_cools: undefined } });
   assert.deepEqual(airHeadline(unnamed, through)[1], { rooms: ['Bedroom', 'Study'] });
@@ -1386,6 +1387,22 @@ test('an airing ended by the clock never claims the room is dry', () => {
 test('a CO2 reading kept while the sensor is quiet is said as the last reading', () => {
   assert.deepEqual(airReason(advice({ co2: 1240, co2_estimated: true, co2_held: true })), ['CO2 was {value} ppm at the last reading.', { value: 1240 }]);
   assert.equal(airReason(advice({ co2: 1240, co2_estimated: true }))[0], 'CO2 is estimated at {value} ppm from how long the room is in use.');
+});
+
+test('an estimate that stands still while nobody knows who is in the room says so', () => {
+  const standing = advice({ co2: 1480, co2_estimated: true, co2_standing: true });
+  const said = airReason(standing);
+  assert.deepEqual(said, ['CO2 was last estimated at {value} ppm. Whether the room is in use is not known now, so the estimate stays where it was.', { value: 1480 }]);
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    assert.ok(PANEL_TRANSLATIONS[language][said[0]].includes('{value}'), language);
+    assert.notEqual(panelText({ language }, 'last estimate'), 'last estimate');
+  }
+  // A reading of the sensor itself is never called an estimate that stands.
+  assert.equal(airReason(advice({ co2: 1480, co2_estimated: true, co2_held: true, co2_standing: true }))[0], 'CO2 was {value} ppm at the last reading.');
+  assert.equal(airReason(advice({ co2: 1480, co2_standing: true }))[0], 'CO2 is {value} ppm.');
+  // The chip under it calls the number the last estimate, not a current one.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.match(source, /advice\.co2_estimated && !advice\.co2_held \? html` <small>\$\{this\._t\(advice\.co2_standing \? 'last estimate' : 'estimated'\)\}<\/small>`/);
 });
 
 test('a pause does not hide the hint to air once it is cooler outside', () => {
