@@ -273,13 +273,31 @@ The details:
     enough. Without such a reading, nothing measured the airing, so the room
     says the planned time is over.
   - **Cooling down.** An airing to cool the room ends when the room is cool
-    enough, not on CO2, and says so. When its temperature is not reported for
-    more than ten minutes, nothing can tell when the room is cool enough. A
-    room that was stuffy when the window opened then waits until its CO2 is
-    fresh; after that, or right away, the card shows **Check the window** and
-    asks you to close it once the room feels cool enough, instead of keeping
-    the airing open without an end. Administrators also see a line to check
-    the room's SmartHomeShop sensors in Home Assistant.
+    enough, not on CO2, and says so. Until then it follows the outdoor air:
+    - **No longer cooler outside.** The open window only cools while it is
+      cooler outside. Once it is as warm outside as inside, or warmer, the
+      card and the message say **Close the window**, to keep the heat out.
+      That holds until it is half a degree cooler outside again, so a reading
+      that wavers around the room's temperature does not take the advice back
+      and give it again.
+    - **The room's temperature is gone.** When it is not reported for more
+      than ten minutes, nothing can tell when the room is cool enough. A room
+      that was stuffy when the window opened then waits until its CO2 is
+      fresh; after that, or right away, the card shows **Check the window**
+      and asks you to close it once the room feels cool enough, instead of
+      keeping the airing open without an end. Administrators also see a line
+      to check the room's SmartHomeShop sensors in Home Assistant.
+    - **The outdoor temperature is gone.** Nothing can tell then whether it
+      is still cooler outside, so the card shows **Check the window** and
+      asks you to close it once it is no longer cooler outside. When the
+      outdoor temperature comes back, the airing goes on, or the window
+      closes because it is not cooler outside any more.
+    - **No outdoor temperature at all.** A window you open on the hint **Air
+      when cooler outside** starts an airing like any other. No reading was
+      lost during it, so the room does not ask you to check the window; its
+      card has a line that says to close the window once it is no longer
+      cooler outside. An outdoor temperature that turns up during the airing
+      is used from then on.
   - **Drying.** A drying airing aims 5 points below the highest comfortable
     humidity you set, or lower when the coldest wall needs it against mould.
     A room asks to be aired from about 8 points above that comfortable
@@ -334,7 +352,10 @@ The details:
   aired through. You can also tap **Mark as aired**; while a window contact
   reports the window open right now, the tap changes nothing: that airing is
   recorded automatically once the window closes. The **Aired** button on a
-  phone then answers with a short message that says so. When an airing was
+  phone then answers with a short message that says so. After **Mark as
+  aired** or **Aired**, a room without a window contact does not look for an
+  airing in its readings for 20 minutes: the window may still be open, and
+  that is the airing you just recorded, not a second one. When an airing was
   recognised from the measurements, its card and the phone messages about it
   say so, and the room offers **Window is closed** and **I did not air** to
   correct it. A room whose window contact stopped reporting offers **Window is
@@ -346,7 +367,7 @@ The details:
   airings that window was doing for other rooms: on a room with a window,
   those of the rooms aired only through it; on a room aired through one other
   room, that room's airing and those of the other rooms aired only through it.
-  The card names them under the button, and the button ends only those it
+  The card names them above the buttons, and the button ends only those it
   named. A ticked contact that Home Assistant no longer has, or that is
   disabled there, keeps the window from counting as closed, so the room's card
   names it (a disabled one by the name it still has) and links to the settings
@@ -420,9 +441,10 @@ The details:
     rooms closes both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
-  back at 24 °C, and to keep them closed while it is not. Without an outdoor
-  temperature it shows **Air when cooler outside** as a hint: it is no request
-  to air, so it sends no message.
+  back at 24 °C, and to keep them closed while it is not. An airing that is
+  going on lasts while it is cooler outside at all, and asks to close the
+  windows once it is not. Without an outdoor temperature it shows **Air when
+  cooler outside** as a hint: it is no request to air, so it sends no message.
 - **Presence counts.** A room in use fills up faster. For a room without a CO2
   sensor the advice estimates the stale air from how long somebody has been in
   the room. No reading can then tell when that air is fresh again, so the
@@ -465,23 +487,26 @@ otherwise the value is unknown, as without a source. A weather entity with
 such a reading is not the one found automatically while another one works.
 When a chosen weather entity is removed from Home Assistant, the one found
 automatically fills in until you choose another, and the settings say which
-one. The advice also keeps an average outdoor temperature over about a day,
-for the heating season and the mould risk. Until it has a day of readings,
-that is the plain average of the readings it has, so one cold night reading
-does not count for a whole day. Through a gap in the outdoor readings it keeps
-that average for up to 12 hours; after that it counts as unknown until the
-readings come back, and then it starts again from them. Open the settings with
-the cog next to **Air advice** on the Dashboard (administrators only). A save
-is only kept once Home Assistant has written it, and until then the advice
-keeps running on the settings it had; when the write fails, the settings
-dialog says so and those settings stay. A save only changes the settings you
-changed in the dialog, so a save from another dialog or browser in the
-meantime keeps its changes; when both change the same setting, the last save
-counts. When a save is refused because of what the other one changed (the room
-you ticked to air a room through was set to **No window that opens** there,
-say), the dialog shows the settings as they are now with your own changes
-kept, says that they were changed in another window or on another device, and
-opens the room it is about.
+one. While the advice has no outdoor temperature, **Outdoor temperature is
+unknown** stands next to **Air advice** at the top of the page, or under it on
+a phone; an administrator can press it to open the settings. The advice also
+keeps an average outdoor temperature over about a day, for the heating season
+and the mould risk. Until it has a day of readings, that is the plain average
+of the readings it has, so one cold night reading does not count for a whole
+day. Through a gap in the outdoor readings it keeps that average for up to 12
+hours; after that it counts as unknown until the readings come back, and then
+it starts again from them. Open the settings with the cog next to **Air
+advice** on the Dashboard (administrators only). A save is only kept once Home
+Assistant has written it, and until then the advice keeps running on the
+settings it had; when the write fails, the settings dialog says so and those
+settings stay. A save only changes the settings you changed in the dialog, so
+a save from another dialog or browser in the meantime keeps its changes; when
+both change the same setting, the last save counts. When a save is refused
+because of what the other one changed (the room you ticked to air a room
+through was set to **No window that opens** there, say), the dialog shows the
+settings as they are now with your own changes kept, says that they were
+changed in another window or on another device, and opens the room it is
+about.
 
 ### Notifications
 
@@ -498,18 +523,20 @@ panel at the card of that room. The messages:
   is unknown, or the room asked for nothing and no CO2 reading shows fresh
   air, it says that the airing time is over instead. When the temperature of
   an airing to cool down stopped reporting, it asks you to check the window
-  and close it once the room feels cool enough. When the readings come back
-  while the window is still open and the room needs more air, such a message
-  is taken off the phones (and sent again should the readings go once more),
-  and **Aired enough** or **Cool enough** follows once the room is aired
-  enough or cool enough.
+  and close it once the room feels cool enough; when it is the outdoor
+  temperature that stopped, to close it once it is no longer cooler outside.
+  When the readings come back while the window is still open and the room
+  needs more air, such a message is taken off the phones (and sent again
+  should the readings go once more), and **Aired enough** or **Cool enough**
+  follows once the room is aired enough or cool enough.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
 - **Close the window**, when the room cools down too far, when the window
-  has been open too long in the heating season, or when it gets warmer
-  outside than inside (a short airing for fresh air on a hot day first gets
-  its minutes).
+  has been open too long in the heating season, when it gets warmer outside
+  than inside (a short airing for fresh air on a hot day first gets its
+  minutes), or when it is no longer cooler outside during an airing to cool
+  down.
 
 Who gets them, and when:
 
@@ -648,8 +675,12 @@ the temperatures inside and out and the wind, corrected by what the room
 learned during earlier airings. It says how quickly the room airs right now,
 not how long to air it.
 
-**Air advice** says what the card says. These states have a word of their
-own, with the key an automation sees:
+**Air advice** says what the card says. Its plain states, with the key an
+automation sees, are **Air is fine** (`ok`), **Air now** (`air`), **Air
+briefly** (`air_briefly`), **Wait before airing** (`wait`), **Keep windows
+closed** (`keep_closed`), **Airing** (`airing`), **Aired enough**
+(`aired_enough`), **Close the window** (`close_window`) and **Warming up after
+airing** (`warming_up`). These states have a word of their own:
 
 - **CO2 is fine** (`co2_fine`) instead of **Air is fine**: a room with CO2
   and a humidity but no temperature.
@@ -661,11 +692,12 @@ own, with the key an automation sees:
   CO2 reading showed fresh air.
 - **Cool enough** (`cool_enough`): after airing to cool down.
 - **Check the window** (`check_window`): the temperature of an airing to cool
-  down stopped reporting.
+  down stopped reporting, or the outdoor temperature it counted on.
 - **Air when cooler outside** (`air_when_cooler`): the hint to cool the room
   down later, while the outdoor temperature is unknown.
-- **Wait before airing** (`wait`): also a room without a window while a room
-  it is aired through warms up. Its `warm_up_rooms` attribute names them.
+- **Wait before airing** (`wait`): airing would not dry the room right now,
+  as the outdoor air is not drier. Also a room without a window while a room
+  it is aired through warms up; its `warm_up_rooms` attribute names them.
 - **Window needed** (`window_needed`): a room that does not ask itself while
   a request needs its window for the rooms aired through it. **Airing
   recommended** stays off there, as the room itself does not ask. A room that
@@ -712,23 +744,28 @@ left to do; resetting rooms that learned nothing yet says so.
 For your own automations the event `smarthomeshop_air_advice` fires with a
 `type` of `airing_recommended`, `airing_started`, `aired_enough`,
 `close_window` or `airing_finished`, together with the `room_id` and
-`room_name`, and the `state`, `reason` and `minutes` the room shows after the
-change, also for an airing you mark or end by hand. `minutes` is the room's
-own advised time; `shared_minutes` is the time of the one request when the
-room shares a window with other rooms, and empty otherwise. What each type
-adds:
+`room_name`, and the `state`, `reason` and `minutes` of the room after the
+change, also for an airing you mark or end by hand. The `state` of an event
+is the plain state of the advice: `ok`, `air`, `air_briefly`, `wait`,
+`keep_closed`, `airing`, `aired_enough`, `close_window`, `warming_up` or
+`unknown`. It does not use the words of their own that the **Air advice**
+sensor has, such as `time_to_close` or `airing_time_over`; `close_reason` and
+`measured` below tell those apart. `minutes` is the room's own advised time;
+`shared_minutes` is the time of the one request when the room shares a window
+with other rooms, and empty otherwise. What each type adds:
 
 - `airing_started` and `airing_finished`: the `source` (`window`, `detected`
   or `manual`).
 - `close_window`: the `close_reason` (`cooled`, `limit`, `brief`, `long`,
-  `heat` or `humid`).
+  `heat` or `humid`). `heat` is warmer outside than inside, and for an airing
+  to cool down also no longer cooler outside.
 - `aired_enough`: whether it was `measured`. It is false when the time
   decided, so nothing measured that the air is fresh: a reading, the outdoor
-  humidity or the temperature of an airing to cool down was missing, the
-  room's CO2 is only estimated from presence, or the room asked for nothing
-  and no CO2 reading showed fresh air. Should the readings come back and
-  later show the room aired enough, a second `aired_enough` follows with
-  `measured` true; each comes at most once per airing.
+  humidity, or the room or outdoor temperature of an airing to cool down was
+  missing, the room's CO2 is only estimated from presence, or the room asked
+  for nothing and no CO2 reading showed fresh air. Should the readings come
+  back and later show the room aired enough, a second `aired_enough` follows
+  with `measured` true; each comes at most once per airing.
 - `airing_finished`: how long the window was open in `aired_minutes`, whether
   the airing `counted` and whether the room `learned` from it.
   - **Mark as aired** with no airing going on: `aired_minutes` 0 and

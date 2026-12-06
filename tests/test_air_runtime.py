@@ -929,6 +929,58 @@ def test_the_real_message_follows_check_the_window_once(monkeypatch):
     assert len(titles()) == 2
 
 
+def test_check_the_window_for_a_lost_outdoor_temperature_is_taken_back(monkeypatch):
+    coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    settings = normalise_air_settings({"notify": _NOTIFY})
+    started = "2026-07-10T19:30:00+00:00"
+    blind = {"started": started, "cooling": True, "cool_unknown": True, "outdoor_unknown": True}
+    room = {
+        "room_id": "bedroom", "room_name": "Bedroom", "state": "aired_enough", "temperature": 27.0,
+        "airing": blind,
+    }
+    state: dict = {}
+    coordinator._runtime["bedroom"] = state
+    evening = datetime(2026, 7, 10, 20, 0, tzinfo=UTC)
+
+    def send():
+        return asyncio.run(coordinator._notify_airing(room, state, settings, evening))
+
+    def said():
+        return [
+            (call[2]["title"], call[2]["message"])
+            for call in coordinator.hass.calls
+            if call[2].get("title")
+        ]
+
+    # The outdoor temperature is gone and the room is still warm.
+    assert send() is True
+    assert said() == [
+        (
+            "Bedroom: check the window",
+            "The outdoor temperature is unknown. Close the window once it is no longer cooler outside.",
+        )
+    ]
+    assert send() is False
+    # It is back and still cooler outside: the check is taken off the
+    # phones and the airing goes on.
+    room.update(state="airing", airing={"started": started, "cooling": True})
+    assert send() is False
+    assert "bedroom" in coordinator._clearing
+    assert "showing" not in state["notified"]
+    # Gone once more: the check is sent again.
+    room.update(state="aired_enough", airing=blind)
+    assert send() is True
+    assert len(said()) == 2
+    # Back, and as warm outside as inside: the window closes for the heat.
+    room.update(state="close_window", close_reason="heat", airing={"started": started, "cooling": True})
+    assert send() is True
+    assert said()[-1] == (
+        "Bedroom: close the window",
+        "It is no longer cooler outside than inside. Close the window to keep the heat out.",
+    )
+
+
 def test_the_measured_message_follows_airing_time_is_over(monkeypatch):
     coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
@@ -1581,7 +1633,7 @@ def test_a_limit_in_one_room_closes_the_shared_window_for_all():
     assert data["bathroom"]["state"] == "close_window"
     assert data["bathroom"]["close_reason"] == "limit"
     # The message names the room the limit is about.
-    assert data["bathroom"]["close_from"] == {"room_name": "Bedroom", "cooled": None, "limited_by": None, "brief": None}
+    assert data["bathroom"]["close_from"] == {"room_name": "Bedroom", "cooled": None, "limited_by": None, "brief": None, "cooling": False}
     assert "close_from" not in data["bedroom"]
     # It warms up afterwards as if it had closed by itself.
     assert runtime["bathroom"]["session"]["group_close_reason"] == "limit"
@@ -1600,7 +1652,7 @@ def test_a_time_kept_short_for_the_window_room_closes_for_that_room():
     assert (data["bedroom"]["state"], data["bedroom"]["close_reason"]) == ("close_window", "limit")
     # The bedroom closes for itself: no other room named.
     assert "close_from" not in data["bedroom"]
-    assert data["bathroom"]["close_from"] == {"room_name": "Bedroom", "cooled": None, "limited_by": None, "brief": None}
+    assert data["bathroom"]["close_from"] == {"room_name": "Bedroom", "cooled": None, "limited_by": None, "brief": None, "cooling": False}
 
 
 def test_the_most_pressing_reason_closes_a_shared_window():
@@ -1611,7 +1663,7 @@ def test_the_most_pressing_reason_closes_a_shared_window():
     # Cooled weighs more than open for long: both rooms say the room cooled,
     # and the bedroom names the bathroom that did.
     assert data["bedroom"]["close_reason"] == "cooled"
-    assert data["bedroom"]["close_from"] == {"room_name": "Bathroom", "cooled": 2.04, "limited_by": None, "brief": None}
+    assert data["bedroom"]["close_from"] == {"room_name": "Bathroom", "cooled": 2.04, "limited_by": None, "brief": None, "cooling": False}
     assert data["bathroom"]["close_reason"] == "cooled"
     assert "close_from" not in data["bathroom"]
 
@@ -2002,7 +2054,7 @@ def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():
     # The hallway closes both windows, so the study cannot say keep going.
     assert data["hallway"]["state"] == "close_window"
     assert data["study"]["state"] == "close_window"
-    assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1, "limited_by": None, "brief": None}
+    assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1, "limited_by": None, "brief": None, "cooling": False}
 
 
 def test_mark_as_aired_asks_the_window_right_now(monkeypatch):
@@ -3180,6 +3232,121 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     # airing of the bedroom cuts it off.
     assert set(coordinator._plans) == {"bedroom", "bathroom"}
     assert all(plan["minutes"] is None and plan["cooling"] for plan in coordinator._plans.values())
+
+
+def test_a_shared_window_closes_once_it_is_no_longer_cooler_outside(monkeypatch):
+    """The bathroom cools through the bedroom window; the bedroom airs for its CO2."""
+    clock = [datetime(2026, 7, 10, 20, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={
+            "notify": _NOTIFY,
+            "heating": {"mode": "off"},
+            "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}},
+        },
+        snapshots={
+            "bathroom": _snapshot(temperature=28.0, co2=700.0, occupied=True),
+            "bedroom": _snapshot(co2=1500.0, occupied=True),
+        },
+        states=[State("binary_sensor.window", "off")],
+        services=["mobile_app_phone"],
+    )
+    coordinator.hass.states.set(_weather(temperature=20.0, humidity=60))
+    _update(coordinator)
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    data = _update(coordinator)
+    assert data["bathroom"]["airing"]["cooling"] is True
+    assert data["bedroom"]["airing"]["cooling"] is False
+    coordinator.hass.calls.clear()
+    # A little cooler outside than in the bathroom: its airing goes on.
+    clock[0] += timedelta(minutes=2)
+    coordinator.hass.states.set(_weather(temperature=27.8, humidity=60))
+    data = _update(coordinator)
+    assert data["bathroom"]["state"] == "airing"
+    assert coordinator.hass.calls == []
+    # As warm outside as in the bathroom: the window cools it no more, and
+    # that closes it for the bedroom too, which says why.
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(_weather(temperature=28.0, humidity=60))
+    data = _update(coordinator)
+    for room_id in ("bathroom", "bedroom"):
+        assert (data[room_id]["state"], data[room_id]["close_reason"]) == ("close_window", "heat")
+    assert data["bedroom"]["close_from"]["room_name"] == "Bathroom"
+    assert data["bedroom"]["close_from"]["cooling"] is True
+    said = [(call[2]["title"], call[2]["message"]) for call in coordinator.hass.calls if call[2].get("title")]
+    assert said == [
+        (
+            "Bedroom: close the window",
+            "It is no longer cooler outside than inside. Close the window to keep the heat out.",
+        )
+    ]
+    # A reading that wavers just under the bathroom's temperature changes
+    # nothing and sends nothing.
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(_weather(temperature=27.7, humidity=60))
+    data = _update(coordinator)
+    assert data["bathroom"]["state"] == "close_window"
+    assert data["bedroom"]["state"] == "close_window"
+    assert len([call for call in coordinator.hass.calls if call[2].get("title")]) == 1
+
+
+def test_a_shared_window_is_checked_when_the_outdoor_temperature_goes(monkeypatch):
+    """Both rooms cool through the bedroom window, and the weather stops reporting."""
+    clock = [datetime(2026, 7, 10, 20, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={
+            "notify": _NOTIFY,
+            "heating": {"mode": "off"},
+            "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}},
+        },
+        snapshots={
+            "bathroom": _snapshot(temperature=28.0, co2=700.0),
+            "bedroom": _snapshot(temperature=27.5, co2=700.0),
+        },
+        states=[State("binary_sensor.window", "off")],
+        services=["mobile_app_phone"],
+    )
+    coordinator.hass.states.set(_weather(temperature=20.0, humidity=60))
+    _update(coordinator)
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    data = _update(coordinator)
+    assert data["bathroom"]["airing"]["cooling"] is True
+    assert data["bedroom"]["airing"]["cooling"] is True
+    coordinator.hass.calls.clear()
+    # The weather stops reporting: nothing tells whether it is still cooler
+    # outside. The room with the window speaks for it, once.
+    clock[0] += timedelta(minutes=3)
+    coordinator.hass.states.set(State("weather.home", "unavailable"))
+    data = _update(coordinator)
+    for room_id in ("bathroom", "bedroom"):
+        assert data[room_id]["state"] == "aired_enough"
+        assert data[room_id]["airing"]["cool_unknown"] is True
+        assert data[room_id]["airing"]["outdoor_unknown"] is True
+    said = [(call[2]["title"], call[2]["message"]) for call in coordinator.hass.calls if call[2].get("title")]
+    assert said == [
+        (
+            "Bedroom: check the window",
+            "The outdoor temperature is unknown. Close the window once it is no longer cooler outside.",
+        )
+    ]
+    # It reports again and it is still cooler outside: the airing goes on
+    # and the check is taken off the phones.
+    clock[0] += timedelta(minutes=2)
+    coordinator.hass.states.set(_weather(temperature=21.0, humidity=60))
+    data = _update(coordinator)
+    for room_id in ("bathroom", "bedroom"):
+        assert data[room_id]["state"] == "airing"
+        assert data[room_id]["airing"]["cool_unknown"] is False
+    assert "showing" not in coordinator._runtime["bedroom"]["notified"]
 
 
 def test_a_room_behind_a_window_waits_while_that_room_warms_up(monkeypatch):

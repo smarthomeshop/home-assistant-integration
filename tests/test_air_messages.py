@@ -271,6 +271,37 @@ def test_closing_the_window_says_what_happened():
     assert heat.startswith("It is warmer outside than inside now.")
 
 
+def test_a_cooling_airing_closes_as_it_is_no_longer_cooler_outside():
+    # Aired to cool down: it closes once it is as warm outside as inside,
+    # which is not yet warmer, so the message does not call it warmer.
+    room = _room(close_reason="heat", airing={"elapsed_minutes": 40, "cooling": True})
+    assert build_message("close", room, "en") == (
+        "Bedroom: close the window",
+        "It is no longer cooler outside than inside. Close the window to keep the heat out.",
+    )
+    said = {language: build_message("close", room, language)[1] for language in ("nl", "de", "fr", "es")}
+    assert said == {
+        "nl": "Buiten is het niet meer koeler dan binnen. Doe het raam dicht om de warmte buiten te houden.",
+        "de": "Draußen ist es nicht mehr kühler als drinnen. Schließen Sie das Fenster, damit die Hitze draußen bleibt.",
+        "fr": "Il fait maintenant au moins aussi chaud dehors que dedans. Fermez la fenêtre pour garder la chaleur dehors.",
+        "es": "Fuera ya no hace más fresco que dentro. Cierra la ventana para que no entre el calor.",
+    }
+    # A shared window that closes for a room that was cooling says the same.
+    shared = _room(
+        close_reason="heat",
+        airing={"elapsed_minutes": 12},
+        close_from={"room_name": "Bathroom", "cooling": True},
+    )
+    assert build_message("close", shared, "en")[1].startswith("It is no longer cooler outside")
+    # Closed for a room that aired for fresh air in the heat: warmer outside.
+    other = _room(
+        close_reason="heat",
+        airing={"elapsed_minutes": 12, "cooling": True},
+        close_from={"room_name": "Bathroom", "cooling": False},
+    )
+    assert build_message("close", other, "en")[1].startswith("It is warmer outside than inside now.")
+
+
 def test_missing_values_never_break_a_message():
     title, text = build_message("close", {"close_reason": "cooled"}, "de")
     assert title == "Room: das Fenster schließen"
@@ -367,6 +398,32 @@ def test_aired_enough_after_cooling_says_the_room_is_cool():
     )
     assert title == "Bedroom: controleer het raam"
     assert "koel genoeg voelt" in message
+    # The outdoor temperature it counted on went quiet: the room's own
+    # temperature is known, so the message is about the outdoor air.
+    blind = _room(airing={"cooling": True, "cool_unknown": True, "outdoor_unknown": True})
+    assert build_message("enough", blind, "en") == (
+        "Bedroom: check the window",
+        "The outdoor temperature is unknown. Close the window once it is no longer cooler outside.",
+    )
+    said = {language: build_message("enough", blind, language) for language in ("nl", "de", "fr", "es")}
+    assert said == {
+        "nl": (
+            "Bedroom: controleer het raam",
+            "De buitentemperatuur is onbekend. Doe het raam dicht zodra het buiten niet meer koeler is.",
+        ),
+        "de": (
+            "Bedroom: das Fenster prüfen",
+            "Die Außentemperatur ist unbekannt. Schließen Sie das Fenster, sobald es draußen nicht mehr kühler ist.",
+        ),
+        "fr": (
+            "Bedroom : vérifiez la fenêtre",
+            "La température extérieure est inconnue. Fermez la fenêtre dès qu'il fait aussi chaud dehors que dedans.",
+        ),
+        "es": (
+            "Bedroom: revisa la ventana",
+            "Se desconoce la temperatura exterior. Cierra la ventana cuando fuera ya no haga más fresco que dentro.",
+        ),
+    }
     # An airing for fresh air on a warm day is not called cool.
     title, _message = build_message("enough", _room(airing_reason="cooling", airing={}), "en")
     assert title == "Bedroom: aired enough"

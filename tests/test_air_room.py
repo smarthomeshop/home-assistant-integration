@@ -6,6 +6,7 @@ import math
 import pytest
 
 from custom_components.smarthomeshop.air_advice import AirSettings
+from custom_components.smarthomeshop.air_entities import AIR_SENSORS
 from custom_components.smarthomeshop.air_geometry import Opening
 from custom_components.smarthomeshop.air_room import (
     _plan_at,
@@ -63,6 +64,12 @@ class Room:
 
     def kinds(self):
         return [event["type"] for event in self.events]
+
+
+def _advice_value(advice):
+    """What the Air advice sensor shows for this advice."""
+    sensor = next(sensor for sensor in AIR_SENSORS if sensor.key == "air_advice")
+    return sensor.value(advice)
 
 
 def test_a_fresh_room_needs_nothing():
@@ -368,6 +375,31 @@ def test_marking_a_room_as_aired():
     assert room.result["airings_today"] == 1
     assert room.result["presence_minutes"] == 0
     assert room.result["last_aired"] is not None
+
+
+def test_marked_as_aired_with_the_window_still_open_is_not_counted_twice():
+    # No window contact. The window opens and somebody says "Aired" right
+    # away, before the readings show the airing.
+    room = Room(co2=1400.0, window_open=None, occupied=True)
+    for _ in range(4):
+        room.step()
+    room.step(co2=1300.0)
+    room.state = mark_aired(room.state, room.now, room.now.date().isoformat())
+    room.samples.clear()
+    assert room.state["airings_today"] == 1
+    # The CO2 goes on falling while the window is open: that is the airing
+    # just marked, not a new one to recognise and count.
+    kinds = []
+    for minute in range(1, 19):
+        kinds += room.step(co2=420 + (1300 - 420) * math.exp(-(minute - 0.5) / 4))
+    assert "airing_started" not in kinds
+    assert room.result["airing"] is None
+    assert room.result["airings_today"] == 1
+    assert room.state["detect_after"] is not None
+    # Twenty minutes after the mark the room is watched again.
+    for _ in range(3):
+        room.step(co2=421.0)
+    assert room.state["detect_after"] is None
 
 
 def test_a_room_through_its_neighbour_airs_slower():
@@ -785,6 +817,112 @@ def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
     # Closing it ends the airing as usual.
     room.step(1, window_open=False)
     assert room.result["airing"] is None
+
+
+def test_a_cooling_airing_closes_when_it_is_no_longer_cooler_outside():
+    evening = {"temperature": 20.0, "mean_temperature": 21.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=28.0, co2=600.0, outdoor=evening)
+    room.step()
+    room.step(window_open=True)
+    assert room.state["session"]["cooling"] is True
+    room.step(10, temperature=27.0)
+    assert room.result["state"] == "airing"
+    # Still a little cooler outside: the window goes on cooling.
+    room.step(10, outdoor={**evening, "temperature": 26.8})
+    assert room.result["state"] == "airing"
+    # The day warms up: as warm outside as inside, the window cools no more.
+    kinds = room.step(10, outdoor={**evening, "temperature": 27.0})
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
+    assert room.result["airing"]["cooling"] is True
+    assert kinds == ["close_window"]
+    assert room.events[-1] == {"type": "close_window", "close_reason": "heat"}
+    assert _advice_value(room.result) == "close_window"
+    # A reading that wavers around the room's temperature keeps it closing,
+    # and says nothing new.
+    assert room.step(5, outdoor={**evening, "temperature": 26.7}) == []
+    assert room.result["state"] == "close_window"
+    # Clearly cooler again: the airing goes on.
+    assert room.step(5, outdoor={**evening, "temperature": 26.0}) == []
+    assert room.result["state"] == "airing"
+    assert room.result["close_reason"] is None
+
+
+def test_a_cooling_airing_that_loses_the_outdoor_temperature_asks_to_check_the_window():
+    evening = {"temperature": 20.0, "mean_temperature": 21.0, "humidity": 60.0, "wind_speed": 1.0}
+    unknown = {**evening, "temperature": None}
+    room = Room(temperature=28.0, co2=600.0, outdoor=evening)
+    room.step()
+    room.step(window_open=True)
+    room.step(10, temperature=27.0)
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["outdoor_unknown"] is False
+    # The weather stops reporting: nothing tells whether it is still cooler
+    # outside, and the room is not cool. Said once, as a guess.
+    kinds = room.step(5, outdoor=unknown)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["cool_unknown"] is True
+    assert room.result["airing"]["outdoor_unknown"] is True
+    assert room.result["temperature"] == 27.0
+    assert kinds == ["aired_enough"]
+    assert room.events[-1] == {"type": "aired_enough", "measured": False}
+    # The Air advice sensor says to check the window, as the card does.
+    assert _advice_value(room.result) == "check_window"
+    assert room.step(1) == []
+    # It is back and still cooler outside: the airing goes on.
+    assert room.step(5, outdoor=evening) == []
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["cool_unknown"] is False
+    assert room.result["airing"]["outdoor_unknown"] is False
+    # Gone once more: the same guess, not said again on the bus.
+    assert room.step(5, outdoor=unknown) == []
+    assert room.result["state"] == "aired_enough"
+    room.step(5, outdoor=evening)
+    # Cool as measured: the measured end follows, once.
+    kinds = room.step(10, temperature=23.8)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["cool_unknown"] is False
+    assert kinds == ["aired_enough"]
+    assert room.events[-1] == {"type": "aired_enough", "measured": True}
+
+
+def test_a_cooling_airing_whose_outdoor_temperature_comes_back_warmer_closes():
+    evening = {"temperature": 20.0, "mean_temperature": 21.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=28.0, co2=600.0, outdoor=evening)
+    room.step()
+    room.step(window_open=True)
+    room.step(10, temperature=27.0)
+    room.step(5, outdoor={**evening, "temperature": None})
+    assert room.result["airing"]["cool_unknown"] is True
+    kinds = room.step(5, outdoor={**evening, "temperature": 29.0})
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
+    assert room.result["airing"]["cool_unknown"] is False
+    assert kinds == ["close_window"]
+
+
+def test_a_window_opened_on_the_hint_to_cool_down_is_not_told_to_check():
+    # No outdoor temperature at all: the hint says to air once it is cooler
+    # outside, and a window opened on it is an airing like any other.
+    nothing = {"temperature": None, "mean_temperature": None, "humidity": None, "wind_speed": None}
+    room = Room(temperature=28.0, co2=600.0, outdoor=nothing)
+    room.step()
+    assert room.result["state"] == "air"
+    assert room.result["recommended"] is False
+    room.step(window_open=True)
+    assert room.state["session"]["cooling"] is True
+    room.step(10, temperature=27.5)
+    assert room.result["state"] == "airing"
+    assert room.result["airing"]["cool_unknown"] is False
+    # The card can still say when to close it.
+    assert room.result["airing"]["outdoor_unknown"] is True
+    assert "aired_enough" not in room.kinds()
+    # An outdoor temperature that turns up is counted on from then on.
+    cooler = {**nothing, "temperature": 20.0}
+    room.step(5, outdoor=cooler)
+    assert room.result["airing"]["outdoor_unknown"] is False
+    kinds = room.step(5, outdoor=nothing)
+    assert room.result["state"] == "aired_enough"
+    assert room.result["airing"]["cool_unknown"] is True
+    assert kinds == ["aired_enough"]
 
 
 def test_after_a_cut_short_airing_the_room_warms_up_first():

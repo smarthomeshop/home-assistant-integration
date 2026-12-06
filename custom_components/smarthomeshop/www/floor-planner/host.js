@@ -2634,6 +2634,7 @@ var tinyOf = {
   heldCool: "keepIt",
   heldHumid: "keepIt",
   heldCheck: "keepIt",
+  keepFor: "keepIt",
   checkVia: "closeCool",
   checkViaMany: "closeCool",
   closeVia: "timeToClose",
@@ -2690,13 +2691,15 @@ function roomNote(advice, plan, text, now, list2) {
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
-        const held = airing.cool_unknown ? "heldCheck" : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
+        const check = airing.outdoor_unknown ? "keepFor" : "heldCheck";
+        const held = airing.cool_unknown ? check : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: list2(airing.waiting_for) });
       }
       if (airing?.extended) return note("more", "active");
       return airing?.planned_minutes ? note("airing", "active", { elapsed, planned: airing.planned_minutes }) : note("airingOpen", "active", { elapsed });
     }
     case "aired_enough":
+      if (airing?.cool_unknown && airing.outdoor_unknown) return closeNote(many ? "checkMany" : "check", "checkIn", "warn");
       if (airing?.cool_unknown) return closeNote(many ? "checkOwnMany" : "checkOwn", "checkVia", "warn");
       if (airing?.unmeasured || airing?.timed) return closeNote(many ? "timeUpOwnMany" : "timeUpOwn", "timeUpVia", "info");
       if (airing?.cooling) return closeNote(many ? "coolOwnMany" : "coolOwn", "coolVia", "good");

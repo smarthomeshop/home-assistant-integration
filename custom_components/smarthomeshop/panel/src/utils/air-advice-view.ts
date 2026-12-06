@@ -32,6 +32,12 @@ export interface AirAiring {
    * stopped, or changed during the airing (see sensors_changed).
    */
   cool_unknown?: boolean;
+  /**
+   * Aired to cool the room, and the outdoor temperature is unknown: nothing
+   * tells whether it is still cooler outside. With cool_unknown, the airing
+   * counted on it and the window is to check.
+   */
+  outdoor_unknown?: boolean;
   /** Readings whose sensors changed during this airing: not compared with its start. */
   sensors_changed?: string[];
   /** Advised briefly, and why: the planned time ends it. */
@@ -104,6 +110,8 @@ export interface AirAdvice {
     cooled: number | null;
     limited_by?: string | null;
     brief?: 'humid' | 'hot' | 'dry' | null;
+    /** That room was aired to cool down. */
+    cooling?: boolean;
   } | null;
   /** Why the airing going on was started: cooling ends on the temperature. */
   airing_reason?: string | null;
@@ -607,6 +615,10 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['The temperature is unknown now. Close the window once the room feels cool enough.', 'The temperature is unknown now. Close the window in {rooms} once this room feels cool enough.'],
     many: ['The temperature is unknown now. Close the windows once the room feels cool enough.', 'The temperature is unknown now. Close the windows in {rooms} once this room feels cool enough.'],
   },
+  outdoor_unknown: {
+    one: ['The outdoor temperature is unknown. Close the window once it is no longer cooler outside.', 'The outdoor temperature is unknown. Close the window in {rooms} once it is no longer cooler outside.'],
+    many: ['The outdoor temperature is unknown. Close the windows once it is no longer cooler outside.', 'The outdoor temperature is unknown. Close the windows in {rooms} once it is no longer cooler outside.'],
+  },
   cooled: {
     one: ['The room has cooled down. Close the window to keep the warmth in.', 'The room has cooled down. Close the window in {rooms} to keep the warmth in.'],
     many: ['The room has cooled down. Close the windows to keep the warmth in.', 'The room has cooled down. Close the windows in {rooms} to keep the warmth in.'],
@@ -618,6 +630,10 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
   heat: {
     one: ['It is warmer outside than inside now. Close the window to keep the heat out.', 'It is warmer outside than inside now. Close the window in {rooms} to keep the heat out.'],
     many: ['It is warmer outside than inside now. Close the windows to keep the heat out.', 'It is warmer outside than inside now. Close the windows in {rooms} to keep the heat out.'],
+  },
+  not_cooler: {
+    one: ['It is no longer cooler outside than inside. Close the window to keep the heat out.', 'It is no longer cooler outside than inside. Close the window in {rooms} to keep the heat out.'],
+    many: ['It is no longer cooler outside than inside. Close the windows to keep the heat out.', 'It is no longer cooler outside than inside. Close the windows in {rooms} to keep the heat out.'],
   },
   limit: {
     one: ['Close the window now so the room stays warm. Air again a little later.', 'Close the window in {rooms} now so the room stays warm. Air again a little later.'],
@@ -666,6 +682,9 @@ const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   const limitedBy = other ? advice.close_from?.limited_by : advice.airing?.limited_by;
   if (reason === 'limit' && limitedBy === 'maximum') return { key: 'maximum', other: '' };
   if (other && (reason === 'cooled' || reason === 'limit')) return { key: `${reason}_from`, other };
+  // An airing to cool down closes once it is no longer cooler outside, which
+  // is not yet warmer. A shared window says it for the room it closes for.
+  if (reason === 'heat' && (other ? advice.close_from?.cooling : advice.airing?.cooling)) return { key: 'not_cooler', other: '' };
   return { key: reason, other: '' };
 };
 
@@ -677,6 +696,7 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
     const rooms = airing.waiting_for;
     // Only what is known about this room: by the clock, as dry as it gets,
     // cool, or fresh.
+    if (airing.cool_unknown && airing.outdoor_unknown) return ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cool_unknown) return ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
@@ -830,7 +850,8 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     case 'airing':
       return advice.airing ? airingHeadline(advice.airing) : ['The window is open.'];
     case 'aired_enough':
-      if (advice.airing?.cool_unknown) return closing('cool_unknown', windows, via);
+      // The room's own temperature is known: it is the outdoor one that went.
+      if (advice.airing?.cool_unknown) return closing(advice.airing.outdoor_unknown ? 'outdoor_unknown' : 'cool_unknown', windows, via);
       if (advice.airing?.unmeasured || advice.airing?.timed) return closing('unmeasured', windows, via);
       return closing(advice.airing?.cooling ? 'cool' : 'enough', windows, via);
     case 'warming_up': {
@@ -860,6 +881,18 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
     default:
       return ['No measurements from this room right now.'];
   }
+};
+
+/**
+ * Under the headline of an airing to cool down that never had an outdoor
+ * temperature: when to close the window, as nothing else will say it. One
+ * that had it and lost it asks to check the window instead (airHeadline).
+ */
+export const airCoolBlind = (advice: AirAdvice | null, route: AirRoute | null): AirPhrase | null => {
+  const airing = advice?.airing;
+  if (!advice || advice.state !== 'airing' || !airing?.outdoor_unknown || airing.cool_unknown || airing.waiting_for?.length) return null;
+  const via = route && !route.has_window && route.via_names.length ? route.via_names : [];
+  return closing('outdoor_unknown', (route?.route_windows ?? 1) > 1 ? 'many' : 'one', via);
 };
 
 export type AirNumber = (value: number, digits: number) => string;

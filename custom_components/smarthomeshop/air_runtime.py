@@ -2264,6 +2264,9 @@ def _share_windows(
                     # What kept that room's time short, and why it was brief.
                     "limited_by": (data[source].get("airing") or {}).get("limited_by"),
                     "brief": (data[source].get("airing") or {}).get("brief"),
+                    # Aired to cool down: closed once it is no longer cooler
+                    # outside, which is not yet warmer.
+                    "cooling": bool((data[source].get("airing") or {}).get("cooling")),
                 }
             if origin != room_id:
                 session = (runtime.get(room_id) or {}).get("session")

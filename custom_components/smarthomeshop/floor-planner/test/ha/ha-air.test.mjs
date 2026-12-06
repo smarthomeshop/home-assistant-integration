@@ -190,6 +190,45 @@ test('cooling whose temperature went quiet asks to check the window', () => {
     assert.equal(tiny.tiny, 'Close when cool');
 });
 
+test('cooling whose outdoor temperature went only says to check the window', () => {
+    // The room's own temperature is known, so no note calls it unknown.
+    const blind = { elapsed_minutes: 40, cooling: true, cool_unknown: true, outdoor_unknown: true };
+    const rooms = {
+        own: advice({ state: 'aired_enough', airing: blind }),
+        many: advice({ state: 'aired_enough', airing: blind }),
+        hall: advice({ state: 'aired_enough', airing: blind }),
+        held: advice({ state: 'airing', airing: { ...blind, waiting_for: ['Bathroom'] } }),
+        // Never had one: an airing like any other, the card says when to close.
+        never: advice({ state: 'airing', airing: { elapsed_minutes: 12, cooling: true, outdoor_unknown: true } }),
+    };
+    const plans = {
+        own: { has_window: true, via_names: [], route_windows: 1 },
+        many: { has_window: true, via_names: [], route_windows: 2 },
+        hall: { has_window: false, via_names: ['Kitchen'], route_windows: 2 },
+        held: { has_window: true, via_names: [], route_windows: 1 },
+        never: { has_window: true, via_names: [], route_windows: 1 },
+    };
+    assert.deepEqual(airRoomNotes(planned(rooms, plans), 'en', NOW), {
+        own: { text: 'Check the window', tone: 'warn' },
+        many: { text: 'Check the windows', tone: 'warn' },
+        hall: { text: 'Check the windows in Kitchen', tone: 'warn' },
+        held: { text: 'Keep open for Bathroom', tone: 'active' },
+        never: { text: 'Airing, 12 min', tone: 'active' },
+    });
+    assert.deepEqual(airRoomNotes(planned(rooms, plans), 'de', NOW), {
+        own: { text: 'Fenster prüfen', tone: 'warn' },
+        many: { text: 'Fenster prüfen', tone: 'warn' },
+        hall: { text: 'Fenster in Kitchen prüfen', tone: 'warn' },
+        held: { text: 'Für Bathroom offen lassen', tone: 'active' },
+        never: { text: 'Wird gelüftet, 12 Min.', tone: 'active' },
+    });
+    // The smallest form of a held room is the action alone, and a room
+    // without a window is never told to close when cool.
+    const small = roomNotesWithShort(planned(rooms, plans), 'en', NOW);
+    assert.equal(small.held.tiny, 'Keep it open');
+    assert.equal(small.hall.tiny, undefined);
+});
+
 test('a shared window stays open for the room that still needs it', () => {
     const notes = airRoomNotes(overview({
         bedroom: advice({ state: 'airing', airing: { elapsed_minutes: 6, planned_minutes: 4, waiting_for: ['Bathroom'] } }),

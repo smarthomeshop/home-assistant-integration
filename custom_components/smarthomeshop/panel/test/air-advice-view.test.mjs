@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   airBadge,
+  airCoolBlind,
   airDiagnosis,
   airGone,
   airEffect,
@@ -384,6 +385,10 @@ test('every sentence is translated in every language', () => {
         collect(airHeadline(advice({ state, close_reason, close_from: { room_name: 'Hall', cooled: 1 } }), route));
       }
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true } }), route));
+      collect(airHeadline(advice({ state, close_reason: 'heat', airing: { elapsed_minutes: 7, cooling: true } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, cool_unknown: true, outdoor_unknown: true } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, cool_unknown: true, outdoor_unknown: true, waiting_for: ['Hall'] } }), route));
+      collect(airCoolBlind(advice({ state, airing: { elapsed_minutes: 7, cooling: true, outdoor_unknown: true } }), route) ?? undefined);
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, waiting_for: ['Hall'] } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, humid: true, waiting_for: ['Hall'] } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, unmeasured: true, waiting_for: ['Hall'] } }), route));
@@ -628,6 +633,78 @@ test('cooling whose temperature went quiet asks to check the window', () => {
   // Held for another room: what is known here is that nothing is known.
   const held = advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, cool_unknown: true, waiting_for: ['Bathroom'] } });
   assert.deepEqual(airHeadline(held, window), ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
+});
+
+test('an airing to cool down follows the outdoor temperature', () => {
+  const cooling = { elapsed_minutes: 40, cooling: true };
+  const through = { has_window: false, via_names: ['Hall'], route_windows: 2, route_doors: 1 };
+  // As warm outside as inside is not yet warmer, so the card does not say warmer.
+  const closed = advice({ state: 'close_window', close_reason: 'heat', airing: cooling });
+  assert.deepEqual(airBadge(closed, NOW), { label: 'Close the window', tone: 'urgent' });
+  assert.deepEqual(airHeadline(closed, window), ['It is no longer cooler outside than inside. Close the window to keep the heat out.']);
+  assert.deepEqual(airHeadline(closed, through), ['It is no longer cooler outside than inside. Close the windows in {rooms} to keep the heat out.', { rooms: ['Hall'] }]);
+  // An airing for fresh air in the heat keeps its own sentence.
+  const fresh = advice({ state: 'close_window', close_reason: 'heat', airing: { elapsed_minutes: 9 } });
+  assert.deepEqual(airHeadline(fresh, window), ['It is warmer outside than inside now. Close the window to keep the heat out.']);
+  // A shared window says it for the room it closes for.
+  const shared = advice({ state: 'close_window', close_reason: 'heat', airing: { elapsed_minutes: 9 }, close_from: { room_name: 'Bathroom', cooled: null, cooling: true } });
+  assert.equal(airHeadline(shared, window)[0], 'It is no longer cooler outside than inside. Close the window to keep the heat out.');
+  const other = advice({ state: 'close_window', close_reason: 'heat', airing: cooling, close_from: { room_name: 'Bathroom', cooled: null, cooling: false } });
+  assert.equal(airHeadline(other, window)[0], 'It is warmer outside than inside now. Close the window to keep the heat out.');
+
+  // The outdoor temperature it counted on went: the window is to check, and
+  // the sentence is about the outdoor air, as the room's own is still known.
+  const blind = advice({ state: 'aired_enough', temperature: 27, airing: { ...cooling, cool_unknown: true, outdoor_unknown: true } });
+  assert.deepEqual(airBadge(blind, NOW), { label: 'Check the window', tone: 'warn' });
+  assert.deepEqual(airHeadline(blind, window), ['The outdoor temperature is unknown. Close the window once it is no longer cooler outside.']);
+  assert.deepEqual(airHeadline(blind, through), ['The outdoor temperature is unknown. Close the windows in {rooms} once it is no longer cooler outside.', { rooms: ['Hall'] }]);
+  assert.equal(airCoolBlind(blind, window), null);
+  // Held open for another room: nothing is said about the temperature here.
+  const held = advice({ state: 'airing', temperature: 27, airing: { ...cooling, cool_unknown: true, outdoor_unknown: true, waiting_for: ['Bathroom'] } });
+  assert.deepEqual(airHeadline(held, window), ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
+  assert.equal(airCoolBlind(held, window), null);
+
+  // It never had one: an airing like any other, with a line under it that
+  // says when to close, as nothing else will.
+  const never = advice({ state: 'airing', temperature: 27, airing: { elapsed_minutes: 12, cooling: true, outdoor_unknown: true } });
+  assert.deepEqual(airBadge(never, NOW), { label: 'Airing', tone: 'active' });
+  assert.deepEqual(airHeadline(never, window), ['Window open for {elapsed} minutes.', { elapsed: 12 }]);
+  assert.deepEqual(airCoolBlind(never, window), ['The outdoor temperature is unknown. Close the window once it is no longer cooler outside.']);
+  assert.deepEqual(airCoolBlind(never, { ...window, route_windows: 2 }), ['The outdoor temperature is unknown. Close the windows once it is no longer cooler outside.']);
+  assert.deepEqual(airCoolBlind(never, { has_window: false, via_names: ['Hall'], route_windows: 1 }), ['The outdoor temperature is unknown. Close the window in {rooms} once it is no longer cooler outside.', { rooms: ['Hall'] }]);
+  // No such line for any other airing, or once the airing is over.
+  assert.equal(airCoolBlind(advice({ state: 'airing', airing: { elapsed_minutes: 12, cooling: true } }), window), null);
+  assert.equal(airCoolBlind(advice({ state: 'close_window', close_reason: 'heat', airing: { ...cooling, outdoor_unknown: true } }), window), null);
+  assert.equal(airCoolBlind(null, window), null);
+  // Nor where the headline already says what to do: the window is to check,
+  // or it stays open for another room.
+  assert.equal(airCoolBlind(advice({ state: 'airing', temperature: 27, airing: { elapsed_minutes: 12, cooling: true, outdoor_unknown: true, cool_unknown: true } }), window), null);
+  assert.equal(airCoolBlind(advice({ state: 'airing', temperature: 27, airing: { elapsed_minutes: 12, cooling: true, outdoor_unknown: true, waiting_for: ['Bathroom'] } }), window), null);
+
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('const coolBlind = airCoolBlind(advice, room.plan);'));
+  assert.ok(source.includes('${coolBlind ? html`<p class="hint" data-cool-blind><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${this._p(coolBlind)}</span></p>` : nothing}'));
+  // The line about the room's own sensors is not for an outdoor temperature.
+  assert.ok(source.includes('${admin && airing?.cool_unknown && !airing.outdoor_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon>'));
+  // The header says what is missing, also when a weather source is there
+  // but gives no temperature the advice can use.
+  assert.ok(source.includes("const label = this._t('Outdoor temperature is unknown');"));
+  assert.ok(source.includes("title=${this._t('Check the weather source and the outdoor temperature sensor in the settings, so the advice knows the outdoor air.')}"));
+  assert.ok(!source.includes('No outdoor weather found'));
+  // On a phone the sentence gets the line under the title, so it is not cut.
+  assert.ok(source.includes('.section-header:has(.outdoor.missing) .outdoor { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; }'));
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const text of [
+      'Outdoor temperature is unknown',
+      'Check the weather source and the outdoor temperature sensor in the settings, so the advice knows the outdoor air.',
+      'The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.',
+    ]) {
+      assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
+    }
+    assert.equal(PANEL_TRANSLATIONS[language]['No outdoor weather found'], undefined);
+  }
+  assert.equal(panelText({ language: 'nl' }, 'It is no longer cooler outside than inside. Close the window to keep the heat out.'), 'Buiten is het niet meer koeler dan binnen. Doe het raam dicht om de warmte buiten te houden.');
+  assert.equal(panelText({ language: 'de' }, 'The outdoor temperature is unknown. Close the window once it is no longer cooler outside.'), 'Die Außentemperatur ist unbekannt. Schließen Sie das Fenster, sobald es draußen nicht mehr kühler ist.');
 });
 
 test('a room keeps a shared window open for the room that still needs it', () => {
@@ -901,7 +978,7 @@ test('ticked rooms, contacts and phones that are gone stay listed to untick', ()
   assert.ok(source.includes('const phonesCapped = options.notify_services.length + gonePhones.length > AIR_MAX_PHONES;'));
   assert.ok(source.includes('const viaCapped = candidates.length + goneVia.length > AIR_MAX_VIA_ROOMS;'));
   assert.ok(source.includes('const contactsCapped = contacts.length + goneContacts.length > AIR_MAX_CONTACTS;'));
-  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, blocked) : nothing}</small>'));
+  assert.ok(source.includes('<span id=${id} role="status">${this._limitText(max, full)}</span></small>'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of ['No longer available', 'Removed room', 'Chosen contacts', 'Its humidity is not judged without a temperature. An administrator can check its sensors.']) {
       assert.ok(PANEL_TRANSLATIONS[language][text], `${language}: ${text}`);
@@ -1114,8 +1191,10 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("@click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>"));
   assert.ok(source.includes('<p class="status warn failed-phones" tabindex="-1">'));
   assert.ok(source.includes('advice?.missing_contact_names?.[entity]'));
-  // The warning colour and "untick one" only when a box cannot be ticked.
-  assert.ok(source.includes('const blocked = capped && full;'));
+  // The warning colour and "untick one" only when a box cannot be ticked:
+  // in a list longer than what can be ticked, once it is full.
+  assert.ok(source.includes('if (!capped) return html`<small class="limit" id=${id} role="status"></small>`;'));
+  assert.ok(source.includes('<small class="limit${full ? \' full\' : \'\'}">'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of [
       'No need to air for its CO2 right now.',
@@ -1423,17 +1502,34 @@ test('the limit of a list is said above its boxes', () => {
   assert.match(source, /\$\{this\._limitLine\(`air-contacts-\$\{id\}-limit`, AIR_MAX_CONTACTS, contactsCapped, contactsFull\)\}\n\s+<div class="checks" role="group" aria-label=\$\{this\._t\('Chosen contacts'\)\}/);
   // Each group has the line once, and it stays a live region that is always there.
   assert.equal(source.split('this._limitLine(').length - 1, 3);
-  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, blocked) : nothing}</small>'));
+  // Only for a list longer than what can be ticked: a list that can be
+  // ticked whole gets no line when its last box is ticked.
+  assert.ok(source.includes('if (!capped) return html`<small class="limit" id=${id} role="status"></small>`;'));
+  // The boxes under it keep their place when the group fills up: the longer
+  // text is in the line from the start, unseen, and sets its height.
+  assert.ok(source.includes('<span class="limit-room" aria-hidden="true">${this._limitText(max, true)}</span><span id=${id} role="status">${this._limitText(max, full)}</span>'));
+  assert.ok(source.includes('.limit > span { grid-area: 1 / 1; }'));
+  assert.ok(source.includes('.limit-room { visibility: hidden; }'));
+  // The group points at what the line says, and only when it says something.
+  assert.ok(source.includes("phonesCapped ? 'air-phones-limit' : ''"));
+  assert.ok(source.includes("${viaCapped ? ` air-via-${id}-limit` : ''}"));
+  assert.ok(source.includes('aria-describedby=${contactsCapped ? `air-contacts-${id}-limit` : nothing}'));
+  assert.ok(!source.includes('Capped || '));
 });
 
 test('the line of a room turned off leads an administrator to its settings', () => {
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
   // Only for an administrator, and only while the room is still there.
-  assert.ok(source.includes("${gone && admin && overview.rooms.some(room => room.room_id === gone.id) ? html` <button class=\"link\" type=\"button\" data-gone-settings @click=${() => this._openSettings(gone.id)}>${this._t('Open the room settings')}</button>` : nothing}"));
-  // The live region is there before the sentence is, and holds the sentence
+  assert.ok(source.includes('const goneKnown = Boolean(gone && overview.rooms.some(room => room.room_id === gone.id));'));
+  assert.ok(source.includes("${gone && admin && goneKnown ? html` <button class=\"link\" type=\"button\" data-gone-settings @click=${() => this._openSettings(gone.id)}>${this._t('Open the room settings')}</button>` : nothing}"));
+  // The live region is there before the sentence is, and holds the text
   // only: the link comes after it, so it is not read out as part of the news.
-  assert.ok(source.includes("<span><span role=\"status\">${gone ? this._t('Air advice was turned off for {room}.', { room: gone.name }) : nothing}</span>${gone && admin"));
+  // Someone who is not an administrator is told who can turn it on again.
+  assert.ok(source.includes("<span><span role=\"status\">${gone ? `${this._t('Air advice was turned off for {room}.', { room: gone.name })}${!admin && goneKnown ? ` ${this._t('Ask an administrator to turn it on.')}` : ''}` : nothing}</span>${gone && admin"));
   assert.ok(source.includes("<div class=${gone ? 'status info' : 'gone-slot'} tabindex=${gone ? '-1' : nothing} ?data-air-gone=${Boolean(gone)}>"));
+  // The focus ring of the link stays clear of the full stop before it.
+  assert.ok(source.includes('.status[data-air-gone] .link { font-size: inherit; }'));
+  assert.ok(source.includes('.status[data-air-gone] .link:focus-visible { outline-offset: 0; }'));
 });
 
 test('Show all rooms hands the keyboard to a box that takes it', () => {

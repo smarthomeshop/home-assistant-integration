@@ -74,6 +74,9 @@ ROUTINE_FRACTION = 0.78
 DRY_AIR_HUMIDITY = 35.0
 # Outdoor air has to be this much cooler before it cools a warm room.
 COOLING_MARGIN = 2.0
+# An airing to cool down that was told to close, as it is no longer cooler
+# outside, stays that way until the outdoor air is this much cooler again.
+COOLER_HOLD_DEGREES = 0.5
 
 STATES = (
     "ok",
@@ -696,6 +699,8 @@ def airing_progress(
     cooling: bool = False,
     brief: str | None = None,
     co2_measured: bool = False,
+    closing: str | None = None,
+    outdoor_seen: bool = False,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -718,7 +723,15 @@ def airing_progress(
 
     An airing to cool the room (`cooling`) has no planned time and is done
     once the room is back at the temperature where cooling starts; fresh air
-    reached on the way does not end it.
+    reached on the way does not end it. The open window only cools while it
+    is cooler outside. Once it is not, the window closes for the heat
+    ("heat"), also when it is only as warm outside as inside; `closing` is
+    the reason this airing was already told to close for, and holds that
+    until the outdoor air is clearly cooler again. Without an outdoor
+    temperature nothing tells whether the window still helps
+    (`outdoor_unknown`). When this airing had one before (`outdoor_seen`),
+    it counted on it, and the window is for the user to check
+    (`cool_unknown`).
 
     An airing advised briefly (`brief`: "humid", "hot" or "dry", why it was
     kept short) ends at its planned time, also when the air is not fresh yet:
@@ -815,9 +828,23 @@ def airing_progress(
     # any more (past the minutes a missed reading is held): nothing can tell
     # when the room is cool enough, so the advice says to check the window.
     cool_unknown = cooling and now.temperature is None and planned_minutes is None
+    # Aired to cool down, the room is not cool yet, and the outdoor
+    # temperature is not reported: the open window only helps while it is
+    # cooler outside, and nothing tells whether it still is.
+    outdoor_unknown = (
+        cooling
+        and planned_minutes is None
+        and now.temperature is not None
+        and now.temperature > settings.cooling_from
+        and now.outdoor_temperature is None
+    )
+    # This airing had an outdoor temperature and counted on it: without it
+    # the advice says to check the window. An airing that never had one goes
+    # on as it started, on the hint to air once it is cooler outside.
+    outdoor_lost = outdoor_unknown and outdoor_seen
     if cooling:
         if now.temperature is not None:
-            checks.append((now.temperature <= settings.cooling_from, None))
+            checks.append((now.temperature <= settings.cooling_from or outdoor_lost, None))
             sensed = True
         else:
             unmeasured = True
@@ -863,6 +890,20 @@ def airing_progress(
         # advised briefly in the heat for fresh air gets its planned minutes
         # first; only past them does the heat close it.
         close_reason = "heat"
+    elif (
+        cooling
+        and now.temperature is not None
+        and now.outdoor_temperature is not None
+        and now.temperature > settings.cooling_from
+        and now.outdoor_temperature
+        >= now.temperature - (COOLER_HOLD_DEGREES if closing == "heat" else 0.0)
+    ):
+        # Aired to cool down, and it is no longer cooler outside: the open
+        # window does not cool the room any more, also when it is only as
+        # warm outside as inside. Once said, it holds until the outdoor air
+        # is clearly cooler again, so a reading that wavers around the
+        # room's temperature does not take the advice back and say it again.
+        close_reason = "heat"
     if close_reason is None and brief and extended:
         # Advised briefly, as the open window also makes something worse:
         # the planned time ends it, as the message said.
@@ -897,8 +938,11 @@ def airing_progress(
         # also when the one reading it counted on stopped reporting.
         "open_ended": planned_minutes is None
         and (not checks or (unmeasured and len(checks) == 1)),
-        # Cooling, and its temperature is not reported any more: check the window.
-        "cool_unknown": cool_unknown and not close_reason,
+        # Cooling, and its temperature is not reported any more, or the
+        # outdoor temperature it counted on: check the window.
+        "cool_unknown": (cool_unknown or outdoor_lost) and not close_reason,
+        # Cooling, and the outdoor temperature is not reported.
+        "outdoor_unknown": outdoor_unknown and not close_reason,
         # A reading of the room itself judges the airing, not only the clock.
         "judged": sensed,
     }

@@ -695,6 +695,101 @@ def test_a_cooling_airing_ends_on_the_temperature_not_on_co2():
     assert progress["cool_unknown"] is True
 
 
+def test_a_cooling_airing_closes_once_it_is_no_longer_cooler_outside():
+    settings = AirSettings()
+    start = Conditions(temperature=28, co2=600, outdoor_temperature=20)
+
+    def judge(indoor, outdoor, closing=None):
+        return airing_progress(
+            30,
+            None,
+            start,
+            Conditions(temperature=indoor, co2=500, outdoor_temperature=outdoor),
+            settings,
+            5.0,
+            cooling=True,
+            closing=closing,
+            outdoor_seen=True,
+        )
+
+    # Still cooler outside, if only a little: the window goes on cooling.
+    assert judge(27.0, 26.8)["state"] == "airing"
+    # As warm outside as inside: the open window cools no more.
+    equal = judge(27.0, 27.0)
+    assert (equal["state"], equal["close_reason"]) == ("close_window", "heat")
+    assert equal["cool_unknown"] is False
+    # Warmer outside closes it, as before.
+    assert judge(27.0, 28.5)["close_reason"] == "heat"
+    # Once said, it holds until the outdoor air is clearly cooler again.
+    assert judge(27.0, 26.8, closing="heat")["close_reason"] == "heat"
+    assert judge(27.0, 26.5, closing="heat")["close_reason"] == "heat"
+    assert judge(27.0, 26.4, closing="heat")["state"] == "airing"
+    # Only what it closed for is held.
+    assert judge(27.0, 26.8, closing="long")["state"] == "airing"
+    # A room that is cool enough is done, not closed for the heat.
+    cool = judge(24.0, 24.0)
+    assert (cool["state"], cool["close_reason"]) == ("aired_enough", None)
+    # An airing for fresh air is not closed by outdoor air that is as warm.
+    fresh = airing_progress(
+        3,
+        10,
+        start,
+        Conditions(temperature=27.0, co2=900, outdoor_temperature=27.0),
+        settings,
+        5.0,
+        targets={"co2": 650},
+        closing="heat",
+    )
+    assert fresh["state"] == "airing"
+
+
+def test_a_cooling_airing_that_loses_the_outdoor_temperature_asks_to_check_the_window():
+    settings = AirSettings()
+    start = Conditions(temperature=28, co2=600, outdoor_temperature=20)
+    blind = Conditions(temperature=27, co2=500)
+
+    def judge(now, begin=start, seen=True, **more):
+        return airing_progress(
+            30, None, begin, now, settings, 5.0, cooling=True, outdoor_seen=seen, **more
+        )
+
+    # The airing counted on the outdoor temperature, and it is gone: nothing
+    # tells whether it is still cooler outside, and the room is not cool.
+    lost = judge(blind)
+    assert lost["state"] == "aired_enough"
+    assert lost["cool_unknown"] is True
+    assert lost["outdoor_unknown"] is True
+    assert lost["unmeasured"] is False
+    # It never had one: the airing goes on as it started, and says so.
+    never = judge(blind, begin=Conditions(temperature=28, co2=600), seen=False)
+    assert never["state"] == "airing"
+    assert never["cool_unknown"] is False
+    assert never["outdoor_unknown"] is True
+    # Back, and cooler: the airing goes on.
+    back = judge(Conditions(temperature=27, co2=500, outdoor_temperature=21))
+    assert (back["state"], back["cool_unknown"], back["outdoor_unknown"]) == (
+        "airing",
+        False,
+        False,
+    )
+    # Back, and not cooler: closed for the heat, not left to check.
+    warm = judge(Conditions(temperature=27, co2=500, outdoor_temperature=27.5))
+    assert (warm["state"], warm["close_reason"]) == ("close_window", "heat")
+    assert (warm["cool_unknown"], warm["outdoor_unknown"]) == (False, False)
+    # A room that is cool is done as measured, whatever the outdoor air.
+    cool = judge(Conditions(temperature=23.9, co2=500))
+    assert (cool["state"], cool["cool_unknown"], cool["outdoor_unknown"]) == (
+        "aired_enough",
+        False,
+        False,
+    )
+    # Only an airing to cool down counts on it.
+    fresh = airing_progress(
+        5, 10, start, Conditions(temperature=27, co2=900), settings, 5.0, targets={"co2": 650}
+    )
+    assert (fresh["state"], fresh["outdoor_unknown"]) == ("airing", False)
+
+
 def test_the_next_airing_with_unknown_outdoor_humidity_is_careful():
     # Mild and possibly rainy: drying is not counted on, so no "now" for humidity.
     conditions = Conditions(temperature=21, humidity=75, outdoor_temperature=16)

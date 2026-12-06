@@ -199,6 +199,10 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     state["session"] = None
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
+    # The window may still be open, or was closed just now: the readings go
+    # on falling or settle for a while, and that is this airing, not a new
+    # one to recognise and count.
+    state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
     # recommended_since stays: if the sensors still ask for air, that is the
     # same request and no new `airing_recommended` event.
     state["snoozed_until"] = None
@@ -726,6 +730,10 @@ def step_room(
             # Measured during this airing: should the sensor go quiet later,
             # the planned time decides without calling the air fresh.
             session["co2_measured"] = True
+        if outdoor_temperature is not None:
+            # This airing has had an outdoor temperature: an airing to cool
+            # down counts on it from here on.
+            session["outdoor_seen"] = True
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -746,6 +754,10 @@ def step_room(
             cooling=bool(session.get("cooling")),
             brief=session.get("brief"),
             co2_measured=bool(session.get("co2_measured")),
+            # What it said at the last step: closing for the heat holds.
+            closing=session.get("close_reason"),
+            outdoor_seen=bool(session.get("outdoor_seen"))
+            or (session.get("outdoor") or {}).get("temperature") is not None,
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
@@ -767,9 +779,10 @@ def step_room(
             and shown_state == "aired_enough"
         )
         if shown_state == "aired_enough":
-            # Done by the time alone (a reading, the outdoor humidity or the
-            # temperature of an airing to cool down is missing) is a guess:
-            # the measured end may follow it once, not the other way round.
+            # Done by the time alone (a reading, the outdoor humidity, or the
+            # room or outdoor temperature of an airing to cool down is
+            # missing) is a guess: the measured end may follow it once, not
+            # the other way round.
             guess = bool(progress["unmeasured"] or timed or progress["cool_unknown"])
             sent = "guess_sent" if guess else "enough_sent"
             if not session.get("enough_sent") and not session.get(sent):
@@ -799,8 +812,11 @@ def step_room(
             "unmeasured": progress["unmeasured"],
             "timed": timed,
             "open_ended": progress["open_ended"],
-            # Cooling, and the temperature is not reported any more.
+            # Cooling, and the temperature is not reported any more, or the
+            # outdoor temperature this airing counted on.
             "cool_unknown": progress["cool_unknown"],
+            # Cooling, and the outdoor temperature is not reported.
+            "outdoor_unknown": progress["outdoor_unknown"],
             # Readings whose sensors changed during this airing: they are
             # not compared with its start.
             "sensors_changed": sorted(session.get("mixed") or []),

@@ -178,7 +178,7 @@ const shortOf = {
 const tinyOf = {
     openFor: 'openWindow', openForMany: 'openWindows',
     via: 'airOpen', viaOpen: 'airOpen', laterVia: 'airLater',
-    held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt', heldCheck: 'keepIt',
+    held: 'keepIt', heldTime: 'keepIt', heldCool: 'keepIt', heldHumid: 'keepIt', heldCheck: 'keepIt', keepFor: 'keepIt',
     checkVia: 'closeCool', checkViaMany: 'closeCool',
     closeVia: 'timeToClose', enoughVia: 'timeToClose', timeToCloseVia: 'timeToClose', timeUpVia: 'timeToClose', coolVia: 'timeToClose', humidVia: 'timeToClose',
     closeViaMany: 'timeToClose', enoughViaMany: 'timeToClose', timeToCloseViaMany: 'timeToClose', timeUpViaMany: 'timeToClose', coolViaMany: 'timeToClose', humidViaMany: 'timeToClose',
@@ -249,7 +249,10 @@ function roomNote(advice, plan, text, now, list) {
             // Only what is known about this room: by the clock, as dry as it
             // gets, cool, or fresh.
             if (airing?.waiting_for?.length) {
-                const held = airing.cool_unknown ? 'heldCheck' : airing.unmeasured || airing.timed ? 'heldTime' : airing.humid ? 'heldHumid' : airing.cooling ? 'heldCool' : 'held';
+                // The outdoor temperature went, not the room's own: nothing
+                // to say about this room, only that the window stays open.
+                const check = airing.outdoor_unknown ? 'keepFor' : 'heldCheck';
+                const held = airing.cool_unknown ? check : airing.unmeasured || airing.timed ? 'heldTime' : airing.humid ? 'heldHumid' : airing.cooling ? 'heldCool' : 'held';
                 return note(held, 'active', { rooms: list(airing.waiting_for) });
             }
             if (airing?.extended) return note('more', 'active');
@@ -262,6 +265,9 @@ function roomNote(advice, plan, text, now, list) {
             // went quiet, or the outdoor humidity is unknown.
             // With a window of its own, the note says to close it as well.
             // Cooling without a temperature: nothing says it is cool, check it.
+            // When it is the outdoor temperature that went, the room's own
+            // is known: the note only says to check, as the card's badge.
+            if (airing?.cool_unknown && airing.outdoor_unknown) return closeNote(many ? 'checkMany' : 'check', 'checkIn', 'warn');
             if (airing?.cool_unknown) return closeNote(many ? 'checkOwnMany' : 'checkOwn', 'checkVia', 'warn');
             if (airing?.unmeasured || airing?.timed) return closeNote(many ? 'timeUpOwnMany' : 'timeUpOwn', 'timeUpVia', 'info');
             // Aired to cool down: the room is cool, which says more than fresh.
