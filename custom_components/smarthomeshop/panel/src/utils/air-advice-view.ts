@@ -25,6 +25,8 @@ export interface AirAiring {
   waiting_for?: string[];
   /** Held open for another room after drying as far as the outdoor air allows. */
   humid?: boolean;
+  /** Held open for another room while it is as warm outside as in this room. */
+  not_cooler?: boolean;
   /** Aired to cool the room: it ends on the temperature, not on fresh air. */
   cooling?: boolean;
   /**
@@ -103,15 +105,13 @@ export interface AirAdvice {
   /** The names Home Assistant still knows for them (a disabled one keeps it). */
   missing_contact_names?: Record<string, string>;
   airing: AirAiring | null;
-  close_reason: 'cooled' | 'long' | 'heat' | 'limit' | 'brief' | 'humid' | null;
+  close_reason: 'cooled' | 'long' | 'heat' | 'not_cooler' | 'limit' | 'brief' | 'humid' | null;
   /** A shared window closes for the sake of this other room. */
   close_from?: {
     room_name: string;
     cooled: number | null;
     limited_by?: string | null;
     brief?: 'humid' | 'hot' | 'dry' | null;
-    /** That room was aired to cool down. */
-    cooling?: boolean;
   } | null;
   /** Why the airing going on was started: cooling ends on the temperature. */
   airing_reason?: string | null;
@@ -616,8 +616,8 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     many: ['The temperature is unknown now. Close the windows once the room feels cool enough.', 'The temperature is unknown now. Close the windows in {rooms} once this room feels cool enough.'],
   },
   outdoor_unknown: {
-    one: ['The outdoor temperature is unknown. Close the window once it is no longer cooler outside.', 'The outdoor temperature is unknown. Close the window in {rooms} once it is no longer cooler outside.'],
-    many: ['The outdoor temperature is unknown. Close the windows once it is no longer cooler outside.', 'The outdoor temperature is unknown. Close the windows in {rooms} once it is no longer cooler outside.'],
+    one: ['The outdoor temperature is unknown. Close the window once the air coming in no longer feels cooler.', 'The outdoor temperature is unknown. Close the window in {rooms} once the air coming in no longer feels cooler.'],
+    many: ['The outdoor temperature is unknown. Close the windows once the air coming in no longer feels cooler.', 'The outdoor temperature is unknown. Close the windows in {rooms} once the air coming in no longer feels cooler.'],
   },
   cooled: {
     one: ['The room has cooled down. Close the window to keep the warmth in.', 'The room has cooled down. Close the window in {rooms} to keep the warmth in.'],
@@ -682,9 +682,6 @@ const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   const limitedBy = other ? advice.close_from?.limited_by : advice.airing?.limited_by;
   if (reason === 'limit' && limitedBy === 'maximum') return { key: 'maximum', other: '' };
   if (other && (reason === 'cooled' || reason === 'limit')) return { key: `${reason}_from`, other };
-  // An airing to cool down closes once it is no longer cooler outside, which
-  // is not yet warmer. A shared window says it for the room it closes for.
-  if (reason === 'heat' && (other ? advice.close_from?.cooling : advice.airing?.cooling)) return { key: 'not_cooler', other: '' };
   return { key: reason, other: '' };
 };
 
@@ -694,12 +691,13 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
   const planned = airing.planned_minutes;
   if (airing.waiting_for?.length) {
     const rooms = airing.waiting_for;
-    // Only what is known about this room: by the clock, as dry as it gets,
-    // cool, or fresh.
+    // Only what is known about this room: by the clock, as dry or as cool
+    // as it gets, cool, or fresh.
     if (airing.cool_unknown && airing.outdoor_unknown) return ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cool_unknown) return ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
+    if (airing.not_cooler) return ['This room will not get any cooler now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cooling) return ['This room is cool enough. Keep the window open a little longer for {rooms}.', { rooms }];
     return ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms }];
   }
@@ -716,6 +714,15 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
     return remaining === 1
       ? ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about 1 more minute.', { elapsed }]
       : ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about {remaining} more minutes.', { elapsed, remaining }];
+  }
+  // Aired to cool down: no time and no share of the air tells when it is
+  // done, the temperature of the room does. Without an outdoor temperature
+  // the line under it says when to close instead.
+  if (airing.cooling && !airing.outdoor_unknown) {
+    if (elapsed < 1) return ['The window was just opened. Keep it open until the room is cool enough.'];
+    return elapsed === 1
+      ? ['Window open for 1 minute. Keep it open until the room is cool enough.']
+      : ['Window open for {elapsed} minutes. Keep it open until the room is cool enough.', { elapsed }];
   }
   if (elapsed < 1) {
     if (!planned) return ['The window was just opened.'];
@@ -1204,9 +1211,16 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
   return percent >= 95 ? ['Nearly all of the air is replaced.'] : ['About {percent}% of the air is replaced.', { percent }];
 };
 
-/** Share of the air that an airing has replaced, as a whole percentage. */
+/**
+ * Share of the air that an airing has replaced, as a whole percentage.
+ * None for an airing to cool down: the temperature of the room ends it, so
+ * a bar of replaced air would read as nearly done. It is shown again when
+ * that temperature stopped reporting and the CO2 decides instead.
+ */
 export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
-  const replaced = advice?.airing?.replaced;
+  const airing = advice?.airing;
+  const replaced = airing?.replaced;
   if (replaced == null || !Number.isFinite(replaced)) return null;
+  if (airing?.cooling && !(airing.cool_unknown && !airing.outdoor_unknown)) return null;
   return Math.max(0, Math.min(100, Math.round(replaced * 100)));
 };

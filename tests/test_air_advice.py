@@ -714,33 +714,84 @@ def test_a_cooling_airing_closes_once_it_is_no_longer_cooler_outside():
 
     # Still cooler outside, if only a little: the window goes on cooling.
     assert judge(27.0, 26.8)["state"] == "airing"
-    # As warm outside as inside: the open window cools no more.
+    # As warm outside as inside: no heat comes in, but the open window cools
+    # this room no more.
     equal = judge(27.0, 27.0)
-    assert (equal["state"], equal["close_reason"]) == ("close_window", "heat")
+    assert (equal["state"], equal["close_reason"]) == ("close_window", "not_cooler")
     assert equal["cool_unknown"] is False
-    # Warmer outside closes it, as before.
+    # Warmer outside closes it for the heat, as any airing.
     assert judge(27.0, 28.5)["close_reason"] == "heat"
-    # Once said, it holds until the outdoor air is clearly cooler again.
-    assert judge(27.0, 26.8, closing="heat")["close_reason"] == "heat"
-    assert judge(27.0, 26.5, closing="heat")["close_reason"] == "heat"
-    assert judge(27.0, 26.4, closing="heat")["state"] == "airing"
+    assert judge(27.0, 27.1, closing="not_cooler")["close_reason"] == "heat"
+    # Once said, either holds until the outdoor air is clearly cooler again,
+    # and the heat does not turn into the milder reason on the way.
+    for reason in ("not_cooler", "heat"):
+        assert judge(27.0, 27.0, closing=reason)["close_reason"] == reason
+        assert judge(27.0, 26.8, closing=reason)["close_reason"] == reason
+        assert judge(27.0, 26.5, closing=reason)["close_reason"] == reason
+        assert judge(27.0, 26.4, closing=reason)["state"] == "airing"
     # Only what it closed for is held.
     assert judge(27.0, 26.8, closing="long")["state"] == "airing"
     # A room that is cool enough is done, not closed for the heat.
     cool = judge(24.0, 24.0)
     assert (cool["state"], cool["close_reason"]) == ("aired_enough", None)
     # An airing for fresh air is not closed by outdoor air that is as warm.
-    fresh = airing_progress(
-        3,
-        10,
-        start,
-        Conditions(temperature=27.0, co2=900, outdoor_temperature=27.0),
-        settings,
-        5.0,
-        targets={"co2": 650},
-        closing="heat",
-    )
-    assert fresh["state"] == "airing"
+    def fresh(elapsed, outdoor, closing=None):
+        return airing_progress(
+            elapsed,
+            10,
+            start,
+            Conditions(temperature=27.0, co2=900, outdoor_temperature=outdoor),
+            settings,
+            5.0,
+            targets={"co2": 650},
+            closing=closing,
+        )
+
+    assert fresh(3, 27.0, closing="heat")["state"] == "airing"
+    assert fresh(12, 27.0)["close_reason"] is None
+    # Past its planned minutes the heat closes it, and that holds as well.
+    assert fresh(12, 27.2)["close_reason"] == "heat"
+    assert fresh(13, 26.8, closing="heat")["close_reason"] == "heat"
+    assert fresh(13, 26.4, closing="heat")["close_reason"] is None
+
+
+def test_a_close_for_the_heat_stands_while_the_outdoor_temperature_is_unknown():
+    settings = AirSettings()
+    start = Conditions(temperature=28, co2=600, outdoor_temperature=20)
+
+    def judge(indoor, closing, cooling=True, planned=None, elapsed=30):
+        return airing_progress(
+            elapsed,
+            planned,
+            start,
+            Conditions(temperature=indoor, co2=500),
+            settings,
+            5.0,
+            cooling=cooling,
+            closing=closing,
+            outdoor_seen=True,
+        )
+
+    # Told to close, and then the outdoor temperature goes: nothing says it
+    # got cooler outside, so it does not become the weaker "check the window".
+    for reason in ("heat", "not_cooler"):
+        held = judge(27.0, reason)
+        assert (held["state"], held["close_reason"]) == ("close_window", reason)
+        assert (held["cool_unknown"], held["outdoor_unknown"]) == (False, False)
+        # Also when the room's own temperature is gone as well.
+        assert judge(None, reason)["close_reason"] == reason
+        # A room that is cool is done as measured.
+        cool = judge(23.9, reason)
+        assert (cool["state"], cool["close_reason"]) == ("aired_enough", None)
+    # Not told to close before: the window is to check, as before.
+    lost = judge(27.0, None)
+    assert (lost["state"], lost["cool_unknown"]) == ("aired_enough", True)
+    # Another reason to close is not kept by this.
+    assert judge(27.0, "long")["close_reason"] is None
+    # An airing for fresh air that the heat closed keeps that too.
+    fresh = judge(27.0, "heat", cooling=False, planned=10, elapsed=12)
+    assert (fresh["state"], fresh["close_reason"]) == ("close_window", "heat")
+    assert judge(23.0, "heat", cooling=False, planned=10, elapsed=12)["close_reason"] is None
 
 
 def test_a_cooling_airing_that_loses_the_outdoor_temperature_asks_to_check_the_window():

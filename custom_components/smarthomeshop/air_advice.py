@@ -74,8 +74,8 @@ ROUTINE_FRACTION = 0.78
 DRY_AIR_HUMIDITY = 35.0
 # Outdoor air has to be this much cooler before it cools a warm room.
 COOLING_MARGIN = 2.0
-# An airing to cool down that was told to close, as it is no longer cooler
-# outside, stays that way until the outdoor air is this much cooler again.
+# An airing that was told to close, as it is warmer outside or no longer
+# cooler, stays that way until the outdoor air is this much cooler again.
 COOLER_HOLD_DEGREES = 0.5
 
 STATES = (
@@ -705,8 +705,8 @@ def airing_progress(
     """Judge an airing that is going on: enough yet, or open for too long?
 
     Returns the state ("airing", "aired_enough" or "close_window"), why the
-    window should close ("cooled", "long", "limit", "brief", "heat" or
-    "humid"), the part of the
+    window should close ("cooled", "long", "limit", "brief", "heat",
+    "not_cooler" or "humid"), the part of the
     air that is fresh by now, the minutes still to go, whether the airing
     runs past its planned time because the air is not fresh yet, whether
     a sensor the airing counted on stopped reporting (then the planned time
@@ -724,14 +724,16 @@ def airing_progress(
     An airing to cool the room (`cooling`) has no planned time and is done
     once the room is back at the temperature where cooling starts; fresh air
     reached on the way does not end it. The open window only cools while it
-    is cooler outside. Once it is not, the window closes for the heat
-    ("heat"), also when it is only as warm outside as inside; `closing` is
-    the reason this airing was already told to close for, and holds that
-    until the outdoor air is clearly cooler again. Without an outdoor
-    temperature nothing tells whether the window still helps
-    (`outdoor_unknown`). When this airing had one before (`outdoor_seen`),
-    it counted on it, and the window is for the user to check
-    (`cool_unknown`).
+    is cooler outside. Warmer outside closes the window for the heat
+    ("heat"), as for any airing. Only as warm outside as inside lets no heat
+    in, but cools this room no more ("not_cooler"): that is about this room,
+    not about the window. `closing` is the reason this airing was already
+    told to close for, and holds either until the outdoor air is clearly
+    cooler again, also while the outdoor temperature is not reported.
+    Without an outdoor temperature nothing tells whether the window still
+    helps (`outdoor_unknown`). When this airing had one before
+    (`outdoor_seen`), it counted on it, and the window is for the user to
+    check (`cool_unknown`).
 
     An airing advised briefly (`brief`: "humid", "hot" or "dry", why it was
     kept short) ends at its planned time, also when the air is not fresh yet:
@@ -883,12 +885,21 @@ def airing_progress(
         now.temperature is not None
         and now.outdoor_temperature is not None
         and now.temperature >= settings.cooling_from
-        and now.outdoor_temperature > now.temperature
+        and (
+            now.outdoor_temperature > now.temperature
+            or (
+                closing == "heat"
+                and now.outdoor_temperature >= now.temperature - COOLER_HOLD_DEGREES
+            )
+        )
         and (planned_minutes is None or time_done)
     ):
         # A warm day: the open window now lets the heat in. An airing that was
         # advised briefly in the heat for fresh air gets its planned minutes
-        # first; only past them does the heat close it.
+        # first; only past them does the heat close it. Once said, it holds
+        # until the outdoor air is clearly cooler again, so a reading that
+        # wavers around the room's temperature does not take the advice back
+        # and say it again.
         close_reason = "heat"
     elif (
         cooling
@@ -896,14 +907,28 @@ def airing_progress(
         and now.outdoor_temperature is not None
         and now.temperature > settings.cooling_from
         and now.outdoor_temperature
-        >= now.temperature - (COOLER_HOLD_DEGREES if closing == "heat" else 0.0)
+        >= now.temperature - (COOLER_HOLD_DEGREES if closing == "not_cooler" else 0.0)
     ):
-        # Aired to cool down, and it is no longer cooler outside: the open
-        # window does not cool the room any more, also when it is only as
-        # warm outside as inside. Once said, it holds until the outdoor air
-        # is clearly cooler again, so a reading that wavers around the
-        # room's temperature does not take the advice back and say it again.
-        close_reason = "heat"
+        # Aired to cool down, and it is only as warm outside as inside: no
+        # heat comes in, but the open window does not cool this room any
+        # more. It holds like the heat does.
+        close_reason = "not_cooler"
+    elif (
+        closing in ("heat", "not_cooler")
+        and now.outdoor_temperature is None
+        and (
+            now.temperature is None
+            or (
+                now.temperature > settings.cooling_from
+                if cooling
+                else now.temperature >= settings.cooling_from
+            )
+        )
+    ):
+        # Told to close as it was no longer cooler outside, and the outdoor
+        # temperature is not reported any more: nothing says it got cooler,
+        # so the advice to close stands, rather than become a weaker one.
+        close_reason = closing
     if close_reason is None and brief and extended:
         # Advised briefly, as the open window also makes something worse:
         # the planned time ends it, as the message said.

@@ -79,6 +79,11 @@ DAY_HUMIDITY_GAP_MINUTES = 15.0
 # A sensor that misses a reading or two: its last value stands this long, for
 # CO2 as well as for temperature and humidity.
 CO2_HOLD_MINUTES = 10.0
+# What an airing teaches about the room is worked out against the outdoor
+# air as the window opened. When that air changed more than this while the
+# window was open, the airing teaches nothing about warmth or drying.
+OUTDOOR_TEMPERATURE_DRIFT = 1.5
+OUTDOOR_HUMIDITY_DRIFT_G_M3 = 0.5
 # Build-up is learned over stretches of about an hour.
 BUILD_UP_HOURS = 1.0
 MAX_BUILD_UP_HOURS = 1.5
@@ -734,6 +739,7 @@ def step_room(
             # This airing has had an outdoor temperature: an airing to cool
             # down counts on it from here on.
             session["outdoor_seen"] = True
+        _note_outdoor(session, outdoor_temperature, outdoor_absolute)
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -770,6 +776,10 @@ def step_room(
                 "co2": co2,
                 "absolute_humidity": indoor_absolute,
                 "temperature": temperature,
+                # How far the outdoor air moved up to here.
+                "outdoor_span": {
+                    key: list(value) for key, value in session["outdoor_span"].items()
+                },
             }
         # The clock ended it, so nothing says the air is fresh; also for a
         # room that only followed the time of the request.
@@ -990,6 +1000,7 @@ def _finish(
         )
         return
     learn_minutes, learn_end = elapsed, current
+    outdoor_span = session.get("outdoor_span")
     reached = session.get("reached")
     if (
         isinstance(reached, dict)
@@ -1001,6 +1012,7 @@ def _finish(
         # exchange. The moment the target was reached measures it better.
         learn_minutes = reached["minutes"]
         learn_end = {key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature")}
+        outdoor_span = reached.get("outdoor_span")
     seen = False
     start = session.get("start") or {}
     if start.get("co2_held"):
@@ -1017,6 +1029,12 @@ def _finish(
             drop.add("absolute_humidity")
         start = {**start, **{key: None for key in drop}}
         learn_end = {**learn_end, **{key: None for key in drop}}
+    outdoor = session.get("outdoor") or {}
+    drifted = _outdoor_drift(outdoor_span)
+    if drifted:
+        # The outdoor air did not stay as it was when the window opened: what
+        # is compared with it is not learned from. The CO2 still is.
+        outdoor = {**outdoor, **{key: None for key in drifted}}
     if learn:
         state["model"], seen = learn_from_airing(
             state["model"],
@@ -1024,7 +1042,7 @@ def _finish(
             modelled_time_constant=session.get("modelled_time_constant"),
             start=start,
             end=learn_end,
-            outdoor=session.get("outdoor") or {},
+            outdoor=outdoor,
         )
     replaced = (
         fraction_replaced(elapsed, session["time_constant"])
@@ -1170,6 +1188,39 @@ def _day_humidity(
         observed = min(DAY_HUMIDITY_MINUTES, observed + step)
     state["day_humidity"] = {"value": value, "at": now.isoformat(), "observed": round(observed, 2)}
     return value, observed / 60
+
+
+def _note_outdoor(
+    session: dict[str, Any], temperature: float | None, absolute: float | None
+) -> None:
+    """Keep the lowest and highest outdoor readings of an airing so far."""
+    span = session.get("outdoor_span")
+    if not isinstance(span, dict):
+        span = session["outdoor_span"] = {}
+    for key, value in (("temperature", temperature), ("absolute_humidity", absolute)):
+        if value is None:
+            continue
+        low, high = span.get(key) or (value, value)
+        span[key] = [min(low, value), max(high, value)]
+
+
+def _outdoor_drift(span: Any) -> set[str]:
+    """The outdoor readings that moved too far during an airing to learn from."""
+
+    def moved(key: str) -> float:
+        values = span.get(key) if isinstance(span, dict) else None
+        if not isinstance(values, (list, tuple)) or len(values) != 2:
+            return 0.0
+        low, high = values
+        return high - low if _is_number(low) and _is_number(high) else 0.0
+
+    drifted: set[str] = set()
+    if moved("temperature") > OUTDOOR_TEMPERATURE_DRIFT:
+        # The moisture of the outdoor air is compared at its temperature.
+        drifted |= {"temperature", "absolute_humidity"}
+    if moved("absolute_humidity") > OUTDOOR_HUMIDITY_DRIFT_G_M3:
+        drifted.add("absolute_humidity")
+    return drifted
 
 
 def _hold_reading(

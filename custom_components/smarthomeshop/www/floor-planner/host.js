@@ -2227,6 +2227,7 @@ var airCopy = {
     warm: "Warmt op, over {minutes} min weer luchten",
     warmOpen: "Warmt op na het luchten",
     heldHumid: "Droogt niet verder, open laten voor {rooms}",
+    heldWarm: "Koelt niet verder af, open laten voor {rooms}",
     briefOpen: "Kort luchten",
     keepIt: "Raam open laten",
     airingNow: "Aan het luchten",
@@ -2301,6 +2302,7 @@ var airCopy = {
     warm: "Warming up, air again in {minutes} min",
     warmOpen: "Warming up after airing",
     heldHumid: "No longer drying, keep open for {rooms}",
+    heldWarm: "No longer cooling, keep open for {rooms}",
     briefOpen: "Air briefly",
     keepIt: "Keep it open",
     airingNow: "Airing",
@@ -2375,6 +2377,7 @@ var airCopy = {
     warm: "Wärmt auf, in {minutes} Min. wieder lüften",
     warmOpen: "Wärmt nach dem Lüften auf",
     heldHumid: "Trocknet nicht mehr, für {rooms} offen lassen",
+    heldWarm: "Kühlt nicht mehr ab, für {rooms} offen lassen",
     briefOpen: "Kurz lüften",
     keepIt: "Offen lassen",
     airingNow: "Wird gelüftet",
@@ -2449,6 +2452,7 @@ var airCopy = {
     warm: "Se réchauffe, aérez de nouveau dans {minutes} min",
     warmOpen: "Se réchauffe après l'aération",
     heldHumid: "N'assèche plus, laissez ouvert pour {rooms}",
+    heldWarm: "Ne rafraîchit plus, laissez ouvert pour {rooms}",
     briefOpen: "Aérez brièvement",
     keepIt: "Laissez ouvert",
     airingNow: "Aération",
@@ -2523,6 +2527,7 @@ var airCopy = {
     warm: "Calentándose, ventila de nuevo en {minutes} min",
     warmOpen: "Calentándose tras ventilar",
     heldHumid: "Ya no seca, déjala abierta para {rooms}",
+    heldWarm: "Ya no refresca, déjala abierta para {rooms}",
     briefOpen: "Ventila brevemente",
     keepIt: "Déjala abierta",
     airingNow: "Ventilando",
@@ -2605,6 +2610,7 @@ var shortOf = {
   heldTime: "keepFor",
   heldCool: "keepFor",
   heldHumid: "keepFor",
+  heldWarm: "keepFor",
   heldCheck: "keepFor",
   humid: "close",
   humidMany: "closeMany",
@@ -2633,6 +2639,7 @@ var tinyOf = {
   heldTime: "keepIt",
   heldCool: "keepIt",
   heldHumid: "keepIt",
+  heldWarm: "keepIt",
   heldCheck: "keepIt",
   keepFor: "keepIt",
   checkVia: "closeCool",
@@ -2692,7 +2699,7 @@ function roomNote(advice, plan, text, now, list2) {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
         const check = airing.outdoor_unknown ? "keepFor" : "heldCheck";
-        const held = airing.cool_unknown ? check : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.cooling ? "heldCool" : "held";
+        const held = airing.cool_unknown ? check : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.not_cooler ? "heldWarm" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: list2(airing.waiting_for) });
       }
       if (airing?.extended) return note("more", "active");

@@ -359,7 +359,7 @@
     },
     "reset_air_learning": {
       "name": "Reset air advice learning",
-      "description": "Forgets what a room learned about how fast it airs and cools down, and how fast CO2 and moisture build up in it. Without a room it applies to every room. Administrators only.",
+      "description": "Forgets what a room learned about how fast it airs and cools down, and how fast CO2 and moisture build up in it. Without a room it applies to every room. Administrators and automations only.",
       "fields": {
         "device_id": {
           "name": "Rooms",

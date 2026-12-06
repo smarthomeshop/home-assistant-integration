@@ -8,6 +8,10 @@ import pytest
 from custom_components.smarthomeshop.air_advice import AirSettings
 from custom_components.smarthomeshop.air_entities import AIR_SENSORS
 from custom_components.smarthomeshop.air_geometry import Opening
+from custom_components.smarthomeshop.air_physics import (
+    absolute_humidity,
+    relative_humidity_from_absolute,
+)
 from custom_components.smarthomeshop.air_room import (
     _plan_at,
     default_room_state,
@@ -832,19 +836,137 @@ def test_a_cooling_airing_closes_when_it_is_no_longer_cooler_outside():
     assert room.result["state"] == "airing"
     # The day warms up: as warm outside as inside, the window cools no more.
     kinds = room.step(10, outdoor={**evening, "temperature": 27.0})
-    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
     assert room.result["airing"]["cooling"] is True
     assert kinds == ["close_window"]
-    assert room.events[-1] == {"type": "close_window", "close_reason": "heat"}
+    assert room.events[-1] == {"type": "close_window", "close_reason": "not_cooler"}
     assert _advice_value(room.result) == "close_window"
     # A reading that wavers around the room's temperature keeps it closing,
     # and says nothing new.
     assert room.step(5, outdoor={**evening, "temperature": 26.7}) == []
-    assert room.result["state"] == "close_window"
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
+    # Warmer outside: the heat comes in now. Still one advice to close.
+    assert room.step(5, outdoor={**evening, "temperature": 27.4}) == []
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
+    assert room.step(5, outdoor={**evening, "temperature": 26.7}) == []
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
     # Clearly cooler again: the airing goes on.
     assert room.step(5, outdoor={**evening, "temperature": 26.0}) == []
     assert room.result["state"] == "airing"
     assert room.result["close_reason"] is None
+
+
+def test_a_cooling_airing_told_to_close_keeps_that_when_the_outdoor_temperature_goes():
+    evening = {"temperature": 20.0, "mean_temperature": 21.0, "humidity": 60.0, "wind_speed": 1.0}
+    room = Room(temperature=28.0, co2=600.0, outdoor=evening)
+    room.step()
+    room.step(window_open=True)
+    room.step(10, temperature=27.0)
+    assert room.step(10, outdoor={**evening, "temperature": 27.0}) == ["close_window"]
+    # The weather stops reporting: the advice to close stands, and no weaker
+    # "check the window" follows it on the bus or on the sensor.
+    assert room.step(5, outdoor={**evening, "temperature": None}) == []
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
+    assert room.result["airing"]["cool_unknown"] is False
+    assert room.result["airing"]["outdoor_unknown"] is False
+    assert _advice_value(room.result) == "close_window"
+    assert room.step(5) == []
+    assert "aired_enough" not in room.kinds()
+    # Back and clearly cooler: the airing goes on.
+    assert room.step(5, outdoor={**evening, "temperature": 24.0}) == []
+    assert room.result["state"] == "airing"
+
+
+def test_an_airing_under_changing_weather_teaches_nothing_about_warmth_or_drying():
+    def aired(outdoor_at_the_end):
+        room = Room(co2=1500.0, humidity=70.0, occupied=True)
+        room.step()
+        room.step(window_open=True)
+        for minute in range(1, 9):
+            # The outdoor air moves while the window is open.
+            share = minute / 8
+            outdoor = {
+                key: COLD[key] + (outdoor_at_the_end[key] - COLD[key]) * share
+                for key in COLD
+            }
+            room.step(
+                co2=420 + (1500 - 420) * math.exp(-minute / 5),
+                temperature=20.0 - minute * 0.3,
+                humidity=70.0 - minute * 3,
+                outdoor=outdoor,
+            )
+        room.step(window_open=False)
+        return room.events[-1]["learned"], room.result["model"]
+
+    steady, model = aired(COLD)
+    assert steady["tracer"] == "co2"
+    assert "thermal_time_constant" in steady
+    assert model["thermal_samples"] == 1
+    # Three degrees warmer outside by the end: how fast the room cooled says
+    # nothing about the room any more. Its CO2 still does.
+    warmer, model = aired({**COLD, "temperature": 8.0})
+    assert warmer["tracer"] == "co2"
+    assert warmer["time_constant"] == steady["time_constant"]
+    assert "thermal_time_constant" not in warmer
+    assert (model["exchange_samples"], model["thermal_samples"]) == (1, 0)
+
+
+def test_an_airing_under_changing_outdoor_moisture_is_not_learned_from_by_its_humidity():
+    def aired(humidity_at_the_end, warmer=0.0):
+        # No CO2 sensor: the humidity is what the air exchange is learned from.
+        room = Room(co2=None, humidity=75.0, occupied=None)
+        for _ in range(3):
+            room.step()
+        room.step(window_open=True)
+        for minute in range(1, 9):
+            share = minute / 8
+            outdoor = {**COLD, "humidity": 85.0 + (humidity_at_the_end - 85.0) * share}
+            if warmer:
+                # Warmer outside, with as much water in the air as before.
+                outdoor["temperature"] = COLD["temperature"] + warmer * share
+                outdoor["humidity"] = relative_humidity_from_absolute(
+                    outdoor["temperature"], absolute_humidity(COLD["temperature"], 85.0)
+                )
+            room.step(humidity=75.0 - minute * 4, outdoor=outdoor)
+        room.step(window_open=False)
+        return room.events[-1]["learned"]
+
+    assert aired(85.0)["tracer"] == "humidity"
+    # Much drier outside by the end than as the window opened.
+    assert "tracer" not in aired(60.0)
+    # Three degrees warmer outside with the same water in the air: moisture
+    # is compared at the temperature of the air, so that teaches nothing
+    # about the air exchange either.
+    assert "tracer" not in aired(85.0, warmer=3.0)
+
+
+def test_weather_that_changes_after_the_room_was_done_does_not_spoil_what_is_learned():
+    def aired(outdoor_afterwards):
+        room = Room(co2=1500.0, humidity=70.0, occupied=True)
+        room.step()
+        room.step(window_open=True)
+        done = None
+        for minute in range(1, 17):
+            if done is None and room.result["state"] != "airing":
+                done = minute - 1
+            room.step(
+                co2=420 + (1500 - 420) * math.exp(-minute / 5),
+                temperature=20.0 - min(minute, 10) * 0.45,
+                humidity=70.0 - min(minute, 10) * 3,
+                # The weather turns once the room said it was done.
+                outdoor=COLD if done is None else outdoor_afterwards,
+            )
+        room.step(window_open=False)
+        return done, room.events[-1]["learned"], room.result["model"]
+
+    done, steady, model = aired(COLD)
+    assert done == 7
+    assert steady["minutes"] == 7.0
+    assert "thermal_time_constant" in steady
+    # The window stayed open nine more minutes while it got four degrees
+    # warmer outside. What is learned ends where the room was done, so it is
+    # the same lesson.
+    assert aired({**COLD, "temperature": 9.0}) == (done, steady, model)
 
 
 def test_a_cooling_airing_that_loses_the_outdoor_temperature_asks_to_check_the_window():

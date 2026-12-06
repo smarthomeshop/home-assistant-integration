@@ -279,7 +279,13 @@ The details:
       card and the message say **Close the window**, to keep the heat out.
       That holds until it is half a degree cooler outside again, so a reading
       that wavers around the room's temperature does not take the advice back
-      and give it again.
+      and give it again. Once it is that much cooler again, the airing goes on
+      and the message is taken off the phones. Should the outdoor temperature
+      stop reporting while the room says to close, that advice stays as it is.
+    - **At a shared window.** Warmer outside than inside lets the heat in, so
+      that closes the window for every room at it. Just as warm outside as in
+      one room lets no heat in: that room cools no more, but the window stays
+      open for a room that still needs air, and its card says for which room.
     - **The room's temperature is gone.** When it is not reported for more
       than ten minutes, nothing can tell when the room is cool enough. A room
       that was stuffy when the window opened then waits until its CO2 is
@@ -287,17 +293,18 @@ The details:
       and asks you to close it once the room feels cool enough, instead of
       keeping the airing open without an end. Administrators also see a line
       to check the room's SmartHomeShop sensors in Home Assistant.
-    - **The outdoor temperature is gone.** Nothing can tell then whether it
-      is still cooler outside, so the card shows **Check the window** and
-      asks you to close it once it is no longer cooler outside. When the
-      outdoor temperature comes back, the airing goes on, or the window
-      closes because it is not cooler outside any more.
+    - **The outdoor temperature is gone.** When it is not reported for more
+      than ten minutes, nothing can tell whether it is still cooler outside,
+      so the card shows **Check the window** and asks you to close it once the
+      air coming in no longer feels cooler. When the outdoor temperature comes
+      back, the airing goes on, or the window closes because it is not cooler
+      outside any more.
     - **No outdoor temperature at all.** A window you open on the hint **Air
       when cooler outside** starts an airing like any other. No reading was
       lost during it, so the room does not ask you to check the window; its
-      card has a line that says to close the window once it is no longer
-      cooler outside. An outdoor temperature that turns up during the airing
-      is used from then on.
+      card has a line that says to close the window once the air coming in no
+      longer feels cooler. An outdoor temperature that turns up during the
+      airing is used from then on.
   - **Drying.** A drying airing aims 5 points below the highest comfortable
     humidity you set, or lower when the coldest wall needs it against mould.
     A room asks to be aired from about 8 points above that comfortable
@@ -341,7 +348,10 @@ The details:
   fast a room swaps its air and how fast it cools down, and how fast CO2 and
   moisture build up again. From that it tells you when the next airing is due,
   from the rise of CO2 and humidity. The mould risk is not part of that
-  forecast: it follows a whole day, not the last hours.
+  forecast: it follows a whole day, not the last hours. An airing during which
+  the weather changed (more than 1.5 °C outside, or clearly drier or more
+  humid outdoor air) teaches nothing about cooling down or drying, as those
+  are worked out against the outdoor air; its CO2 still counts.
 - **No window contacts needed.** A window contact in the room's area is used
   when there is one. Without it the airing is recognised from the drop in CO2,
   or in cold weather from the room cooling and drying at the same time. The
@@ -487,26 +497,28 @@ otherwise the value is unknown, as without a source. A weather entity with
 such a reading is not the one found automatically while another one works.
 When a chosen weather entity is removed from Home Assistant, the one found
 automatically fills in until you choose another, and the settings say which
-one. While the advice has no outdoor temperature, **Outdoor temperature is
-unknown** stands next to **Air advice** at the top of the page, or under it on
-a phone; an administrator can press it to open the settings. The advice also
-keeps an average outdoor temperature over about a day, for the heating season
-and the mould risk. Until it has a day of readings, that is the plain average
-of the readings it has, so one cold night reading does not count for a whole
-day. Through a gap in the outdoor readings it keeps that average for up to 12
-hours; after that it counts as unknown until the readings come back, and then
-it starts again from them. Open the settings with the cog next to **Air
-advice** on the Dashboard (administrators only). A save is only kept once Home
-Assistant has written it, and until then the advice keeps running on the
-settings it had; when the write fails, the settings dialog says so and those
-settings stay. A save only changes the settings you changed in the dialog, so
-a save from another dialog or browser in the meantime keeps its changes; when
-both change the same setting, the last save counts. When a save is refused
-because of what the other one changed (the room you ticked to air a room
-through was set to **No window that opens** there, say), the dialog shows the
-settings as they are now with your own changes kept, says that they were
-changed in another window or on another device, and opens the room it is
-about.
+one. An outdoor temperature, humidity or wind that stops reporting keeps its
+last value for ten minutes, as the readings of a room do, also over a restart
+of Home Assistant. After that, while the advice has no outdoor temperature,
+**Outdoor temperature is unknown** stands next to **Air advice** at the top of
+the page, or under it on a phone; an administrator can press it to open the
+settings. The advice also keeps an average outdoor temperature over about a
+day, for the heating season and the mould risk. Until it has a day of
+readings, that is the plain average of the readings it has, so one cold night
+reading does not count for a whole day. Through a gap in the outdoor readings
+it keeps that average for up to 12 hours; after that it counts as unknown
+until the readings come back, and then it starts again from them. Open the
+settings with the cog next to **Air advice** on the Dashboard (administrators
+only). A save is only kept once Home Assistant has written it, and until then
+the advice keeps running on the settings it had; when the write fails, the
+settings dialog says so and those settings stay. A save only changes the
+settings you changed in the dialog, so a save from another dialog or browser
+in the meantime keeps its changes; when both change the same setting, the last
+save counts. When a save is refused because of what the other one changed (the
+room you ticked to air a room through was set to **No window that opens**
+there, say), the dialog shows the settings as they are now with your own
+changes kept, says that they were changed in another window or on another
+device, and opens the room it is about.
 
 ### Notifications
 
@@ -524,19 +536,21 @@ panel at the card of that room. The messages:
   air, it says that the airing time is over instead. When the temperature of
   an airing to cool down stopped reporting, it asks you to check the window
   and close it once the room feels cool enough; when it is the outdoor
-  temperature that stopped, to close it once it is no longer cooler outside.
-  When the readings come back while the window is still open and the room
-  needs more air, such a message is taken off the phones (and sent again
+  temperature that stopped, to close it once the air coming in no longer feels
+  cooler. When the readings come back while the window is still open and the
+  room needs more air, such a message is taken off the phones (and sent again
   should the readings go once more), and **Aired enough** or **Cool enough**
   follows once the room is aired enough or cool enough.
 - **Time to close the window**, when the airing went as planned: the time
   that was kept short for the warmth or for a brief airing is up, or the room
   is as humid as the air outside, so airing does not dry it any further.
-- **Close the window**, when the room cools down too far, when the window
-  has been open too long in the heating season, when it gets warmer outside
-  than inside (a short airing for fresh air on a hot day first gets its
-  minutes), or when it is no longer cooler outside during an airing to cool
-  down.
+- **Close the window**, when the room cools down too far, when the window has
+  been open too long in the heating season, when it gets warmer outside than
+  inside (a short airing for fresh air on a hot day first gets its minutes),
+  or when it is no longer cooler outside during an airing to cool down. Those
+  last two are taken off the phones when it is clearly cooler outside again
+  and the airing goes on, and sent again should the room say to close once
+  more.
 
 Who gets them, and when:
 
@@ -757,8 +771,9 @@ with other rooms, and empty otherwise. What each type adds:
 - `airing_started` and `airing_finished`: the `source` (`window`, `detected`
   or `manual`).
 - `close_window`: the `close_reason` (`cooled`, `limit`, `brief`, `long`,
-  `heat` or `humid`). `heat` is warmer outside than inside, and for an airing
-  to cool down also no longer cooler outside.
+  `heat`, `not_cooler` or `humid`). `heat` is warmer outside than inside;
+  `not_cooler` is an airing to cool down while it is as warm outside as in the
+  room.
 - `aired_enough`: whether it was `measured`. It is false when the time
   decided, so nothing measured that the air is fresh: a reading, the outdoor
   humidity, or the room or outdoor temperature of an airing to cool down was

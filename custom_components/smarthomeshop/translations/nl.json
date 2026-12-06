@@ -359,7 +359,7 @@
     },
     "reset_air_learning": {
       "name": "Geleerd luchtgedrag wissen",
-      "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht ververst en afkoelt, en hoe snel CO2 en vocht er oplopen. Zonder kamer geldt het voor elke kamer. Alleen voor beheerders.",
+      "description": "Vergeet wat een kamer heeft geleerd over hoe snel hij lucht ververst en afkoelt, en hoe snel CO2 en vocht er oplopen. Zonder kamer geldt het voor elke kamer. Alleen voor beheerders en automatiseringen.",
       "fields": {
         "device_id": {
           "name": "Kamers",

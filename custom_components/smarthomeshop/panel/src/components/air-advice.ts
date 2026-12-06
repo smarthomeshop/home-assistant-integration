@@ -277,6 +277,8 @@ export class AirAdviceSection extends LitElement {
     .outdoor .narrow { display: none; }
     button.outdoor { cursor: pointer; }
     .outdoor.missing { color: #92400e; border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 9%, var(--card-background-color)); }
+    /* Its copy for a phone, see the rule at 480 px. */
+    .outdoor.below { display: none; }
     .icon-btn {
       display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px;
       border: 1px solid var(--divider-color); border-radius: 10px;
@@ -558,10 +560,11 @@ export class AirAdviceSection extends LitElement {
     }
     @media (max-width: 480px) {
       /* Next to the title there is no room for the sentence that the outdoor
-         temperature is unknown: it gets the line under it, in full. */
+         temperature is unknown: it gets the line under it, in full. That is
+         its copy after the cog, so it is reached in the order it is shown. */
       .section-header:has(.outdoor.missing) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
-      .section-header:has(.outdoor.missing) .head-side { display: contents; }
-      .section-header:has(.outdoor.missing) .outdoor { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; }
+      .head-side .outdoor.missing { display: none; }
+      .outdoor.below { display: inline-flex; grid-column: 1 / -1; justify-self: start; max-width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       .progress > span { transition: none; }
@@ -1686,18 +1689,20 @@ export class AirAdviceSection extends LitElement {
     const gone = off && !rooms.some(room => room.room_id === off.id) ? off : null;
     // Still in the floor plan, so its advice can be turned on again.
     const goneKnown = Boolean(gone && overview.rooms.some(room => room.room_id === gone.id));
+    const outdoorShown = overview.settings.enabled && overview.rooms.length > 0;
     return html`
       <section class="section" aria-label=${this._t('Air advice')}>
         <div class="section-header">
           <h2 class="section-title" tabindex="-1">${this._t('Air advice')}</h2>
           <div class="head-side">
-            ${overview.settings.enabled && overview.rooms.length ? this._renderOutdoor(overview, admin) : nothing}
+            ${outdoorShown ? this._renderOutdoor(overview, admin) : nothing}
             ${admin ? html`
               <button class="icon-btn" type="button" data-air-settings aria-label=${this._t('Air advice settings')} title=${this._t('Air advice settings')} @click=${() => this._openSettings()}>
                 <ha-icon icon="mdi:cog-outline"></ha-icon>
               </button>
             ` : nothing}
           </div>
+          ${outdoorShown && overview.outdoor.temperature == null ? this._renderOutdoor(overview, admin, true) : nothing}
         </div>
         ${this._error ? html`<p class="status error section-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._error}</span></p>` : nothing}
         <div class=${gone ? 'status info' : 'gone-slot'} tabindex=${gone ? '-1' : nothing} ?data-air-gone=${Boolean(gone)}>
@@ -1771,15 +1776,19 @@ export class AirAdviceSection extends LitElement {
     return [...ranked].sort((left, right) => at(left) - at(right));
   }
 
-  private _renderOutdoor(overview: AirOverview, admin: boolean): TemplateResult {
+  private _renderOutdoor(overview: AirOverview, admin: boolean, below = false): TemplateResult {
     const { temperature, humidity } = overview.outdoor;
     if (temperature == null) {
       // A weather source may be there and give no temperature the advice can
       // use, so this says what is missing, not that nothing was found.
+      // `below` is the same sentence once more, after the cog: a phone shows
+      // that one under the title and hides the one next to it, so the
+      // keyboard and a screen reader meet it where it is shown.
       const label = this._t('Outdoor temperature is unknown');
+      const kind = below ? 'outdoor missing below' : 'outdoor missing';
       return admin
-        ? html`<button class="outdoor missing" type="button" title=${this._t('Check the weather source and the outdoor temperature sensor in the settings, so the advice knows the outdoor air.')} @click=${() => this._openSettings()}><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></button>`
-        : html`<span class="outdoor missing"><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></span>`;
+        ? html`<button class=${kind} type="button" title=${this._t('Check the weather source and the outdoor temperature sensor in the settings, so the advice knows the outdoor air.')} @click=${() => this._openSettings()}><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></button>`
+        : html`<span class=${kind}><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${label}</span></span>`;
     }
     const degrees = this._number(temperature, 1);
     const text = humidity == null

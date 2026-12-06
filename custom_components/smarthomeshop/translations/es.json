@@ -359,7 +359,7 @@
     },
     "reset_air_learning": {
       "name": "Restablecer el aprendizaje de ventilación",
-      "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y se enfría, y lo rápido que suben en ella el CO2 y la humedad. Sin habitación se aplica a todas. Solo para administradores.",
+      "description": "Olvida lo que una habitación aprendió sobre lo rápido que se ventila y se enfría, y lo rápido que suben en ella el CO2 y la humedad. Sin habitación se aplica a todas. Solo para administradores y automatizaciones.",
       "fields": {
         "device_id": {
           "name": "Habitaciones",

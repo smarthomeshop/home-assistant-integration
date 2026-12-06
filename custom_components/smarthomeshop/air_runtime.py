@@ -75,6 +75,9 @@ UPDATE_INTERVAL = timedelta(seconds=60)
 OUTDOOR_MEAN_MINUTES = 24 * 60
 # How long the day average holds without outdoor readings.
 OUTDOOR_MEAN_MAX_GAP_MINUTES = 12 * 60
+# An outdoor reading that misses an update or two: its last value stands this
+# long, as the readings of a room do.
+OUTDOOR_HOLD_MINUTES = 10
 # Where the runtime keeps what belongs to the home instead of one room.
 HOME_KEY = "_home"
 # A phone that does not answer within this long counts as not reached.
@@ -86,10 +89,14 @@ NOTIFY_TRIES = 3
 # window was opened this recently: somebody was just at it.
 QUIET_HOURS_WINDOW_MINUTES = 60
 # When rooms share a window and one says close, this reason wins.
-_CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "humid")
+_CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "not_cooler", "humid")
 # Reasons that are about the window and so close it for every room at it.
-# "humid" is about one room: its target is out of reach, not the window.
+# "humid" and "not_cooler" are about one room: its target is out of reach,
+# as the outdoor air is as humid or as warm as the room, not the window.
 _WINDOW_LIMITS = ("heat", "cooled", "limit", "brief", "long")
+# The advice takes these back once it is clearly cooler outside again: their
+# message then comes off the phones, and may be sent again.
+_TAKEN_BACK = ("heat", "not_cooler")
 # Thermostat modes in which it can heat.
 _HEATING_MODES = ("heat", "auto", "heat_cool")
 # A thermostat that stopped heating a moment ago still means heating season.
@@ -582,6 +589,36 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             return False
         return now - seen < timedelta(minutes=HEATING_HOLD_MINUTES)
 
+    def _hold_outdoor(self, outdoor: dict[str, Any], now: datetime) -> None:
+        """Let the last outdoor readings stand for a few minutes while one is missing.
+
+        A weather entity that misses an update, or has no state yet while
+        Home Assistant starts, does not take the outdoor air away at once: an
+        airing that counts on it would ask to check the window for nothing.
+        Kept over a restart.
+        """
+        home = self._runtime.get(HOME_KEY)
+        if not isinstance(home, dict):
+            home = self._runtime[HOME_KEY] = {}
+        held = home.get("outdoor_held")
+        if not isinstance(held, dict):
+            held = home["outdoor_held"] = {}
+        for key in ("temperature", "humidity", "wind_speed"):
+            if outdoor.get(key) is not None:
+                held[key] = {"value": outdoor[key], "at": now.isoformat()}
+                continue
+            seen = held.get(key)
+            if not isinstance(seen, dict):
+                continue
+            value = _number(seen.get("value"))
+            at = dt_util.parse_datetime(str(seen.get("at") or ""))
+            if (
+                value is not None
+                and at is not None
+                and timedelta(0) <= now - at <= timedelta(minutes=OUTDOOR_HOLD_MINUTES)
+            ):
+                outdoor[key] = value
+
     def _outdoor_mean(self, temperature: float | None, now: datetime) -> float | None:
         """Return the outdoor temperature averaged over about a day.
 
@@ -649,6 +686,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         outdoor = read_outdoor(self.hass, settings["outdoor"])
         outdoor["mean_temperature"] = self._outdoor_mean(outdoor["temperature"], now)
+        self._hold_outdoor(outdoor, now)
         heating = is_heating(
             self.hass,
             settings["heating"],
@@ -1169,26 +1207,43 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if not await self._notify_each(kind, room, state, settings, now, message):
             return False
         self._remember(room["room_id"], state, kind, message)
+        if kind == "close":
+            # Why, so the message comes off the phones if the advice takes
+            # that reason back.
+            self._remember(room["room_id"], state, "close_for", str(room.get("close_reason")))
         self._remember(room["room_id"], state, "showing", kind)
         return True
 
     def _withdraw_check(
         self, room: dict[str, Any], notified: dict[str, Any], settings: dict[str, Any]
     ) -> None:
-        """Take a guess that the room is done off the phones once it no longer applies.
+        """Take a message about an airing off the phones once it no longer applies.
 
-        The readings are back and the room needs more air: the airing goes
-        on, and the measured message follows once it is done. Should the
-        readings go again, the guess is sent again.
+        A guess that the room is done: the readings are back and the room
+        needs more air, so the airing goes on, and the measured message
+        follows once it is done. Should the readings go again, the guess is
+        sent again.
+
+        A message to close as it was no longer cooler outside: it is clearly
+        cooler again, or the window stays open for another room, so the card
+        says the airing goes on. Should it say close again, so do the phones.
         """
         started = (room.get("airing") or {}).get("started")
+        if not started:
+            return
         if (
-            started
-            and notified.get("enough") == f"{started}{_UNSURE}"
+            notified.get("enough") == f"{started}{_UNSURE}"
             and notified.get("showing") == "enough"
         ):
             self._clear_notification(room["room_id"], settings)
             notified["enough"] = f"{started}{_WITHDRAWN}"
+        elif (
+            notified.get("close") == str(started)
+            and notified.get("showing") == "close"
+            and notified.get("close_for") in _TAKEN_BACK
+        ):
+            self._clear_notification(room["room_id"], settings)
+            notified["close"] = f"{started}{_WITHDRAWN}"
 
     async def _notify_each(
         self,
@@ -2264,9 +2319,6 @@ def _share_windows(
                     # What kept that room's time short, and why it was brief.
                     "limited_by": (data[source].get("airing") or {}).get("limited_by"),
                     "brief": (data[source].get("airing") or {}).get("brief"),
-                    # Aired to cool down: closed once it is no longer cooler
-                    # outside, which is not yet warmer.
-                    "cooling": bool((data[source].get("airing") or {}).get("cooling")),
                 }
             if origin != room_id:
                 session = (runtime.get(room_id) or {}).get("session")
@@ -2282,15 +2334,20 @@ def _share_windows(
             if before[other][0] == "airing" and not _follows(data[other]["airing"])
         ]
         dried_out = before[room_id] == ("close_window", "humid")
-        done_here = before[room_id][0] == "aired_enough" or dried_out
+        # As warm outside as in this room: it cools no more, and no heat
+        # comes in for the others.
+        stays_warm = before[room_id] == ("close_window", "not_cooler")
+        done_here = before[room_id][0] == "aired_enough" or dried_out or stays_warm
         if done_here and waiting:
             # Done here, but the window is still doing its work elsewhere.
             room["state"] = "airing"
             room["close_reason"] = None
             room["airing"] = {
                 **room["airing"],
-                # Not fresh-and-done: this room cannot get any drier now.
+                # Not fresh-and-done: this room cannot get any drier now,
+                # or any cooler.
                 "humid": dried_out,
+                "not_cooler": stays_warm,
                 "waiting_for": [data[other]["room_name"] for other in waiting],
                 "remaining_minutes": max(
                     (

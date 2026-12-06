@@ -359,7 +359,7 @@
     },
     "reset_air_learning": {
       "name": "Réinitialiser l'apprentissage de l'aération",
-      "description": "Oublie ce qu'une pièce a appris sur la vitesse à laquelle elle s'aère et se refroidit, et à laquelle le CO2 et l'humidité y montent. Sans pièce, cela s'applique à toutes les pièces. Réservé aux administrateurs.",
+      "description": "Oublie ce qu'une pièce a appris sur la vitesse à laquelle elle s'aère et se refroidit, et à laquelle le CO2 et l'humidité y montent. Sans pièce, cela s'applique à toutes les pièces. Réservé aux administrateurs et aux automatisations.",
       "fields": {
         "device_id": {
           "name": "Pièces",

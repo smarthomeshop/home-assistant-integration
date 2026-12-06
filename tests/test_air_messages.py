@@ -274,7 +274,7 @@ def test_closing_the_window_says_what_happened():
 def test_a_cooling_airing_closes_as_it_is_no_longer_cooler_outside():
     # Aired to cool down: it closes once it is as warm outside as inside,
     # which is not yet warmer, so the message does not call it warmer.
-    room = _room(close_reason="heat", airing={"elapsed_minutes": 40, "cooling": True})
+    room = _room(close_reason="not_cooler", airing={"elapsed_minutes": 40, "cooling": True})
     assert build_message("close", room, "en") == (
         "Bedroom: close the window",
         "It is no longer cooler outside than inside. Close the window to keep the heat out.",
@@ -286,20 +286,16 @@ def test_a_cooling_airing_closes_as_it_is_no_longer_cooler_outside():
         "fr": "Il fait maintenant au moins aussi chaud dehors que dedans. Fermez la fenêtre pour garder la chaleur dehors.",
         "es": "Fuera ya no hace más fresco que dentro. Cierra la ventana para que no entre el calor.",
     }
-    # A shared window that closes for a room that was cooling says the same.
+    # Warmer outside is the heat, also for an airing to cool down, and for
+    # every room at a shared window.
+    warmer = _room(close_reason="heat", airing={"elapsed_minutes": 40, "cooling": True})
+    assert build_message("close", warmer, "en")[1].startswith("It is warmer outside than inside now.")
     shared = _room(
         close_reason="heat",
         airing={"elapsed_minutes": 12},
-        close_from={"room_name": "Bathroom", "cooling": True},
+        close_from={"room_name": "Bathroom"},
     )
-    assert build_message("close", shared, "en")[1].startswith("It is no longer cooler outside")
-    # Closed for a room that aired for fresh air in the heat: warmer outside.
-    other = _room(
-        close_reason="heat",
-        airing={"elapsed_minutes": 12, "cooling": True},
-        close_from={"room_name": "Bathroom", "cooling": False},
-    )
-    assert build_message("close", other, "en")[1].startswith("It is warmer outside than inside now.")
+    assert build_message("close", shared, "en")[1].startswith("It is warmer outside than inside now.")
 
 
 def test_missing_values_never_break_a_message():
@@ -403,25 +399,25 @@ def test_aired_enough_after_cooling_says_the_room_is_cool():
     blind = _room(airing={"cooling": True, "cool_unknown": True, "outdoor_unknown": True})
     assert build_message("enough", blind, "en") == (
         "Bedroom: check the window",
-        "The outdoor temperature is unknown. Close the window once it is no longer cooler outside.",
+        "The outdoor temperature is unknown. Close the window once the air coming in no longer feels cooler.",
     )
     said = {language: build_message("enough", blind, language) for language in ("nl", "de", "fr", "es")}
     assert said == {
         "nl": (
             "Bedroom: controleer het raam",
-            "De buitentemperatuur is onbekend. Doe het raam dicht zodra het buiten niet meer koeler is.",
+            "De buitentemperatuur is onbekend. Doe het raam dicht zodra de lucht die binnenkomt niet meer koeler voelt.",
         ),
         "de": (
             "Bedroom: das Fenster prüfen",
-            "Die Außentemperatur ist unbekannt. Schließen Sie das Fenster, sobald es draußen nicht mehr kühler ist.",
+            "Die Außentemperatur ist unbekannt. Schließen Sie das Fenster, sobald sich die hereinkommende Luft nicht mehr kühler anfühlt.",
         ),
         "fr": (
             "Bedroom : vérifiez la fenêtre",
-            "La température extérieure est inconnue. Fermez la fenêtre dès qu'il fait aussi chaud dehors que dedans.",
+            "La température extérieure est inconnue. Fermez la fenêtre dès que l'air qui entre ne vous semble plus frais.",
         ),
         "es": (
             "Bedroom: revisa la ventana",
-            "Se desconoce la temperatura exterior. Cierra la ventana cuando fuera ya no haga más fresco que dentro.",
+            "Se desconoce la temperatura exterior. Cierra la ventana cuando notes que el aire que entra ya no es más fresco.",
         ),
     }
     # An airing for fresh air on a warm day is not called cool.
