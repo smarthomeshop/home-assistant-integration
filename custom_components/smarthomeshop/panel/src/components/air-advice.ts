@@ -559,11 +559,12 @@ export class AirAdviceSection extends LitElement {
       .outdoor .narrow { display: inline; }
     }
     @media (max-width: 480px) {
-      /* Next to the title there is no room for the sentence that the outdoor
-         temperature is unknown: it gets the line under it, in full. That is
-         its copy after the cog, so it is reached in the order it is shown. */
-      .section-header:has(.outdoor.missing) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
-      .head-side .outdoor.missing { display: none; }
+      /* Next to a long title there is no room for the outdoor reading, and
+         none for the sentence that it is unknown: a number would be cut. It
+         gets the line under the title, in full. That is its copy after the
+         cog, so it is reached in the order it is shown. */
+      .section-header:has(.outdoor) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+      .head-side .outdoor { display: none; }
       .outdoor.below { display: inline-flex; grid-column: 1 / -1; justify-self: start; max-width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -779,6 +780,8 @@ export class AirAdviceSection extends LitElement {
     const scope = roomId || key;
     const scopes = [scope, ...others.filter(other => other !== scope)];
     if (scopes.some(item => this._busy[item])) return;
+    // What failed before is tried again, or left for something else.
+    if (roomId && this._notices[roomId]?.error) this._clearNotice(roomId);
     const spot = this._focusSpot();
     this._busy = { ...this._busy, ...Object.fromEntries(scopes.map(item => [item, true])) };
     this._gone = null;
@@ -828,6 +831,7 @@ export class AirAdviceSection extends LitElement {
       // The card may show an old state now: fetch what is true.
       void this._load().then(() => {
         later?.();
+        if (roomId) this._holdError(roomId);
         if (roomId) this._goneCheck(roomId, name);
       });
     } finally {
@@ -941,18 +945,33 @@ export class AirAdviceSection extends LitElement {
 
   /**
    * Say on the card what an action did, for a few seconds. With `stay`, for
-   * as long as the room shows what it shows now.
+   * as long as the room shows what it shows now. That an action failed is
+   * not taken away after a few seconds: nobody has to have been looking at
+   * the card just then. It goes with the next action on the card, or once
+   * the card shows something else (see _holdError).
    */
   private _notice(roomId: string, text: string, error = false, info = false, stay = false): void {
     window.clearTimeout(this._noticeTimers.get(roomId));
     this._noticeTimers.delete(roomId);
     const state = stay ? this._shown(this._overview?.rooms.find(room => room.room_id === roomId)) : undefined;
     this._notices = { ...this._notices, [roomId]: { text, error, info, state } };
+    if (error) return;
     this._noticeTimers.set(roomId, window.setTimeout(() => {
       const { [roomId]: _gone, ...rest } = this._notices;
       this._notices = rest;
       this._noticeTimers.delete(roomId);
     }, stay ? STAY_MS : NOTICE_MS));
+  }
+
+  /**
+   * Keep a failed action said for as long as its card shows what it shows
+   * once the card is up to date again, which is what the action was for.
+   */
+  private _holdError(roomId: string): void {
+    const said = this._notices[roomId];
+    if (!said?.error || said.state !== undefined) return;
+    const room = this._overview?.rooms.find(item => item.room_id === roomId);
+    this._notices = { ...this._notices, [roomId]: { ...said, state: this._shown(room) } };
   }
 
   /** A notice that stays is gone for good once its room shows something else. */
@@ -1702,7 +1721,7 @@ export class AirAdviceSection extends LitElement {
               </button>
             ` : nothing}
           </div>
-          ${outdoorShown && overview.outdoor.temperature == null ? this._renderOutdoor(overview, admin, true) : nothing}
+          ${outdoorShown ? this._renderOutdoor(overview, admin, true) : nothing}
         </div>
         ${this._error ? html`<p class="status error section-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._error}</span></p>` : nothing}
         <div class=${gone ? 'status info' : 'gone-slot'} tabindex=${gone ? '-1' : nothing} ?data-air-gone=${Boolean(gone)}>
@@ -1776,14 +1795,17 @@ export class AirAdviceSection extends LitElement {
     return [...ranked].sort((left, right) => at(left) - at(right));
   }
 
+  /**
+   * The outdoor reading in the header. `below` is the same once more, after
+   * the cog: a phone shows that one on a line under the title and hides the
+   * one next to it, so the keyboard and a screen reader meet it where it is
+   * shown, and a long title does not cut a number short.
+   */
   private _renderOutdoor(overview: AirOverview, admin: boolean, below = false): TemplateResult {
     const { temperature, humidity } = overview.outdoor;
     if (temperature == null) {
       // A weather source may be there and give no temperature the advice can
       // use, so this says what is missing, not that nothing was found.
-      // `below` is the same sentence once more, after the cog: a phone shows
-      // that one under the title and hides the one next to it, so the
-      // keyboard and a screen reader meet it where it is shown.
       const label = this._t('Outdoor temperature is unknown');
       const kind = below ? 'outdoor missing below' : 'outdoor missing';
       return admin
@@ -1797,7 +1819,9 @@ export class AirAdviceSection extends LitElement {
         temperature: degrees,
         humidity: Math.round(humidity),
       });
-    // A phone has no room for the words, the numbers say enough next to the icon.
+    // On its own line there is room for the words.
+    if (below) return html`<span class="outdoor below"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span>${text}</span></span>`;
+    // Next to the title on a narrow screen the numbers say enough.
     const short = humidity == null ? `${degrees} °C` : `${degrees} °C, ${Math.round(humidity)}%`;
     return html`<span class="outdoor" title=${text}><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span class="wide">${text}</span><span class="narrow" aria-hidden="true" data-i18n-ignore>${short}</span></span>`;
   }
@@ -1879,7 +1903,7 @@ export class AirAdviceSection extends LitElement {
         </div>
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
-          : this._p(airHeadline(advice, room.plan, admin, !nothingToChoose))}</p>
+          : this._p(airHeadline(advice, room.plan, admin, !nothingToChoose, this._number))}</p>
         ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
         ${routeHint ? html`<p class="hint" data-route-hint><ha-icon icon="mdi:door-open"></ha-icon><span>${this._p(routeHint)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}

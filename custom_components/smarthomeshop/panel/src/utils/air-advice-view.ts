@@ -27,8 +27,15 @@ export interface AirAiring {
   humid?: boolean;
   /** Held open for another room while it is as warm outside as in this room. */
   not_cooler?: boolean;
+  /**
+   * Held open for the room at the window, which still loses warmth through
+   * it, while it is warmer outside than in this room behind it.
+   */
+  warmer_outside?: boolean;
   /** Aired to cool the room: it ends on the temperature, not on fresh air. */
   cooling?: boolean;
+  /** The temperature at which an airing to cool the room is done. */
+  cool_to?: number | null;
   /**
    * Aired to cool the room, and the temperature is unknown now: its sensors
    * stopped, or changed during the airing (see sensors_changed).
@@ -631,9 +638,13 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['It is warmer outside than inside now. Close the window to keep the heat out.', 'It is warmer outside than inside now. Close the window in {rooms} to keep the heat out.'],
     many: ['It is warmer outside than inside now. Close the windows to keep the heat out.', 'It is warmer outside than inside now. Close the windows in {rooms} to keep the heat out.'],
   },
+  heat_from: {
+    one: ['It is warmer outside than in {other} now. Close the window to keep the heat out.', 'It is warmer outside than in {other} now. Close the window in {rooms} to keep the heat out.'],
+    many: ['It is warmer outside than in {other} now. Close the windows to keep the heat out.', 'It is warmer outside than in {other} now. Close the windows in {rooms} to keep the heat out.'],
+  },
   not_cooler: {
-    one: ['It is no longer cooler outside than inside. Close the window to keep the heat out.', 'It is no longer cooler outside than inside. Close the window in {rooms} to keep the heat out.'],
-    many: ['It is no longer cooler outside than inside. Close the windows to keep the heat out.', 'It is no longer cooler outside than inside. Close the windows in {rooms} to keep the heat out.'],
+    one: ['It is no longer cooler outside than inside. Close the window before the heat comes in.', 'It is no longer cooler outside than inside. Close the window in {rooms} before the heat comes in.'],
+    many: ['It is no longer cooler outside than inside. Close the windows before the heat comes in.', 'It is no longer cooler outside than inside. Close the windows in {rooms} before the heat comes in.'],
   },
   limit: {
     one: ['Close the window now so the room stays warm. Air again a little later.', 'Close the window in {rooms} now so the room stays warm. Air again a little later.'],
@@ -681,20 +692,23 @@ const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   // The longest airing time ended it, not the cooling of a room.
   const limitedBy = other ? advice.close_from?.limited_by : advice.airing?.limited_by;
   if (reason === 'limit' && limitedBy === 'maximum') return { key: 'maximum', other: '' };
-  if (other && (reason === 'cooled' || reason === 'limit')) return { key: `${reason}_from`, other };
+  // Closed for another room: the card names it, as the readings of this
+  // room need not show what the window closes for.
+  if (other && (reason === 'cooled' || reason === 'limit' || reason === 'heat')) return { key: `${reason}_from`, other };
   return { key: reason, other: '' };
 };
 
 /** What an airing in progress has done so far. */
-const airingHeadline = (airing: AirAiring): AirPhrase => {
+const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
   const elapsed = Math.round(airing.elapsed_minutes);
   const planned = airing.planned_minutes;
   if (airing.waiting_for?.length) {
     const rooms = airing.waiting_for;
-    // Only what is known about this room: by the clock, as dry or as cool
-    // as it gets, cool, or fresh.
+    // Only what is known about this room: warmer outside than in here, by
+    // the clock, as dry or as cool as it gets, cool, or fresh.
     if (airing.cool_unknown && airing.outdoor_unknown) return ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cool_unknown) return ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
+    if (airing.warmer_outside) return ['It is warmer outside than in this room now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.not_cooler) return ['This room will not get any cooler now. Keep the window open a little longer for {rooms}.', { rooms }];
@@ -719,6 +733,15 @@ const airingHeadline = (airing: AirAiring): AirPhrase => {
   // done, the temperature of the room does. Without an outdoor temperature
   // the line under it says when to close instead.
   if (airing.cooling && !airing.outdoor_unknown) {
+    if (airing.cool_to != null) {
+      // The temperature it goes down to, so the reading on the card shows
+      // how far along it is. Its unit stays on the line of its number.
+      const target = `${number(airing.cool_to, Number.isInteger(airing.cool_to) ? 0 : 1)}\u00a0°C`;
+      if (elapsed < 1) return ['The window was just opened. Keep it open until the room is down to {target}.', { target }];
+      return elapsed === 1
+        ? ['Window open for 1 minute. Keep it open until the room is down to {target}.', { target }]
+        : ['Window open for {elapsed} minutes. Keep it open until the room is down to {target}.', { elapsed, target }];
+    }
     if (elapsed < 1) return ['The window was just opened. Keep it open until the room is cool enough.'];
     return elapsed === 1
       ? ['Window open for 1 minute. Keep it open until the room is cool enough.']
@@ -802,7 +825,13 @@ export const airRouteHint = (advice: AirAdvice | null, route: AirRoute | null, a
  * The one sentence that says what to do. `admin` is false for somebody who
  * cannot open the settings, who is then pointed to somebody who can.
  */
-export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, admin = true, choosable = true): AirPhrase => {
+export const airHeadline = (
+  advice: AirAdvice | null,
+  route: AirRoute | null,
+  admin = true,
+  choosable = true,
+  number: AirNumber = plainNumber,
+): AirPhrase => {
   // Its window is needed for the rooms aired through it: that is what to do.
   const needed = airWindowNeeded(advice, route);
   if (needed) return needed;
@@ -855,7 +884,7 @@ export const airHeadline = (advice: AirAdvice | null, route: AirRoute | null, ad
         ? ['Keep the windows closed: the outdoor air is not cool enough to help yet.']
         : ['Keep the windows closed while it is warmer outside.'];
     case 'airing':
-      return advice.airing ? airingHeadline(advice.airing) : ['The window is open.'];
+      return advice.airing ? airingHeadline(advice.airing, number) : ['The window is open.'];
     case 'aired_enough':
       // The room's own temperature is known: it is the outdoor one that went.
       if (advice.airing?.cool_unknown) return closing(advice.airing.outdoor_unknown ? 'outdoor_unknown' : 'cool_unknown', windows, via);

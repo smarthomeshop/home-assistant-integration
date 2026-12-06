@@ -392,7 +392,9 @@ test('every sentence is translated in every language', () => {
         collect(airHeadline(advice({ state, close_reason, close_from: { room_name: 'Hall', cooled: 1 } }), route));
       }
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true } }), route));
+      for (const elapsed_minutes of [0.2, 1, 7]) collect(airHeadline(advice({ state, airing: { elapsed_minutes, cooling: true, cool_to: 24 } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, not_cooler: true, waiting_for: ['Hall'] } }), route));
+      collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, warmer_outside: true, waiting_for: ['Hall'] } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, cool_unknown: true, outdoor_unknown: true } }), route));
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, cooling: true, cool_unknown: true, outdoor_unknown: true, waiting_for: ['Hall'] } }), route));
       collect(airCoolBlind(advice({ state, airing: { elapsed_minutes: 7, cooling: true, outdoor_unknown: true } }), route) ?? undefined);
@@ -648,16 +650,31 @@ test('an airing to cool down follows the outdoor temperature', () => {
   // As warm outside as inside is not yet warmer, so the card does not say warmer.
   const closed = advice({ state: 'close_window', close_reason: 'not_cooler', airing: cooling });
   assert.deepEqual(airBadge(closed, NOW), { label: 'Close the window', tone: 'urgent' });
-  assert.deepEqual(airHeadline(closed, window), ['It is no longer cooler outside than inside. Close the window to keep the heat out.']);
-  assert.deepEqual(airHeadline(closed, through), ['It is no longer cooler outside than inside. Close the windows in {rooms} to keep the heat out.', { rooms: ['Hall'] }]);
+  assert.deepEqual(airHeadline(closed, window), ['It is no longer cooler outside than inside. Close the window before the heat comes in.']);
+  assert.deepEqual(airHeadline(closed, through), ['It is no longer cooler outside than inside. Close the windows in {rooms} before the heat comes in.', { rooms: ['Hall'] }]);
+  // It is about this room alone, so no other room is named with it.
+  assert.deepEqual(
+    airHeadline(advice({ state: 'close_window', close_reason: 'not_cooler', airing: cooling, close_from: { room_name: 'Bathroom', cooled: null } }), window),
+    ['It is no longer cooler outside than inside. Close the window before the heat comes in.'],
+  );
   // Warmer outside is the heat, for an airing to cool down as for one for
   // fresh air, and for every room at a shared window.
   const warmer = advice({ state: 'close_window', close_reason: 'heat', airing: cooling });
   assert.deepEqual(airHeadline(warmer, window), ['It is warmer outside than inside now. Close the window to keep the heat out.']);
   const fresh = advice({ state: 'close_window', close_reason: 'heat', airing: { elapsed_minutes: 9 } });
   assert.deepEqual(airHeadline(fresh, window), ['It is warmer outside than inside now. Close the window to keep the heat out.']);
-  const shared = advice({ state: 'close_window', close_reason: 'heat', airing: { elapsed_minutes: 9 }, close_from: { room_name: 'Bathroom', cooled: null } });
-  assert.equal(airHeadline(shared, window)[0], 'It is warmer outside than inside now. Close the window to keep the heat out.');
+  // Closed for the heat in another room: the card names that room, as this
+  // room's own temperature may well be above the outdoor one.
+  const shared = advice({ state: 'close_window', temperature: 27.6, outdoor_temperature: 27.1, close_reason: 'heat', airing: { elapsed_minutes: 9 }, close_from: { room_name: 'Bathroom', cooled: null } });
+  assert.deepEqual(airHeadline(shared, window), ['It is warmer outside than in {other} now. Close the window to keep the heat out.', { other: 'Bathroom' }]);
+  assert.deepEqual(airHeadline(shared, { ...window, route_windows: 2 }), ['It is warmer outside than in {other} now. Close the windows to keep the heat out.', { other: 'Bathroom' }]);
+  assert.deepEqual(airHeadline(shared, { has_window: false, via_names: ['Hall'], route_windows: 1, route_doors: 1 }), ['It is warmer outside than in {other} now. Close the window in {rooms} to keep the heat out.', { rooms: ['Hall'], other: 'Bathroom' }]);
+  assert.deepEqual(airHeadline(shared, through), ['It is warmer outside than in {other} now. Close the windows in {rooms} to keep the heat out.', { rooms: ['Hall'], other: 'Bathroom' }]);
+  // Warmer outside than in a room behind the window, while the room at the
+  // window still cools through it: done here, and the window stays open.
+  const behind = advice({ state: 'airing', temperature: 26, outdoor_temperature: 27, airing: { elapsed_minutes: 32, planned_minutes: 30, timed: true, warmer_outside: true, waiting_for: ['Bedroom'] } });
+  assert.deepEqual(airBadge(behind, NOW), { label: 'Airing', tone: 'active' });
+  assert.deepEqual(airHeadline(behind, through), ['It is warmer outside than in this room now. Keep the window open a little longer for {rooms}.', { rooms: ['Bedroom'] }]);
   // As warm outside as in this room lets no heat in: the window stays open
   // for a room that still needs air, and the card says what is known here.
   const keeps = advice({ state: 'airing', temperature: 27, airing: { ...cooling, not_cooler: true, waiting_for: ['Bathroom'] } });
@@ -676,13 +693,23 @@ test('an airing to cool down follows the outdoor temperature', () => {
   assert.deepEqual(airHeadline(held, window), ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
   assert.equal(airCoolBlind(held, window), null);
 
-  // While it cools, the card says what ends the airing.
-  const going = (elapsed_minutes) => advice({ state: 'airing', temperature: 27, airing: { elapsed_minutes, cooling: true } });
-  assert.deepEqual(airHeadline(going(0.4), window), ['The window was just opened. Keep it open until the room is cool enough.']);
-  assert.deepEqual(airHeadline(going(1), window), ['Window open for 1 minute. Keep it open until the room is cool enough.']);
-  assert.deepEqual(airHeadline(going(12), window), ['Window open for {elapsed} minutes. Keep it open until the room is cool enough.', { elapsed: 12 }]);
+  // While it cools, the card says what ends the airing: the temperature
+  // the room goes down to, which the reading on the card can be held against.
+  const going = (elapsed_minutes, cool_to = 24) => advice({ state: 'airing', temperature: 27, airing: { elapsed_minutes, cooling: true, cool_to } });
+  assert.deepEqual(airHeadline(going(0.4), window), ['The window was just opened. Keep it open until the room is down to {target}.', { target: '24\u00a0°C' }]);
+  assert.deepEqual(airHeadline(going(1), window), ['Window open for 1 minute. Keep it open until the room is down to {target}.', { target: '24\u00a0°C' }]);
+  assert.deepEqual(airHeadline(going(12), window), ['Window open for {elapsed} minutes. Keep it open until the room is down to {target}.', { elapsed: 12, target: '24\u00a0°C' }]);
+  // A half degree is written as the reader's language writes it.
+  const comma = (value, digits) => value.toFixed(digits).replace('.', ',');
+  assert.deepEqual(airHeadline(going(12, 24.5), window, true, true, comma)[1], { elapsed: 12, target: '24,5\u00a0°C' });
+  // An integration that does not send it yet: no number, the same promise.
+  assert.deepEqual(airHeadline(going(0.4, null), window), ['The window was just opened. Keep it open until the room is cool enough.']);
+  assert.deepEqual(airHeadline(going(1, null), window), ['Window open for 1 minute. Keep it open until the room is cool enough.']);
+  assert.deepEqual(airHeadline(going(12, null), window), ['Window open for {elapsed} minutes. Keep it open until the room is cool enough.', { elapsed: 12 }]);
   for (const language of ['nl', 'de', 'fr', 'es']) {
-    for (const elapsed of [0.4, 1, 12]) assert.ok(PANEL_TRANSLATIONS[language][airHeadline(going(elapsed), window)[0]], language);
+    for (const elapsed of [0.4, 1, 12]) {
+      for (const cool_to of [24, null]) assert.ok(PANEL_TRANSLATIONS[language][airHeadline(going(elapsed, cool_to), window)[0]], language);
+    }
   }
 
   // It never had one: an airing like any other, with a line under it that
@@ -712,17 +739,27 @@ test('an airing to cool down follows the outdoor temperature', () => {
   assert.ok(source.includes("const label = this._t('Outdoor temperature is unknown');"));
   assert.ok(source.includes("title=${this._t('Check the weather source and the outdoor temperature sensor in the settings, so the advice knows the outdoor air.')}"));
   assert.ok(!source.includes('No outdoor weather found'));
-  // On a phone the sentence gets the line under the title, so it is not cut.
-  // That line is a copy after the cog, and the one next to the title is
-  // hidden there: the keyboard and a screen reader meet the cog first, as
-  // the eye does.
-  assert.ok(source.includes("${outdoorShown && overview.outdoor.temperature == null ? this._renderOutdoor(overview, admin, true) : nothing}"));
+  // On a phone the outdoor reading gets the line under the title, the
+  // sentence that it is unknown as well as the numbers: next to a long title
+  // a number would be cut short. That line is a copy after the cog, and the
+  // one next to the title is hidden there: the keyboard and a screen reader
+  // meet the cog first, as the eye does, and exactly one of the two is shown.
+  assert.ok(source.includes("${outdoorShown ? this._renderOutdoor(overview, admin) : nothing}"));
+  assert.ok(source.includes("${outdoorShown ? this._renderOutdoor(overview, admin, true) : nothing}"));
   assert.ok(source.indexOf('data-air-settings aria-label') < source.indexOf('this._renderOutdoor(overview, admin, true)'));
   assert.ok(source.includes("const kind = below ? 'outdoor missing below' : 'outdoor missing';"));
+  // The copy of a known reading has the words, as its own line has room.
+  assert.ok(source.includes('if (below) return html`<span class="outdoor below"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span>${text}</span></span>`;'));
   assert.ok(source.includes('.outdoor.below { display: none; }'));
-  assert.ok(source.includes('.head-side .outdoor.missing { display: none; }'));
+  assert.ok(source.includes('.section-header:has(.outdoor) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }'));
+  assert.ok(source.includes('.head-side .outdoor { display: none; }'));
+  assert.ok(!source.includes('.head-side .outdoor.missing { display: none; }'));
   assert.ok(source.includes('.outdoor.below { display: inline-flex; grid-column: 1 / -1; justify-self: start; max-width: 100%; }'));
   assert.ok(source.indexOf('.outdoor.below { display: none; }') < source.indexOf('.outdoor.below { display: inline-flex;'));
+  assert.ok(source.indexOf('@media (max-width: 480px)') < source.indexOf('.head-side .outdoor { display: none; }'));
+  // The sentence with the temperature a room cools down to gets the number
+  // format of the card, so 24,5 is written as the other readings on it.
+  assert.ok(source.includes('this._p(airHeadline(advice, room.plan, admin, !nothingToChoose, this._number))'));
   for (const language of ['nl', 'de', 'fr', 'es']) {
     for (const text of [
       'Outdoor temperature is unknown',
@@ -735,7 +772,19 @@ test('an airing to cool down follows the outdoor temperature', () => {
     }
     assert.equal(PANEL_TRANSLATIONS[language]['No outdoor weather found'], undefined);
   }
-  assert.equal(panelText({ language: 'nl' }, 'It is no longer cooler outside than inside. Close the window to keep the heat out.'), 'Buiten is het niet meer koeler dan binnen. Doe het raam dicht om de warmte buiten te houden.');
+  assert.equal(panelText({ language: 'nl' }, 'It is no longer cooler outside than inside. Close the window before the heat comes in.'), 'Buiten is het niet meer koeler dan binnen. Doe het raam dicht voordat de warmte binnenkomt.');
+  // The old ending said the heat was already there to keep out.
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    assert.equal(PANEL_TRANSLATIONS[language]['It is no longer cooler outside than inside. Close the window to keep the heat out.'], undefined);
+  }
+  // The French asks whether the air still cools the room, not whether it feels cool.
+  assert.equal(
+    panelText({ language: 'fr' }, 'The outdoor temperature is unknown. Close the window once the air coming in no longer feels cooler.'),
+    "La température extérieure est inconnue. Fermez la fenêtre dès que l'air qui entre ne vous semble plus rafraîchir la pièce.",
+  );
+  for (const [english, french] of Object.entries(PANEL_TRANSLATIONS.fr)) {
+    if (english.startsWith('The outdoor temperature is unknown. Close')) assert.ok(french.endsWith('ne vous semble plus rafraîchir la pièce.'), english);
+  }
   assert.equal(panelText({ language: 'de' }, 'The outdoor temperature is unknown. Close the window once the air coming in no longer feels cooler.'), 'Die Außentemperatur ist unbekannt. Schließen Sie das Fenster, sobald sich die hereinkommende Luft nicht mehr kühler anfühlt.');
 });
 
@@ -821,9 +870,12 @@ test('a shared window closing for another room names that room', () => {
   const limit = advice({ state: 'close_window', close_reason: 'limit', close_from: { room_name: 'Bathroom', cooled: null } });
   assert.deepEqual(airHeadline(limit, { has_window: false, via_names: ['Hall'] }),
     ['Close the window in {rooms} now so {other} stays warm. Air again a little later.', { rooms: ['Hall'], other: 'Bathroom' }]);
-  // Heat is about outside: no other room is named.
+  // The heat as well: it is warmer outside than in that room.
   const heat = advice({ state: 'close_window', close_reason: 'heat', close_from: { room_name: 'Bathroom', cooled: null } });
-  assert.deepEqual(airHeadline(heat, window), ['It is warmer outside than inside now. Close the window to keep the heat out.']);
+  assert.deepEqual(airHeadline(heat, window), ['It is warmer outside than in {other} now. Close the window to keep the heat out.', { other: 'Bathroom' }]);
+  // Without a name to give, the plain sentence.
+  const nameless = advice({ state: 'close_window', close_reason: 'heat', close_from: { room_name: '', cooled: null } });
+  assert.deepEqual(airHeadline(nameless, window), ['It is warmer outside than inside now. Close the window to keep the heat out.']);
 });
 
 test('a short advice on a hot or humid day says why', () => {
@@ -1195,6 +1247,20 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   // that it goes on, not that it ended.
   assert.ok(source.includes("} else if (roomId && error?.code === 'airing_goes_on') {"));
   assert.ok(source.includes("this._notice(roomId, this._t('A window contact now confirms this airing. It is still going on.'), false, true);"));
+  // That an action failed is not taken away after a few seconds, as what it
+  // did is: it has no timer, goes with the next action on the card, and
+  // otherwise stays for as long as the refreshed card shows the same.
+  const notice = source.slice(source.indexOf('private _notice(roomId: string'), source.indexOf('private _holdError('));
+  assert.ok(notice.indexOf('if (error) return;') > notice.indexOf('this._notices = { ...this._notices, [roomId]: { text, error, info, state } };'));
+  assert.ok(notice.indexOf('if (error) return;') < notice.indexOf('this._noticeTimers.set(roomId, window.setTimeout('));
+  const act = source.slice(source.indexOf('private async _act('), source.indexOf('private _clearNotice('));
+  assert.ok(act.includes('if (roomId && this._notices[roomId]?.error) this._clearNotice(roomId);'));
+  assert.ok(act.indexOf('this._notices[roomId]?.error') < act.indexOf('await this.hass.callWS<AirOverview>(message)'));
+  assert.ok(act.includes("} else if (roomId) this._notice(roomId, this._t('That did not work. Try again in a moment.'), true);"));
+  assert.ok(act.indexOf('if (roomId) this._holdError(roomId);') > act.indexOf('void this._load().then(() => {'));
+  const hold = source.slice(source.indexOf('private _holdError('), source.indexOf('private _pruneNotices('));
+  assert.ok(hold.includes('if (!said?.error || said.state !== undefined) return;'));
+  assert.ok(hold.includes('this._notices = { ...this._notices, [roomId]: { ...said, state: this._shown(room) } };'));
   // A room with only fixed glazing: its settings are one press away, also
   // with no room to choose.
   assert.ok(source.includes("const choose = Boolean(admin && room.plan.route_missing && !advice.airing && (!nothingToChoose || fixedOnly));"));

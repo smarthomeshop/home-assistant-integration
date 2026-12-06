@@ -34,6 +34,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import SpeedConverter, TemperatureConverter
 
+from .air_advice import COOLER_HOLD_DEGREES
 from .air_geometry import airing_capacity, airing_routes, room_volume
 from .air_learning import default_model
 from .air_messages import action_titles, build_message, still_open_message, test_message
@@ -93,6 +94,8 @@ _CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "not_cooler", "hu
 # Reasons that are about the window and so close it for every room at it.
 # "humid" and "not_cooler" are about one room: its target is out of reach,
 # as the outdoor air is as humid or as warm as the room, not the window.
+# The heat of a room behind the window is about that room alone as well,
+# while the room at the window still loses warmth through it.
 _WINDOW_LIMITS = ("heat", "cooled", "limit", "brief", "long")
 # The advice takes these back once it is clearly cooler outside again: their
 # message then comes off the phones, and may be sent again.
@@ -2290,6 +2293,43 @@ def _share_windows(
         reason = before[room_id][1]
         return _CLOSE_PRIORITY.index(reason) if reason in _CLOSE_PRIORITY else len(_CLOSE_PRIORITY)
 
+    def own_heat(room_id: str) -> bool:
+        """Whether the heat this room closes for is about this room alone.
+
+        A room without a window of its own gets its air through the room at
+        the window. While that room is warmer than it is outside and still
+        airs for itself, the open window cools it, and the air that reaches
+        the room behind it is no warmer for it: closing would only stop the
+        room at the window.
+        """
+        outdoor = data[room_id].get("outdoor_temperature")
+        if before[room_id] != ("close_window", "heat") or outdoor is None:
+            return False
+
+        def cools(other: str) -> bool:
+            """Whether that room is warmer than it is outside."""
+            temperature = data[other].get("temperature")
+            # A window this heat closed opens again for a room that is clearly
+            # warmer than it is outside, so a reading that wavers around the
+            # outdoor one does not close and open it in turns.
+            session = (runtime.get(other) or {}).get("session")
+            closed = isinstance(session, dict) and session.get("group_close_reason") == "heat"
+            return temperature is not None and temperature > outdoor + (
+                COOLER_HOLD_DEGREES if closed else 0.0
+            )
+
+        # Only a room without a window has other rooms as its windows.
+        return any(
+            other in windows[room_id]
+            and before[other][0] == "airing"
+            and not _follows(data[other]["airing"])
+            and cools(other)
+            for other in sharing[room_id]
+        )
+
+    # Worked out once, on how the rooms stood before this update.
+    alone = {room_id: own_heat(room_id) for room_id in airing}
+
     for room_id in airing:
         room = data[room_id]
         nearby = [room_id, *sorted(linked[room_id] - {room_id})]
@@ -2298,7 +2338,9 @@ def _share_windows(
         closing = [
             other
             for other in nearby
-            if before[other][0] == "close_window" and before[other][1] in _WINDOW_LIMITS
+            if before[other][0] == "close_window"
+            and before[other][1] in _WINDOW_LIMITS
+            and not alone[other]
         ]
         if closing:
             # The most pressing reason wins, from this room itself when it can.
@@ -2326,6 +2368,10 @@ def _share_windows(
                     # So the room warms up afterwards as if it closed itself.
                     session["group_close_reason"] = reason
             continue
+        session = (runtime.get(room_id) or {}).get("session")
+        if isinstance(session, dict) and session.get("group_close_reason") == "heat":
+            # The heat of another room closes this window no more.
+            del session["group_close_reason"]
         # An airing nothing in its own room judges, such as one without
         # readings, does not keep the window open for the others.
         waiting = [
@@ -2337,7 +2383,12 @@ def _share_windows(
         # As warm outside as in this room: it cools no more, and no heat
         # comes in for the others.
         stays_warm = before[room_id] == ("close_window", "not_cooler")
-        done_here = before[room_id][0] == "aired_enough" or dried_out or stays_warm
+        # Warmer outside than in this room, which the room at the window
+        # does not let in.
+        warmer_out = alone[room_id]
+        done_here = (
+            before[room_id][0] == "aired_enough" or dried_out or stays_warm or warmer_out
+        )
         if done_here and waiting:
             # Done here, but the window is still doing its work elsewhere.
             room["state"] = "airing"
@@ -2345,9 +2396,10 @@ def _share_windows(
             room["airing"] = {
                 **room["airing"],
                 # Not fresh-and-done: this room cannot get any drier now,
-                # or any cooler.
+                # or any cooler, or it is warmer outside than in here.
                 "humid": dried_out,
                 "not_cooler": stays_warm,
+                "warmer_outside": warmer_out,
                 "waiting_for": [data[other]["room_name"] for other in waiting],
                 "remaining_minutes": max(
                     (

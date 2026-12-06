@@ -690,6 +690,8 @@ def test_a_missed_temperature_reading_does_not_hand_an_airing_to_the_clock():
     assert room.result["state"] == "airing"
     assert room.result["airing"]["unmeasured"] is False
     assert room.result["airing"]["cooling"] is True
+    # The card names the temperature the airing goes down to.
+    assert room.result["airing"]["cool_to"] == AirSettings().cooling_from == 24.0
     # Missing for longer: not held any more.
     room.step(11, temperature=None)
     assert room.result["temperature"] is None
@@ -845,8 +847,11 @@ def test_a_cooling_airing_closes_when_it_is_no_longer_cooler_outside():
     # and says nothing new.
     assert room.step(5, outdoor={**evening, "temperature": 26.7}) == []
     assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
-    # Warmer outside: the heat comes in now. Still one advice to close.
+    # A few tenths warmer outside is still about as warm.
     assert room.step(5, outdoor={**evening, "temperature": 27.4}) == []
+    assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
+    # Clearly warmer outside: the heat comes in now. Still one advice to close.
+    assert room.step(5, outdoor={**evening, "temperature": 27.6}) == []
     assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
     assert room.step(5, outdoor={**evening, "temperature": 26.7}) == []
     assert (room.result["state"], room.result["close_reason"]) == ("close_window", "heat")
@@ -1257,6 +1262,7 @@ def test_a_request_for_fresh_air_in_a_warm_room_stays_one_for_fresh_air():
     assert room.state["asked_reasons"] == ["co2"]
     room.step(window_open=True)
     assert room.state["session"]["cooling"] is False
+    assert room.result["airing"]["cool_to"] is None
     assert room.state["session"]["planned_minutes"] == planned
     # Once the request is over, nothing is held any more.
     room.step(window_open=False, co2=700.0)
@@ -1842,6 +1848,75 @@ def test_a_held_co2_reading_at_the_start_is_not_learned_from():
     assert finished(False)["tracer"] == "co2"
     # Held from a reading minutes before: not from the CO2.
     assert finished(True).get("tracer") != "co2"
+
+
+def test_a_held_temperature_or_humidity_at_either_end_is_not_learned_from():
+    def aired(co2=True, missed=None, when=(), close_after=8):
+        """One airing in which a sensor misses readings at the named moments."""
+        room = Room(
+            co2=1500.0 if co2 else None,
+            humidity=70.0 if co2 else 75.0,
+            occupied=True if co2 else None,
+        )
+        for _ in range(3):
+            room.step()
+        if "opening" in when:
+            # Quiet for the minutes before the window opens, and as it opens.
+            room.step(3, **{missed: None})
+        room.step(window_open=True)
+        assert room.state["session"]["start"]["held"] == ([missed] if "opening" in when else [])
+        for minute in range(1, close_after + 1):
+            values = {
+                "temperature": 20.0 - minute * 0.3,
+                "humidity": 70.0 - minute * 3 if co2 else 75.0 - minute * 4,
+            }
+            if co2:
+                values["co2"] = 420 + (1500 - 420) * math.exp(-minute / 5)
+            if minute in when:
+                values[missed] = None
+            room.step(**values)
+        reached = (room.state["session"].get("reached") or {}).get("minutes")
+        room.step(window_open=False, **({missed: None} if "close" in when else {}))
+        return reached, room.events[-1]["learned"]
+
+    # Every reading measured: the CO2 teaches the air exchange and the
+    # temperature how fast the room cools. Done after seven minutes.
+    done, fresh = aired()
+    assert done == 7.0
+    assert (fresh["tracer"], "thermal_time_constant" in fresh) == ("co2", True)
+    # The temperature at the opening was a reading of minutes before: how far
+    # the room cooled since then is not what this airing did. Its CO2 still
+    # teaches the same.
+    done, held = aired(missed="temperature", when=("opening",))
+    assert held == {key: fresh[key] for key in ("minutes", "tracer", "time_constant")}
+    # The same when it was held at the moment the room was done, which is
+    # where the lesson ends, although it reported again before the close.
+    done, held = aired(missed="temperature", when=(6, 7))
+    assert done == 7.0
+    assert held == {key: fresh[key] for key in ("minutes", "tracer", "time_constant")}
+    # Closed before the room was done: the lesson ends at the close.
+    done, early = aired(close_after=4)
+    assert done is None
+    assert "thermal_time_constant" in early
+    done, held = aired(missed="temperature", when=("close",), close_after=4)
+    assert held == {key: early[key] for key in ("minutes", "tracer", "time_constant")}
+    # A held humidity says nothing about the temperature.
+    assert aired(missed="humidity", when=("opening",))[1] == fresh
+
+    # Without a CO2 sensor the humidity teaches the air exchange.
+    done, fresh = aired(co2=False)
+    assert done == 4.0
+    assert (fresh["tracer"], "thermal_time_constant" in fresh) == ("humidity", True)
+    # A held humidity at the opening: nothing about the air exchange, and the
+    # temperature still teaches how fast the room cools.
+    done, held = aired(co2=False, missed="humidity", when=("opening",))
+    assert held == {key: fresh[key] for key in ("minutes", "thermal_time_constant")}
+    # A held temperature: the moisture in the air is worked out with it, so
+    # neither is learned from.
+    assert aired(co2=False, missed="temperature", when=("opening",))[1] == {"minutes": 4.0}
+    # Held at the close, minutes after the room was done: the lesson ended
+    # where it was done, on measured readings.
+    assert aired(co2=False, missed="humidity", when=("close",)) == (done, fresh)
 
 
 def test_a_brief_airing_follows_a_request_kept_open_to_cool_a_room():

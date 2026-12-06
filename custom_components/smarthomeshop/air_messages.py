@@ -44,12 +44,13 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "The room has cooled by {cooled} °C. Close {the_window} to keep the warmth in.",
         "close_long": "Aired for {elapsed} minutes. Close {the_window} to keep the warmth in.",
         "close_heat": "It is warmer outside than inside now. Close {the_window} to keep the heat out.",
-        "close_not_cooler": "It is no longer cooler outside than inside. Close {the_window} to keep the heat out.",
+        "close_not_cooler": "It is no longer cooler outside than inside. Close {the_window} before the heat comes in.",
         "close_limit": "Close {the_window} now so the room stays warm. Air again a little later.",
         "cool_title": "{room}: cool enough",
         "enough_cool": "The room is down to {temperature} °C. You can close {the_window}.",
         "close_cooled_from": "{other} has cooled by {cooled} °C. Close {the_window} to keep the warmth in.",
         "close_limit_from": "Close {the_window} now so {other} stays warm. Air again a little later.",
+        "close_heat_from": "It is warmer outside than in {other} now. Close {the_window} to keep the heat out.",
         "mould_hours": "Over the past {hours} hours the estimated humidity near the coldest wall was about {surface}%. If it stays that high, mould can grow.",
         "close_humid": "The room is now about as humid as the air outside, so airing longer does not dry it. Close {the_window}.",
         "close_brief": "The planned time is over. Close {the_window} now: {why}",
@@ -111,12 +112,13 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "De kamer is {cooled} °C afgekoeld. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_long": "Al {elapsed} minuten gelucht. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_heat": "Buiten is het nu warmer dan binnen. Doe {the_window} dicht om de warmte buiten te houden.",
-        "close_not_cooler": "Buiten is het niet meer koeler dan binnen. Doe {the_window} dicht om de warmte buiten te houden.",
+        "close_not_cooler": "Buiten is het niet meer koeler dan binnen. Doe {the_window} dicht voordat de warmte binnenkomt.",
         "close_limit": "Doe {the_window} nu dicht, zodat de kamer warm blijft. Lucht straks nog een keer.",
         "cool_title": "{room}: koel genoeg",
         "enough_cool": "De kamer is gezakt naar {temperature} °C. Je kunt {the_window} dichtdoen.",
         "close_cooled_from": "{other} is {cooled} °C afgekoeld. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_limit_from": "Doe {the_window} nu dicht, zodat {other} warm blijft. Lucht straks nog een keer.",
+        "close_heat_from": "Buiten is het nu warmer dan in {other}. Doe {the_window} dicht om de warmte buiten te houden.",
         "mould_hours": "De afgelopen {hours} uur was de geschatte luchtvochtigheid bij de koudste muur ongeveer {surface}%. Blijft dat zo, dan kan er schimmel groeien.",
         "close_humid": "De kamer is nu ongeveer even vochtig als de buitenlucht, dus langer luchten droogt niet meer. Doe {the_window} dicht.",
         "close_brief": "De geplande tijd is om. Doe {the_window} nu dicht: {why}",
@@ -178,12 +180,13 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "Der Raum ist um {cooled} °C abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_long": "Seit {elapsed} Minuten gelüftet. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_heat": "Draußen ist es jetzt wärmer als drinnen. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
-        "close_not_cooler": "Draußen ist es nicht mehr kühler als drinnen. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
+        "close_not_cooler": "Draußen ist es nicht mehr kühler als drinnen. Schließen Sie {the_window}, bevor die Hitze hereinkommt.",
         "close_limit": "Schließen Sie {the_window} jetzt, damit der Raum warm bleibt. Lüften Sie etwas später noch einmal.",
         "cool_title": "{room}: kühl genug",
         "enough_cool": "Der Raum ist auf {temperature} °C gesunken. Sie können {the_window} schließen.",
         "close_cooled_from": "{other} ist um {cooled} °C abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_limit_from": "Schließen Sie {the_window} jetzt, damit {other} warm bleibt. Lüften Sie etwas später noch einmal.",
+        "close_heat_from": "Draußen ist es jetzt wärmer als in {other}. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
         "mould_hours": "In den vergangenen {hours} Stunden lag die geschätzte Luftfeuchtigkeit an der kältesten Wand bei etwa {surface}%. Bleibt das so, kann sich Schimmel bilden.",
         "close_humid": "Der Raum ist jetzt etwa so feucht wie die Außenluft, längeres Lüften trocknet ihn nicht mehr. Schließen Sie {the_window}.",
         "close_brief": "Die geplante Zeit ist um. Schließen Sie {the_window} jetzt: {why}",
@@ -241,16 +244,17 @@ _TEXT: dict[str, dict[str, str]] = {
         "enough_co2": "Le CO2 est descendu à {co2} ppm. Vous pouvez fermer {the_window}.",
         "enough_time": "La durée d'aération prévue est écoulée. Vous pouvez fermer {the_window}.",
         "enough_cool_unknown": "La température est maintenant inconnue. Fermez {the_window} dès que la pièce vous semble assez fraîche.",
-        "enough_outdoor_unknown": "La température extérieure est inconnue. Fermez {the_window} dès que l'air qui entre ne vous semble plus frais.",
+        "enough_outdoor_unknown": "La température extérieure est inconnue. Fermez {the_window} dès que l'air qui entre ne vous semble plus rafraîchir la pièce.",
         "close_cooled": "La pièce a perdu {cooled} °C. Fermez {the_window} pour garder la chaleur.",
         "close_long": "Aération depuis {elapsed} minutes. Fermez {the_window} pour garder la chaleur.",
         "close_heat": "Il fait maintenant plus chaud dehors que dedans. Fermez {the_window} pour garder la chaleur dehors.",
-        "close_not_cooler": "Il fait maintenant au moins aussi chaud dehors que dedans. Fermez {the_window} pour garder la chaleur dehors.",
+        "close_not_cooler": "Il fait maintenant au moins aussi chaud dehors que dedans. Fermez {the_window} avant que la chaleur n'entre.",
         "close_limit": "Fermez {the_window} maintenant pour garder la pièce au chaud. Aérez de nouveau un peu plus tard.",
         "cool_title": "{room} : assez frais",
         "enough_cool": "La pièce est descendue à {temperature} °C. Vous pouvez fermer {the_window}.",
         "close_cooled_from": "{other} a perdu {cooled} °C. Fermez {the_window} pour garder la chaleur.",
         "close_limit_from": "Fermez {the_window} maintenant pour garder {other} au chaud. Aérez de nouveau un peu plus tard.",
+        "close_heat_from": "Il fait maintenant plus chaud dehors que dans {other}. Fermez {the_window} pour garder la chaleur dehors.",
         "mould_hours": "Ces dernières {hours} heures, l'humidité estimée près du mur le plus froid était d'environ {surface}%. Si cela dure, de la moisissure peut se former.",
         "close_humid": "La pièce est maintenant à peu près aussi humide que l'air extérieur : aérer plus longtemps ne l'assèche plus. Fermez {the_window}.",
         "close_brief": "Le temps prévu est écoulé. Fermez {the_window} maintenant : {why}",
@@ -312,12 +316,13 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "La habitación se ha enfriado {cooled} °C. Cierra {the_window} para conservar el calor.",
         "close_long": "Llevas {elapsed} minutos ventilando. Cierra {the_window} para conservar el calor.",
         "close_heat": "Ahora hace más calor fuera que dentro. Cierra {the_window} para que no entre el calor.",
-        "close_not_cooler": "Fuera ya no hace más fresco que dentro. Cierra {the_window} para que no entre el calor.",
+        "close_not_cooler": "Fuera ya no hace más fresco que dentro. Cierra {the_window} antes de que entre el calor.",
         "close_limit": "Cierra {the_window} ahora para que la habitación siga caliente. Vuelve a ventilar un poco más tarde.",
         "cool_title": "{room}: ya está fresco",
         "enough_cool": "La habitación ha bajado a {temperature} °C. Puedes cerrar {the_window}.",
         "close_cooled_from": "{other} se ha enfriado {cooled} °C. Cierra {the_window} para conservar el calor.",
         "close_limit_from": "Cierra {the_window} ahora para que {other} siga caliente. Vuelve a ventilar un poco más tarde.",
+        "close_heat_from": "Ahora hace más calor fuera que en {other}. Cierra {the_window} para que no entre el calor.",
         "mould_hours": "En las últimas {hours} horas, la humedad estimada junto a la pared más fría fue de un {surface}%. Si sigue así, puede aparecer moho.",
         "close_humid": "La habitación ya está casi tan húmeda como el aire de fuera, así que ventilar más no la seca. Cierra {the_window}.",
         "close_brief": "El tiempo previsto ha terminado. Cierra {the_window} ahora: {why}",
@@ -464,9 +469,15 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
         if reason in ("limit", "brief", "humid"):
             # The airing went as planned: time to close, as the card says.
             title = text["routine_title"].format(room=name, the_window=the_window)
+        if reason == "heat" and source.get("room_name"):
+            # The shared window closes for the heat in another room, which
+            # the readings of this room need not show: name that room.
+            return title, text["close_heat_from"].format(
+                other=source["room_name"], the_window=the_window
+            )
         if reason in ("heat", "not_cooler"):
-            # Warmer outside lets the heat in. Only as warm as inside does
-            # not, but an airing to cool down gains nothing from it.
+            # Warmer outside lets the heat in. About as warm as inside does
+            # not yet, but an airing to cool down gains nothing from it.
             return title, text[f"close_{reason}"].format(the_window=the_window)
         if reason == "brief":
             # Advised briefly: the planned time ends it, for the reason the

@@ -380,6 +380,14 @@ def step_room(
     # room does not look different for a moment.
     temperature = _hold_reading(state, "temperature", temperature, now)
     humidity = _hold_reading(state, "humidity", humidity, now)
+    held_now = [
+        key
+        for key, measured, used in (
+            ("temperature", measured_temperature, temperature),
+            ("humidity", measured_humidity, humidity),
+        )
+        if measured is None and used is not None
+    ]
 
     volume = volume or DEFAULT_ROOM_VOLUME_M3
     opening = opening or DEFAULT_OPENING
@@ -641,6 +649,8 @@ def step_room(
                 "any_co2": effective_co2 if first.get("co2") is None else first["co2"],
                 "absolute_humidity": first.get("absolute_humidity"),
                 "temperature": first.get("temperature"),
+                # A temperature or humidity that was a held reading.
+                "held": list(first.get("held") or []),
                 # Which readings noticed it, and so tell when it ends.
                 "signal": first.get("signal"),
             },
@@ -665,6 +675,9 @@ def step_room(
         "co2": co2,
         "absolute_humidity": indoor_absolute,
         "temperature": temperature,
+        # Readings that stand in for a missed one: fine to show and to judge
+        # the airing by, but minutes old, so not what an airing teaches.
+        "held": held_now,
     }
     if session is None:
         if window_open is True:
@@ -776,6 +789,7 @@ def step_room(
                 "co2": co2,
                 "absolute_humidity": indoor_absolute,
                 "temperature": temperature,
+                "held": held_now,
                 # How far the outdoor air moved up to here.
                 "outdoor_span": {
                     key: list(value) for key, value in session["outdoor_span"].items()
@@ -833,6 +847,8 @@ def step_room(
             # Aired to cool the room: "cool enough" is about this, not about
             # which need was highest when it started.
             "cooling": bool(session.get("cooling")),
+            # The temperature at which such an airing is done.
+            "cool_to": limits.cooling_from if session.get("cooling") else None,
         }
 
     snoozed_until = _parse(state["snoozed_until"])
@@ -1011,7 +1027,9 @@ def _finish(
         # where a small sensor error becomes a large error in the measured
         # exchange. The moment the target was reached measures it better.
         learn_minutes = reached["minutes"]
-        learn_end = {key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature")}
+        learn_end = {
+            key: reached.get(key) for key in ("co2", "absolute_humidity", "temperature", "held")
+        }
         outdoor_span = reached.get("outdoor_span")
     seen = False
     start = session.get("start") or {}
@@ -1019,9 +1037,14 @@ def _finish(
         # The CO2 at the start was a held reading: learn from the rest.
         start = {**start, "co2": None}
     mixed = set(session.get("mixed") or [])
+    # A temperature or humidity that stood in for a missed reading at either
+    # end may be minutes old, like the held CO2 at the start: the change since
+    # then is not what this airing did.
+    mixed |= set(start.get("held") or []) | set(learn_end.get("held") or [])
     if mixed:
-        # Other sensors at the end than at the start: those readings are not
-        # compared, the rest is learned from.
+        # Other sensors at the end than at the start, or a reading that was
+        # not measured there: those readings are not compared, the rest is
+        # learned from.
         drop = {"co2"} & mixed
         if "temperature" in mixed:
             drop |= {"temperature", "absolute_humidity"}

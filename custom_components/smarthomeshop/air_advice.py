@@ -77,6 +77,10 @@ COOLING_MARGIN = 2.0
 # An airing that was told to close, as it is warmer outside or no longer
 # cooler, stays that way until the outdoor air is this much cooler again.
 COOLER_HOLD_DEGREES = 0.5
+# For a room that airs to cool down, outdoor air up to this much warmer still
+# counts as just as warm: an outdoor reading and a room's do not agree to the
+# tenth of a degree, and that little is no heat to close a shared window for.
+AS_WARM_DEGREES = 0.5
 
 STATES = (
     "ok",
@@ -886,7 +890,8 @@ def airing_progress(
         and now.outdoor_temperature is not None
         and now.temperature >= settings.cooling_from
         and (
-            now.outdoor_temperature > now.temperature
+            now.outdoor_temperature
+            > now.temperature + (AS_WARM_DEGREES if cooling else 0.0)
             or (
                 closing == "heat"
                 and now.outdoor_temperature >= now.temperature - COOLER_HOLD_DEGREES
@@ -909,9 +914,9 @@ def airing_progress(
         and now.outdoor_temperature
         >= now.temperature - (COOLER_HOLD_DEGREES if closing == "not_cooler" else 0.0)
     ):
-        # Aired to cool down, and it is only as warm outside as inside: no
-        # heat comes in, but the open window does not cool this room any
-        # more. It holds like the heat does.
+        # Aired to cool down, and it is about as warm outside as inside: no
+        # heat to speak of comes in, but the open window does not cool this
+        # room any more. It holds like the heat does.
         close_reason = "not_cooler"
     elif (
         closing in ("heat", "not_cooler")

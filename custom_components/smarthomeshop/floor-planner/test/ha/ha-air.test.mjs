@@ -335,6 +335,8 @@ test('every line that names rooms has a form for more windows', () => {
         assert.match(text.heldTime, /\{rooms\}/);
         assert.match(text.heldCool, /\{rooms\}/);
         assert.match(text.heldHumid, /\{rooms\}/);
+        assert.match(text.heldWarm, /\{rooms\}/);
+        assert.match(text.heldHeat, /\{rooms\}/);
         assert.match(text.laterVia, /\{rooms\}/);
         assert.match(text.warm, /\{minutes\}/);
         assert.ok(text.humid && text.humidMany, `${language}.humid`);
@@ -391,6 +393,9 @@ test('a held room says only what is known about its own air', () => {
         dry: advice({ state: 'airing', airing: { elapsed_minutes: 12, planned_minutes: 10, humid: true, waiting_for: ['Bathroom'] } }),
         // As warm outside as in this room: it cools no more, which is not cool enough.
         warm: advice({ state: 'airing', airing: { elapsed_minutes: 30, cooling: true, not_cooler: true, waiting_for: ['Bathroom'] } }),
+        // Warmer outside than in this room behind the window, past its time:
+        // the heat is what it would have closed for.
+        heat: advice({ state: 'airing', airing: { elapsed_minutes: 32, planned_minutes: 30, timed: true, warmer_outside: true, waiting_for: ['Bathroom'] } }),
         // The highest need at the start says nothing: the airing itself was for fresh air.
         fresh: advice({ state: 'airing', airing_reason: 'cooling', airing: { elapsed_minutes: 9, waiting_for: ['Bathroom'] } }),
     }), 'es', NOW);
@@ -400,6 +405,7 @@ test('a held room says only what is known about its own air', () => {
         cool: { text: 'Ya está fresco, déjala abierta para Bathroom', tone: 'active' },
         dry: { text: 'Ya no seca, déjala abierta para Bathroom', tone: 'active' },
         warm: { text: 'Ya no refresca, déjala abierta para Bathroom', tone: 'active' },
+        heat: { text: 'Más calor fuera, déjala abierta para Bathroom', tone: 'active' },
         fresh: { text: 'Fresco, déjala abierta para Bathroom', tone: 'active' },
     });
     const said = Object.fromEntries(['en', 'nl', 'de', 'fr'].map((language) => [
@@ -411,6 +417,16 @@ test('a held room says only what is known about its own air', () => {
         nl: { text: 'Koelt niet verder af, open laten voor Bathroom', tone: 'active' },
         de: { text: 'Kühlt nicht mehr ab, für Bathroom offen lassen', tone: 'active' },
         fr: { text: 'Ne rafraîchit plus, laissez ouvert pour Bathroom', tone: 'active' },
+    });
+    const heat = Object.fromEntries(['en', 'nl', 'de', 'fr'].map((language) => [
+        language,
+        airRoomNotes(overview({ heat: advice({ state: 'airing', airing: { elapsed_minutes: 32, warmer_outside: true, waiting_for: ['Bathroom'] } }) }), language, NOW).heat.text,
+    ]));
+    assert.deepEqual(heat, {
+        en: 'Warmer outside, keep open for Bathroom',
+        nl: 'Buiten warmer, open laten voor Bathroom',
+        de: 'Draußen wärmer, für Bathroom offen lassen',
+        fr: 'Plus chaud dehors, laissez ouvert pour Bathroom',
     });
 });
 
@@ -473,6 +489,7 @@ test('a long line has a short form that keeps what to do', () => {
         more: [advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 6, extended: true } }), own],
         held: [advice({ state: 'airing', airing: { elapsed_minutes: 9, humid: true, waiting_for: ['Bathroom'] } }), own],
         heldWarm: [advice({ state: 'airing', airing: { elapsed_minutes: 9, cooling: true, not_cooler: true, waiting_for: ['Bathroom'] } }), own],
+        heldHeat: [advice({ state: 'airing', airing: { elapsed_minutes: 9, warmer_outside: true, waiting_for: ['Bathroom'] } }), rooms],
         humid: [advice({ state: 'close_window', close_reason: 'humid' }), own],
         enough: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 9 } }), rooms],
         warm: [advice({ state: 'warming_up', warm_up_minutes: 12 }), own],
@@ -513,6 +530,8 @@ test('a long line has a short form that keeps what to do', () => {
         // whatever it says about its own air.
         assert.ok(shown.held.tiny, language);
         assert.equal(shown.heldWarm.tiny, shown.held.tiny, language);
+        assert.equal(shown.heldHeat.short, shown.heldWarm.short, language);
+        assert.equal(shown.heldHeat.tiny, shown.held.tiny, language);
     }
     // A room aired through another one has no window of its own to close.
     const through = roomNotesWithShort(planned({ enough: states.enough[0] }, { enough: rooms }), 'en', NOW);

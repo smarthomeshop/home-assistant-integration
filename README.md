@@ -186,7 +186,9 @@ What you do with it:
    a window contact or the measurements; when it is not, tap **Mark as
    aired**.
 3. Not now? Tap **Pause reminders** on the card, or **Pause 1 hour** on the
-   message.
+   message. When a button on a card could not do its work, the card says so,
+   and keeps saying it until you use a button on that card again or the card
+   shows something else.
 4. Rooms that share a window get one request: one message, one time, and the
    buttons count for all of them (see **Rooms that share a window** below).
 
@@ -272,20 +274,39 @@ The details:
     under 800 ppm shows the air is fresh and the room says it is aired
     enough. Without such a reading, nothing measured the airing, so the room
     says the planned time is over.
-  - **Cooling down.** An airing to cool the room ends when the room is cool
-    enough, not on CO2, and says so. Until then it follows the outdoor air:
+  - **Cooling down.** An airing to cool the room ends when the room is back at
+    24 °C, not on CO2, and says so. While the window is open its card names
+    that temperature, so the reading on the card shows how far along it is.
+    Until then it follows the outdoor air:
     - **No longer cooler outside.** The open window only cools while it is
-      cooler outside. Once it is as warm outside as inside, or warmer, the
-      card and the message say **Close the window**, to keep the heat out.
-      That holds until it is half a degree cooler outside again, so a reading
+      cooler outside. Once it is about as warm outside as inside, the card and
+      the message say **Close the window** before the heat comes in; once it
+      is more than half a degree warmer outside, to keep the heat out. An
+      outdoor reading and a room's do not agree to the tenth of a degree, so
+      up to half a degree warmer outside counts as just as warm. The advice to
+      close holds until it is half a degree cooler outside again, so a reading
       that wavers around the room's temperature does not take the advice back
       and give it again. Once it is that much cooler again, the airing goes on
       and the message is taken off the phones. Should the outdoor temperature
       stop reporting while the room says to close, that advice stays as it is.
-    - **At a shared window.** Warmer outside than inside lets the heat in, so
-      that closes the window for every room at it. Just as warm outside as in
-      one room lets no heat in: that room cools no more, but the window stays
-      open for a room that still needs air, and its card says for which room.
+    - **At a shared window.** Clearly warmer outside than in a room lets the
+      heat in, so that closes the window for every room at it; the card and
+      the message of another room name the room it is warmer outside than, as
+      their own reading need not show it. About as warm outside as in one room
+      lets no heat to speak of in: that room cools no more, but the window
+      stays open for a room that still needs air, and its card says for which
+      room.
+    - **A room behind the window.** A room without a window of its own gets
+      its air through the room at the window. While that room is warmer than
+      it is outside and still airs for itself, the open window cools it, and
+      closing it would keep no heat out of the room behind it. So when it is
+      warmer outside than in the room behind, that room is done, its card says
+      it is warmer outside than in there, and the window stays open for the
+      room at it. Once the room at the window is done, cools no more, or its
+      temperature is unknown, the heat closes the window for both. It then
+      stays closed until the room at the window is half a degree warmer than
+      it is outside, so a reading that wavers does not close and open it in
+      turns.
     - **The room's temperature is gone.** When it is not reported for more
       than ten minutes, nothing can tell when the room is cool enough. A room
       that was stuffy when the window opened then waits until its CO2 is
@@ -351,7 +372,12 @@ The details:
   forecast: it follows a whole day, not the last hours. An airing during which
   the weather changed (more than 1.5 °C outside, or clearly drier or more
   humid outdoor air) teaches nothing about cooling down or drying, as those
-  are worked out against the outdoor air; its CO2 still counts.
+  are worked out against the outdoor air; its CO2 still counts. The same goes
+  for a temperature or humidity that stood in for a missed reading as the
+  window opened, as the room was done or as the window closed: that value is
+  minutes old, so the room learns nothing about cooling down from a held
+  temperature and nothing about drying from a held temperature or humidity,
+  and still learns from its CO2.
 - **No window contacts needed.** A window contact in the room's area is used
   when there is one. Without it the airing is recognised from the drop in CO2,
   or in cold weather from the room cooling and drying at the same time. The
@@ -447,8 +473,10 @@ The details:
     room does not say close while the other still needs fresh air, and a
     reason to close that is about the window itself (the room got too cold or
     too warm, or the window has been open long enough in the heating season)
-    counts for both, naming the room it is about. A hallway aired through two
-    rooms closes both windows together.
+    counts for both, naming the room it is about. A room that still cools down
+    through the window is not closed for the heat of a room behind it (see **A
+    room behind the window** above). A hallway aired through two rooms closes
+    both windows together.
 - **Cooling down in summer.** From about 26 °C inside the advice is to open
   the windows when it is at least 2 degrees cooler outside, until the room is
   back at 24 °C, and to keep them closed while it is not. An airing that is
@@ -772,8 +800,8 @@ with other rooms, and empty otherwise. What each type adds:
   or `manual`).
 - `close_window`: the `close_reason` (`cooled`, `limit`, `brief`, `long`,
   `heat`, `not_cooler` or `humid`). `heat` is warmer outside than inside;
-  `not_cooler` is an airing to cool down while it is as warm outside as in the
-  room.
+  `not_cooler` is an airing to cool down while it is about as warm outside as
+  in the room, up to half a degree warmer.
 - `aired_enough`: whether it was `measured`. It is false when the time
   decided, so nothing measured that the air is fresh: a reading, the outdoor
   humidity, or the room or outdoor temperature of an airing to cool down was
