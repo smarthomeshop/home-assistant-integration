@@ -32,6 +32,8 @@ export interface AirAiring {
    * it, while it is warmer outside than in this room behind it.
    */
   warmer_outside?: boolean;
+  /** The rooms at the window that it still cools, named while it is. */
+  still_cools?: string[];
   /** Aired to cool the room: it ends on the temperature, not on fresh air. */
   cooling?: boolean;
   /** The temperature at which an airing to cool the room is done. */
@@ -708,7 +710,9 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     // the clock, as dry or as cool as it gets, cool, or fresh.
     if (airing.cool_unknown && airing.outdoor_unknown) return ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.cool_unknown) return ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
-    if (airing.warmer_outside) return ['It is warmer outside than in this room now. Keep the window open a little longer for {rooms}.', { rooms }];
+    // Why a window stays open while it is warmer outside: it still cools
+    // the room it is in. Another room behind it may wait for it as well.
+    if (airing.warmer_outside) return ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open a little longer.', { rooms: airing.still_cools?.length ? airing.still_cools : rooms }];
     if (airing.unmeasured || airing.timed) return ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.humid) return ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
     if (airing.not_cooler) return ['This room will not get any cooler now. Keep the window open a little longer for {rooms}.', { rooms }];
@@ -730,22 +734,24 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
       : ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about {remaining} more minutes.', { elapsed, remaining }];
   }
   // Aired to cool down: no time and no share of the air tells when it is
-  // done, the temperature of the room does. Without an outdoor temperature
-  // the line under it says when to close instead.
+  // done. It ends when the room is cool or when it is no longer cooler
+  // outside, whichever comes first, and the card names both: with more than
+  // that temperature outside the room cannot get down to it. Without an
+  // outdoor temperature the line under it says when to close instead.
   if (airing.cooling && !airing.outdoor_unknown) {
     if (airing.cool_to != null) {
       // The temperature it goes down to, so the reading on the card shows
       // how far along it is. Its unit stays on the line of its number.
       const target = `${number(airing.cool_to, Number.isInteger(airing.cool_to) ? 0 : 1)}\u00a0°C`;
-      if (elapsed < 1) return ['The window was just opened. Keep it open until the room is down to {target}.', { target }];
+      if (elapsed < 1) return ['The window was just opened. Keep it open while it stays cooler outside, until the room is down to {target}.', { target }];
       return elapsed === 1
-        ? ['Window open for 1 minute. Keep it open until the room is down to {target}.', { target }]
-        : ['Window open for {elapsed} minutes. Keep it open until the room is down to {target}.', { elapsed, target }];
+        ? ['Window open for 1 minute. Keep it open while it stays cooler outside, until the room is down to {target}.', { target }]
+        : ['Window open for {elapsed} minutes. Keep it open while it stays cooler outside, until the room is down to {target}.', { elapsed, target }];
     }
-    if (elapsed < 1) return ['The window was just opened. Keep it open until the room is cool enough.'];
+    if (elapsed < 1) return ['The window was just opened. Keep it open while it stays cooler outside, until the room is cool enough.'];
     return elapsed === 1
-      ? ['Window open for 1 minute. Keep it open until the room is cool enough.']
-      : ['Window open for {elapsed} minutes. Keep it open until the room is cool enough.', { elapsed }];
+      ? ['Window open for 1 minute. Keep it open while it stays cooler outside, until the room is cool enough.']
+      : ['Window open for {elapsed} minutes. Keep it open while it stays cooler outside, until the room is cool enough.', { elapsed }];
   }
   if (elapsed < 1) {
     if (!planned) return ['The window was just opened.'];

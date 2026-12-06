@@ -193,6 +193,12 @@ export class AirAdviceSection extends LitElement {
   @state() private _overview: AirOverview | null = null;
   @state() private _error = '';
   /**
+   * Turn on did not work: said with its button until it is pressed again or
+   * the advice is on. The refresh that follows does not take it away, as
+   * nobody has to have been looking just then.
+   */
+  @state() private _enableFailed = false;
+  /**
    * A room whose advice was turned off while an action on its card ran:
    * said above the cards while its card is gone.
    */
@@ -363,6 +369,9 @@ export class AirAdviceSection extends LitElement {
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
     .failed-text { display: flex; align-items: center; gap: 12px; margin: 0; min-width: 0; }
+    /* Turn on did not work: said on a line of its own under the sentence and its button. */
+    .note.enable-failed { flex-wrap: wrap; }
+    .note.enable-failed .status { flex: 1 1 100%; }
     .note.failed-note { flex-wrap: wrap; }
     .note.failed-note .failed-text { flex: 1 1 200px; }
     .note.failed-note .btn { margin-left: auto; }
@@ -676,6 +685,8 @@ export class AirAdviceSection extends LitElement {
 
   protected willUpdate(): void {
     this.toggleAttribute('dark', Boolean(this.hass?.themes?.darkMode));
+    // Turned on after all, here or elsewhere: nothing failed any more.
+    if (this._enableFailed && this._overview?.settings.enabled) this._enableFailed = false;
   }
 
   private _t(source: string, variables: Record<string, string | number> = {}): string {
@@ -782,6 +793,7 @@ export class AirAdviceSection extends LitElement {
     if (scopes.some(item => this._busy[item])) return;
     // What failed before is tried again, or left for something else.
     if (roomId && this._notices[roomId]?.error) this._clearNotice(roomId);
+    if (!roomId) this._enableFailed = false;
     const spot = this._focusSpot();
     this._busy = { ...this._busy, ...Object.fromEntries(scopes.map(item => [item, true])) };
     this._gone = null;
@@ -827,7 +839,9 @@ export class AirAdviceSection extends LitElement {
         // The advice of this room was switched off in the meantime.
         this._notice(roomId, this._t('Air advice was turned off for this room.'), false, true);
       } else if (roomId) this._notice(roomId, this._t('That did not work. Try again in a moment.'), true);
-      else this._error = this._t('That did not work. Try again in a moment.');
+      // The one action without a card, Turn on: said with its button, where
+      // the refresh below does not take it away.
+      else this._enableFailed = true;
       // The card may show an old state now: fetch what is true.
       void this._load().then(() => {
         later?.();
@@ -1740,12 +1754,13 @@ export class AirAdviceSection extends LitElement {
             ${failedShown ? html`<button class="btn" type="button" @click=${() => this._openSettings('', 'phones')}>${this._t('Check the phones')}</button>` : nothing}
           </div>` : nothing}
         ${!overview.settings.enabled ? html`
-          <div class="note">
+          <div class=${this._enableFailed ? 'note enable-failed' : 'note'}>
             <ha-icon icon="mdi:window-open-variant"></ha-icon>
             <span>${this._t('Air advice is turned off.')}${admin ? nothing : html` ${this._t('Ask an administrator to turn it on.')}`}</span>
             ${admin
               ? html`<button class="btn" type="button" aria-disabled=${this._busy.enable ? 'true' : 'false'} @click=${() => !this._busy.enable && this._turnOn()}>${this._busy.enable ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}${this._t('Turn on')}</button>`
               : nothing}
+            ${this._enableFailed ? html`<p class="status error" role="alert" data-enable-failed><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._t('That did not work. Try again in a moment.')}</span></p>` : nothing}
           </div>
         ` : !overview.rooms.length ? html`
           <div class="note">

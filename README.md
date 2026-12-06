@@ -275,9 +275,12 @@ The details:
     enough. Without such a reading, nothing measured the airing, so the room
     says the planned time is over.
   - **Cooling down.** An airing to cool the room ends when the room is back at
-    24 °C, not on CO2, and says so. While the window is open its card names
-    that temperature, so the reading on the card shows how far along it is.
-    Until then it follows the outdoor air:
+    24 °C or when it is no longer cooler outside, whichever comes first, not
+    on CO2, and says so. While the window is open its card names both: keep
+    it open while it stays cooler outside, until the room is down to 24 °C.
+    The reading on the card shows how far along it is. With more than 24 °C
+    outside, airing cannot get the room that cool, and the outdoor air is
+    what ends it:
     - **No longer cooler outside.** The open window only cools while it is
       cooler outside. Once it is about as warm outside as inside, the card and
       the message say **Close the window** before the heat comes in; once it
@@ -301,12 +304,12 @@ The details:
       it is outside and still airs for itself, the open window cools it, and
       closing it would keep no heat out of the room behind it. So when it is
       warmer outside than in the room behind, that room is done, its card says
-      it is warmer outside than in there, and the window stays open for the
-      room at it. Once the room at the window is done, cools no more, or its
-      temperature is unknown, the heat closes the window for both. It then
-      stays closed until the room at the window is half a degree warmer than
-      it is outside, so a reading that wavers does not close and open it in
-      turns.
+      it is warmer outside than in there but that the window still cools the
+      room at it, by name, and the window stays open for that room. Once the
+      room at the window is done, cools no more, or its temperature is
+      unknown, the heat closes the window for both. It then stays closed until
+      the room at the window is half a degree warmer than it is outside, so a
+      reading that wavers does not close and open it in turns.
     - **The room's temperature is gone.** When it is not reported for more
       than ten minutes, nothing can tell when the room is cool enough. A room
       that was stuffy when the window opened then waits until its CO2 is

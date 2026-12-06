@@ -3462,6 +3462,7 @@ def test_the_heat_of_a_room_behind_the_window_closes_it_once_the_room_at_it_cool
         assert (data["bedroom"]["state"], data["bedroom"]["close_reason"]) == ("airing", None)
         assert data["bedroom"]["airing"]["not_cooler"] is True
         assert data["bedroom"]["airing"]["warmer_outside"] is False
+        assert data["bedroom"]["airing"]["still_cools"] == []
         assert data["bedroom"]["airing"]["waiting_for"] == ["Bathroom"]
     assert coordinator.hass.calls == []
     # Past those minutes the heat closes the bathroom's airing. The bedroom
@@ -3505,6 +3506,8 @@ def test_the_heat_of_a_room_behind_the_window_does_not_close_it_for_a_room_that_
     assert data["bathroom"]["airing"]["warmer_outside"] is True
     assert data["bathroom"]["airing"]["not_cooler"] is False
     assert data["bathroom"]["airing"]["waiting_for"] == ["Bedroom"]
+    # The card names the room the window still cools.
+    assert data["bathroom"]["airing"]["still_cools"] == ["Bedroom"]
     assert (data["bedroom"]["state"], data["bedroom"].get("close_from")) == ("airing", None)
     assert "waiting_for" not in data["bedroom"]["airing"]
     # Nothing on the phones and nothing on the bus: no room is told to close.
@@ -3563,6 +3566,7 @@ def test_the_heat_behind_the_window_is_about_that_room_only_while_the_room_at_it
         assert (data["bathroom"]["state"], data["bathroom"]["close_reason"]) == ("airing", None)
         assert data["bathroom"]["airing"]["warmer_outside"] is True
         assert data["bathroom"]["airing"]["waiting_for"] == ["Bedroom"]
+        assert data["bathroom"]["airing"]["still_cools"] == ["Bedroom"]
         assert data["bathroom"]["airing"]["remaining_minutes"] == 12
         assert (data["bedroom"]["state"], data["bedroom"].get("close_from")) == ("airing", None)
         return
@@ -3584,6 +3588,28 @@ def test_the_heat_behind_the_window_does_not_wait_for_another_room_behind_it():
     # bedroom too: it is the bedroom that would have to keep the heat out.
     for room_id in ("bathroom", "bedroom", "study"):
         assert (data[room_id]["state"], data[room_id]["close_reason"]) == ("close_window", "heat")
+
+
+def test_the_held_room_behind_the_window_names_the_rooms_the_window_still_cools():
+    """Two rooms are aired through the bedroom, which cools through its window."""
+    data, runtime = _shared("airing", "close_window", temperature=29.0)
+    data["bathroom"].update({"close_reason": "heat", "temperature": 25.0, "outdoor_temperature": 26.5})
+    # The study behind the bedroom still airs for its own fresh air.
+    data["study"].update(
+        {"has_window": False, "via": ["bedroom"], "state": "airing", "temperature": 25.0}
+    )
+    air_runtime._share_windows(data, runtime)
+    held = data["bathroom"]["airing"]
+    assert (data["bathroom"]["state"], held["warmer_outside"]) == ("airing", True)
+    # The window stays open for both rooms that air on, but only the room at
+    # the window is cooled by it: that is why the heat does not close it.
+    assert held["waiting_for"] == ["Bedroom", "Study"]
+    assert held["still_cools"] == ["Bedroom"]
+    # A room held open for another reason names no such room.
+    data, runtime = _shared("aired_enough", "airing")
+    air_runtime._share_windows(data, runtime)
+    assert data["bedroom"]["airing"]["waiting_for"] == ["Bathroom"]
+    assert data["bedroom"]["airing"]["still_cools"] == []
 
 
 def test_a_window_the_heat_behind_it_closed_opens_again_for_a_clearly_warmer_room():
