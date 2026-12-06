@@ -327,7 +327,7 @@
     },
     "mark_room_aired": {
       "name": "Marquer la pièce comme aérée",
-      "description": "Enregistre qu'une ou plusieurs pièces ont été aérées et termine l'aération en cours dans ces pièces. Une pièce dont un contact de fenêtre indique encore la fenêtre ouverte reste inchangée : cette aération compte d'elle-même dès que la fenêtre est fermée.",
+      "description": "Enregistre qu'une ou plusieurs pièces ont été aérées et termine l'aération en cours dans ces pièces. Une pièce dont un contact de fenêtre indique encore la fenêtre ouverte reste inchangée : cette aération sera enregistrée automatiquement dès que la fenêtre sera fermée.",
       "fields": {
         "device_id": {
           "name": "Pièces",
@@ -423,7 +423,7 @@
       "message": "Ces pièces n'ont encore rien appris, il n'y a donc rien à oublier."
     },
     "window_still_open": {
-      "message": "La fenêtre pour {room} est encore ouverte. L'aération compte d'elle-même une fois la fenêtre fermée."
+      "message": "La fenêtre pour {room} est encore ouverte. L'aération sera enregistrée automatiquement une fois la fenêtre fermée."
     }
   }
 }

@@ -354,6 +354,8 @@ export class AirAdviceSection extends LitElement {
     [data-air-gone]:focus-visible { outline: 2px solid var(--shs-primary); outline-offset: 2px; border-radius: 4px; }
     .status[data-air-gone] { margin-bottom: 12px; font-size: 13px; }
     .status[data-air-gone]:focus-visible { border-radius: 9px; }
+    /* The link reads on with the sentence, and lines up with it where it wraps. */
+    .status[data-air-gone] .link { margin-left: -2px; font-size: inherit; }
     .note.stale { margin-bottom: 12px; color: var(--primary-text-color); border-color: color-mix(in srgb, #f59e0b 45%, var(--divider-color)); background: color-mix(in srgb, #f59e0b 8%, var(--card-background-color)); }
     .note.stale ha-icon { color: #d97706; }
     .failed-text { display: flex; align-items: center; gap: 12px; margin: 0; min-width: 0; }
@@ -505,8 +507,10 @@ export class AirAdviceSection extends LitElement {
     .gone { margin-left: 4px; font-size: 11.5px; font-weight: 600; color: #92400e; }
     .gone-name { color: #92400e; }
     :host([dark]) .gone, :host([dark]) .gone-name { color: #fbbf24; }
-    .limit { display: block; margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
-    .limit:empty { margin: 0; }
+    /* Above the boxes: under the help of a group, or under the field before it. */
+    .limit { display: block; margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
+    .field.choices > .limit { margin: 0 0 6px; }
+    .limit:empty, .field.choices > .limit:empty { margin: 0; }
     .limit.full { color: #92400e; }
     :host([dark]) .limit.full { color: #fbbf24; }
     .sub { margin: 12px 0 0; font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
@@ -611,7 +615,8 @@ export class AirAdviceSection extends LitElement {
    * While the settings are open the page behind them stays as it is: the
    * card is shown once they close.
    * The devices above may still be loading, so the card is put back in
-   * view when the page grows, until it settles or the user scrolls.
+   * view when the page grows, until it settles, the user scrolls or
+   * presses something, or the card or the line is no longer shown.
    */
   private async _showLinked(): Promise<void> {
     if (this._linked === null || !this._overview || this._dialog) return;
@@ -630,11 +635,15 @@ export class AirAdviceSection extends LitElement {
     target ??= this.renderRoot.querySelector<HTMLElement>('.section-header');
     focus ??= this.renderRoot.querySelector<HTMLElement>('h2.section-title');
     if (!target) return;
-    const show = (): void => target.scrollIntoView({ block: 'center' });
+    // Only while it is still shown: a card or a line that went away in the
+    // meantime takes up no room, and the page is not moved to where it was.
+    const show = (): void => { if (target.offsetHeight) target.scrollIntoView({ block: 'center' }); };
     show();
     focus?.focus({ preventScroll: true });
     this._linkSettled?.();
-    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    // A click counts too: a screen reader or voice control presses a button
+    // without a pointer or a key event.
+    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'click'];
     const page = (this.getRootNode() as ShadowRoot).host ?? document.body;
     const observer = new ResizeObserver(show);
     const settled = (): void => {
@@ -1291,9 +1300,10 @@ export class AirAdviceSection extends LitElement {
   }
 
   /**
-   * The line under a group with a limit. It is always there as a polite live
-   * region, so a group that fills up is announced, and empty while the limit
-   * does not matter.
+   * The line above the boxes of a group with a limit, so it is in view
+   * however long the list is. It is always there as a polite live region, so
+   * a group that fills up is announced, and empty while the limit does not
+   * matter.
    */
   private _limitLine(id: string, max: number, capped: boolean, full: boolean): TemplateResult {
     const blocked = capped && full;
@@ -1657,6 +1667,7 @@ export class AirAdviceSection extends LitElement {
     // appears; the region holds the sentence, not the button.
     const failedShown = Boolean(overview.settings.enabled && rooms.length && failedPhones.length);
     // Said while that room is still off, wherever it was turned on again.
+    // Its live region stays in place and holds the sentence, not the link.
     const off = this._gone;
     const gone = off && !rooms.some(room => room.room_id === off.id) ? off : null;
     return html`
@@ -1673,7 +1684,10 @@ export class AirAdviceSection extends LitElement {
           </div>
         </div>
         ${this._error ? html`<p class="status error section-error" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._error}</span></p>` : nothing}
-        <div role="status">${gone ? html`<p class="status info" tabindex="-1" data-air-gone><ha-icon icon="mdi:information-outline"></ha-icon><span>${this._t('Air advice was turned off for {room}.', { room: gone.name })}</span></p>` : nothing}</div>
+        <div class=${gone ? 'status info' : 'gone-slot'} tabindex=${gone ? '-1' : nothing} ?data-air-gone=${Boolean(gone)}>
+          ${gone ? html`<ha-icon icon="mdi:information-outline"></ha-icon>` : nothing}
+          <span><span role="status">${gone ? this._t('Air advice was turned off for {room}.', { room: gone.name }) : nothing}</span>${gone && admin && overview.rooms.some(room => room.room_id === gone.id) ? html` <button class="link" type="button" data-gone-settings @click=${() => this._openSettings(gone.id)}>${this._t('Open the room settings')}</button>` : nothing}</span>
+        </div>
         <div role="status">${overview.settings.enabled && overview.available === false && rooms.length ? html`
           <div class="note stale">
             <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
@@ -2276,6 +2290,7 @@ export class AirAdviceSection extends LitElement {
                   ${sendHelp ? html`<small class="help" id="air-send-to-help">${sendHelp}</small>` : nothing}
                 </div>
                 ${home.notify.targets === 'services' ? html`
+                  ${this._limitLine('air-phones-limit', AIR_MAX_PHONES, phonesCapped, phonesFull)}
                   <div class="checks" role="group" aria-label=${this._t('Chosen phones')} aria-describedby=${[noPhone ? 'air-phones-help' : '', phonesCapped || phonesFull ? 'air-phones-limit' : ''].filter(Boolean).join(' ') || nothing}>
                     ${[...options.notify_services, ...gonePhones].map(service => html`
                       <label class="check">
@@ -2284,7 +2299,6 @@ export class AirAdviceSection extends LitElement {
                       </label>
                     `)}
                   </div>
-                  ${this._limitLine('air-phones-limit', AIR_MAX_PHONES, phonesCapped, phonesFull)}
                   ${noPhone ? html`<small class="phones-help" id="air-phones-help">${this._t('Tick at least one phone, or no messages are sent.')}</small>` : nothing}
                 ` : nothing}
                 <div class="field choices" role="group" aria-labelledby="air-notify-kinds" aria-describedby=${noKind ? 'air-notify-kinds-none air-notify-kinds-help' : 'air-notify-kinds-help'}>
@@ -2497,6 +2511,7 @@ export class AirAdviceSection extends LitElement {
             <div class="field choices" role="group" aria-labelledby="air-via-${id}-label" aria-describedby="air-via-${id}-help${closedVia.length ? ` air-via-${id}-closed` : ''}${viaCapped || viaFull ? ` air-via-${id}-limit` : ''}">
               <span class="label" id="air-via-${id}-label">${this._t('Aired through')}</span>
               <small class="help" id="air-via-${id}-help">${viaHelp}</small>
+              ${this._limitLine(`air-via-${id}-limit`, AIR_MAX_VIA_ROOMS, viaCapped, viaFull)}
               <div class="checks" data-via-checks>
                 ${repeat(others, other => other.room_id, other => html`
                   <label class="check">
@@ -2512,7 +2527,6 @@ export class AirAdviceSection extends LitElement {
                 `)}
               </div>
               ${closedVia.length ? html`<small class="phones-help" id="air-via-${id}-closed">${this._t('A ticked room has no window that opens, so it cannot air this room. Untick it, or set a window that opens there.')}</small>` : nothing}
-              ${this._limitLine(`air-via-${id}-limit`, AIR_MAX_VIA_ROOMS, viaCapped, viaFull)}
               ${hidden > 0 ? html`
                 <button class="link via-more" type="button" @click=${() => this._showAllVia(id, others.length)}>${this._t('Show all rooms ({count} more)', { count: hidden })}</button>
               ` : nothing}
@@ -2546,6 +2560,7 @@ export class AirAdviceSection extends LitElement {
             </small>
           </div>
           ${contactMode === 'chosen' && (contacts.length || goneContacts.length) ? html`
+            ${this._limitLine(`air-contacts-${id}-limit`, AIR_MAX_CONTACTS, contactsCapped, contactsFull)}
             <div class="checks" role="group" aria-label=${this._t('Chosen contacts')} aria-describedby=${contactsCapped || contactsFull ? `air-contacts-${id}-limit` : nothing}>
               ${contacts.map(contact => html`
                 <label class="check">
@@ -2560,7 +2575,6 @@ export class AirAdviceSection extends LitElement {
                 </label>
               `)}
             </div>
-            ${this._limitLine(`air-contacts-${id}-limit`, AIR_MAX_CONTACTS, contactsCapped, contactsFull)}
           ` : nothing}
           <div class="field">
             <label for="air-room-target-${id}">${this._t('Highest comfortable humidity (%)')}</label>

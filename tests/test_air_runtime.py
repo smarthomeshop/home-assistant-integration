@@ -1210,6 +1210,8 @@ def test_an_airing_can_be_ended_from_the_panel(monkeypatch):
     assert finished[-1]["room_name"] == "Bedroom"
     assert finished[-1]["source"] == "manual"
     assert finished[-1]["counted"] is True
+    # The window was open for those six minutes.
+    assert finished[-1]["aired_minutes"] == 6
     # On the bus `learned` only says whether anything was learned.
     assert isinstance(finished[-1]["learned"], bool)
 
@@ -1772,6 +1774,12 @@ def test_mark_as_aired_during_an_airing_counts_it_once(monkeypatch):
     finished = [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
     assert len(finished) == 1
     assert finished[0]["counted"] is True
+    # It is that airing that is finished by hand: with its own minutes, and
+    # the room learns from it. Only with no airing going on is the time
+    # unknown.
+    assert finished[0]["source"] == "manual"
+    assert finished[0]["aired_minutes"] == 6
+    assert finished[0]["learned"] is True
 
 
 def test_mark_as_aired_while_the_window_is_open_waits_for_it_to_close(monkeypatch):

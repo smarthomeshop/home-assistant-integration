@@ -441,6 +441,10 @@ def test_an_airing_can_be_ended_by_hand():
     assert state["last_aired"] == room.now.isoformat()
     assert events[-1]["type"] == "airing_finished"
     assert events[-1]["source"] == "manual"
+    # With its own minutes, and the room learns from it: here from the CO2.
+    assert events[-1]["aired_minutes"] == 6
+    assert events[-1]["counted"] is True
+    assert events[-1]["learned"]["tracer"] == "co2"
 
     # There was no window open at all: dropped without a trace.
     state, events = end_airing(saved, room.now, latest=None, aired=False)

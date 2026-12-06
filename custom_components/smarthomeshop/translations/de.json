@@ -327,7 +327,7 @@
     },
     "mark_room_aired": {
       "name": "Raum als gelüftet markieren",
-      "description": "Hält fest, dass ein oder mehrere Räume gelüftet wurden, und beendet ein laufendes Lüften darin. Ein Raum, dessen Fensterkontakt das Fenster noch offen meldet, bleibt unverändert: Dieses Lüften zählt von selbst, sobald das Fenster geschlossen ist.",
+      "description": "Hält fest, dass ein oder mehrere Räume gelüftet wurden, und beendet eine laufende Lüftung darin. Ein Raum, dessen Fensterkontakt das Fenster noch offen meldet, bleibt unverändert: Diese Lüftung wird automatisch erfasst, sobald das Fenster geschlossen ist.",
       "fields": {
         "device_id": {
           "name": "Räume",
@@ -423,7 +423,7 @@
       "message": "Diese Räume haben noch nichts gelernt, es gibt also nichts zu vergessen."
     },
     "window_still_open": {
-      "message": "Das Fenster für {room} ist noch offen. Das Lüften zählt von selbst, sobald es geschlossen ist."
+      "message": "Das Fenster für {room} ist noch offen. Die Lüftung wird automatisch erfasst, sobald es geschlossen ist."
     }
   }
 }

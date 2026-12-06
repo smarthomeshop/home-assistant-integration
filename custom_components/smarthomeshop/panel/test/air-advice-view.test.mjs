@@ -1390,7 +1390,7 @@ test('a tapped phone message leads to the card of its room once', () => {
   assert.ok(source.includes("let target = heading?.closest<HTMLElement>('[data-room-card]') ?? null;"));
   assert.ok(source.includes("target ??= this.renderRoot.querySelector<HTMLElement>('.section-header');"));
   assert.ok(source.includes("focus ??= this.renderRoot.querySelector<HTMLElement>('h2.section-title');"));
-  assert.ok(source.includes("const show = (): void => target.scrollIntoView({ block: 'center' });"));
+  assert.ok(source.includes("const show = (): void => { if (target.offsetHeight) target.scrollIntoView({ block: 'center' }); };"));
   assert.ok(source.includes('focus?.focus({ preventScroll: true });'));
   // A room whose advice was turned off since: the line that says so.
   assert.ok(source.includes('const off = heading ? undefined : this._overview?.rooms.find(room => room.room_id === roomId && !room.settings.enabled);'));
@@ -1403,13 +1403,37 @@ test('a tapped phone message leads to the card of its room once', () => {
   // Advice that comes back by itself after a failed first load leaves the
   // page where it is; after Try again the card is shown.
   assert.match(source, /if \(recovering && !onRetry\) this\._linked = null;\n      void this\._showLinked\(\);/);
-  // Kept in view while the page above still loads, until the user scrolls.
+  // Kept in view while the page above still loads, until the user scrolls
+  // or presses something (a click too: assistive technology sends no pointer
+  // or key event), and only while the card or the line is still shown.
   assert.ok(source.includes('const observer = new ResizeObserver(show);'));
-  assert.ok(source.includes("const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];"));
+  assert.ok(source.includes("const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'click'];"));
   // From another page of the panel, the Dashboard is shown first.
   const shell = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   assert.ok(shell.includes("if (airLinkedRoom(window.location.search) !== null && this._currentPage !== 'dashboard') this._navigateTo('dashboard');"));
   assert.ok(shell.includes("window.addEventListener('location-changed', this._handleLocationChanged);"));
+});
+
+test('the limit of a list is said above its boxes', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Under the help and before the first box, so it is in view with a long
+  // list too: the rooms a room is aired through, the phones, the contacts.
+  assert.match(source, /<small class="help" id="air-via-\$\{id\}-help">\$\{viaHelp\}<\/small>\n\s+\$\{this\._limitLine\(`air-via-\$\{id\}-limit`, AIR_MAX_VIA_ROOMS, viaCapped, viaFull\)\}\n\s+<div class="checks" data-via-checks>/);
+  assert.match(source, /\$\{this\._limitLine\('air-phones-limit', AIR_MAX_PHONES, phonesCapped, phonesFull\)\}\n\s+<div class="checks" role="group" aria-label=\$\{this\._t\('Chosen phones'\)\}/);
+  assert.match(source, /\$\{this\._limitLine\(`air-contacts-\$\{id\}-limit`, AIR_MAX_CONTACTS, contactsCapped, contactsFull\)\}\n\s+<div class="checks" role="group" aria-label=\$\{this\._t\('Chosen contacts'\)\}/);
+  // Each group has the line once, and it stays a live region that is always there.
+  assert.equal(source.split('this._limitLine(').length - 1, 3);
+  assert.ok(source.includes('role="status">${capped || full ? this._limitText(max, blocked) : nothing}</small>'));
+});
+
+test('the line of a room turned off leads an administrator to its settings', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Only for an administrator, and only while the room is still there.
+  assert.ok(source.includes("${gone && admin && overview.rooms.some(room => room.room_id === gone.id) ? html` <button class=\"link\" type=\"button\" data-gone-settings @click=${() => this._openSettings(gone.id)}>${this._t('Open the room settings')}</button>` : nothing}"));
+  // The live region is there before the sentence is, and holds the sentence
+  // only: the link comes after it, so it is not read out as part of the news.
+  assert.ok(source.includes("<span><span role=\"status\">${gone ? this._t('Air advice was turned off for {room}.', { room: gone.name }) : nothing}</span>${gone && admin"));
+  assert.ok(source.includes("<div class=${gone ? 'status info' : 'gone-slot'} tabindex=${gone ? '-1' : nothing} ?data-air-gone=${Boolean(gone)}>"));
 });
 
 test('Show all rooms hands the keyboard to a box that takes it', () => {

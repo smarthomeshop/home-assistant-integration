@@ -327,7 +327,7 @@
     },
     "mark_room_aired": {
       "name": "Marcar habitación como ventilada",
-      "description": "Registra que una o más habitaciones se han ventilado y termina la ventilación en curso en ellas. Una habitación cuyo contacto de ventana todavía indique que la ventana está abierta se queda como está: esa ventilación cuenta sola en cuanto se cierre la ventana.",
+      "description": "Registra que una o más habitaciones se han ventilado y termina la ventilación en curso en ellas. Una habitación cuyo contacto de ventana todavía indique que la ventana está abierta se queda como está: esa ventilación se anotará sola en cuanto se cierre la ventana.",
       "fields": {
         "device_id": {
           "name": "Habitaciones",
@@ -423,7 +423,7 @@
       "message": "Estas habitaciones todavía no han aprendido nada, así que no hay nada que olvidar."
     },
     "window_still_open": {
-      "message": "La ventana de {room} sigue abierta. La ventilación cuenta sola en cuanto se cierre."
+      "message": "La ventana de {room} sigue abierta. La ventilación se anotará sola en cuanto se cierre."
     }
   }
 }
