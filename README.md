@@ -233,7 +233,8 @@ In short, each room card shows one of these:
   room is in use, and a room that reports nothing at all says just that.
   When it is the room's CO2 sensor that went quiet while the room still
   reports something else, the card says what it still reports, like any room
-  with too few measurements, and under it that no CO2 comes from its sensors.
+  with too few measurements, and under it that its sensors are not reporting
+  CO2 readings.
 
 The details:
 
@@ -524,14 +525,22 @@ The details:
   - **A CO2 sensor that stops reporting.** The same goes for a CO2 sensor
     that goes quiet in a room nobody is known to be in: after its ten minutes
     the last reading stands, so a stuffy room does not turn fresh by losing
-    its sensor. The card then says that no CO2 comes from the sensors of the
-    room and calls the number the **last reading**. Once an airing or
-    somebody in the room has moved that number, it is a last estimate.
-  - **Aired after the last reading.** A reading from before an airing does
-    not come back. When the room was aired after its CO2 sensor last
-    reported, by an open window or with **Mark as aired**, the estimate
-    starts at fresh air (about 520 ppm) instead of at that reading, and what
-    the sensor reads next counts at once.
+    its sensor. The card then says that the sensors of the room are not
+    reporting CO2 readings and calls the number the **last reading**. Once an
+    airing or somebody in the room has moved that number, it is a last
+    estimate. While a presence sensor still tells who is in the room, the
+    estimate goes on from that reading as in a room without a CO2 sensor.
+    The card says then, too, that the sensors are not reporting CO2 readings
+    and that the CO2 is estimated.
+  - **Aired after the last reading.** A window that is open while the CO2
+    sensor is quiet lowers that last reading by what the airing did in the
+    minutes it was open, whether the ten minutes had run out or not. A short
+    airing of a stuffy room therefore leaves a room that still asks for
+    fresh air; after a long one it no longer asks. Only **Mark as aired**
+    says that the room is fresh: the estimate then starts at fresh air
+    (about 520 ppm). When an airing that was recognised from the measurements
+    was none, **I did not air** brings the last reading back. What the
+    sensor reads next counts at once.
   - **Never Air is fine.** A room with a number that stands still and that
     asks for nothing shows **Humidity is fine** when its humidity and
     temperature are measured, on its card and as the state of its **Air

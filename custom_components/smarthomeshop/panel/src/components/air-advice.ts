@@ -1900,8 +1900,12 @@ export class AirAdviceSection extends LitElement {
     // Contacts it follows that Home Assistant no longer has: until they are
     // unticked the window cannot count as closed.
     const missing = advice?.missing_contacts ?? [];
-    // No advice: what is missing, and who can see to it.
+    // No advice: what is missing, and who can see to it. On a room whose
+    // window is needed it follows what the room says about itself.
     const diagnosis = airDiagnosis(advice, room.plan, admin);
+    const diagnosisLine = diagnosis
+      ? html`<p class="hint" data-diagnosis><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>`
+      : nothing;
     const unmeasured = !advice || !advice.available && !advice.airing;
     // CO2 alone gives advice, but the humidity is not judged without a temperature.
     const noWarmth = Boolean(!unmeasured && advice?.humidity != null && advice.temperature == null);
@@ -1922,11 +1926,12 @@ export class AirAdviceSection extends LitElement {
         <p class="headline">${snoozed && advice?.snoozed_until
           ? this._t('Reminders to air are paused until {time}.', { time: this._time(advice.snoozed_until) })
           : this._p(airHeadline(advice, room.plan, admin, !nothingToChoose, this._number))}</p>
-        ${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}
+        ${needed ? nothing : diagnosisLine}
         ${routeHint ? html`<p class="hint" data-route-hint><ha-icon icon="mdi:door-open"></ha-icon><span>${this._p(routeHint)}</span></p>` : nothing}
         ${shared && !snoozed ? html`<p class="hint"><ha-icon icon="mdi:door-open"></ha-icon><span>${shared}</span></p>` : nothing}
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
+        ${needed ? diagnosisLine : nothing}
         ${recognised ? html`<p class="hint" data-recognised><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap "I did not air".')}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${coolBlind ? html`<p class="hint" data-cool-blind><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${this._p(coolBlind)}</span></p>` : nothing}

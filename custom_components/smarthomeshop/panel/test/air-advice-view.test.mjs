@@ -1026,7 +1026,10 @@ test('a room with too few readings says which one is missing', () => {
   // The card still shows the readings it has, and the hint under the headline.
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('advice && (advice.available || advice.co2 != null || advice.temperature != null || advice.humidity != null) ? html`'));
-  assert.ok(source.includes('${diagnosis ? html`<p class="hint"><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>` : nothing}'));
+  assert.ok(source.includes('? html`<p class="hint" data-diagnosis><ha-icon icon=${diagnosis.icon}></ha-icon><span>${this._p(diagnosis.text)}</span></p>`'));
+  // Under the headline, or on a room whose window is needed under what the room says about itself.
+  assert.match(source, /<\/p>\n\s+\$\{needed \? nothing : diagnosisLine\}\n\s+\$\{routeHint \?/);
+  assert.match(source, /\$\{own \? html`[^\n]+\n[^\n]+<\/span><\/p>` : nothing\}\n\s+\$\{needed \? diagnosisLine : nothing\}\n\s+\$\{recognised \?/);
   // Nothing is being learned without readings.
   assert.ok(source.includes("unmeasured ? nothing : html`<span>${this._t('Still learning this room')}</span>`"));
   // An administrator gets a way to where sensors are linked, unless only a
@@ -1458,20 +1461,40 @@ test('a room whose CO2 sensor went quiet says so, not that its use is unknown', 
   assert.deepEqual(airReason(quiet), ['CO2 was {value} ppm at the last reading.', { value: 1500 }]);
   const why = airStanding(quiet);
   const whyUser = airStanding(quiet, false);
-  assert.deepEqual(why, ['No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. Check them in Home Assistant.']);
-  assert.deepEqual(whyUser, ['No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. An administrator can check them.']);
+  assert.deepEqual(why, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the last reading is kept. Check them in Home Assistant.']);
+  assert.deepEqual(whyUser, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the last reading is kept. An administrator can check them.']);
   // Aired since, or estimated on from that reading while the room was in use: an estimate again, of a room whose sensor is quiet.
   const moved = { ...quiet, co2: 900, co2_last_reading: false };
   assert.deepEqual(airReason(moved), ['CO2 was last estimated at {value} ppm.', { value: 900 }]);
   const kept = airStanding(moved);
   const keptUser = airStanding(moved, false);
-  assert.deepEqual(kept, ['No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. Check them in Home Assistant.']);
-  assert.deepEqual(keptUser, ['No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. An administrator can check them.']);
+  assert.deepEqual(kept, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. Check them in Home Assistant.']);
+  assert.deepEqual(keptUser, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. An administrator can check them.']);
   // A room without a CO2 sensor keeps the sentence about its use, whatever the number.
   assert.match(airStanding({ ...quiet, co2_sensor_silent: false, co2_last_reading: false })[0], /^Whether this room is in use is not known now/);
+  // Somebody is known to be in the room, or to have left: the estimate moves, as in a room without a CO2 sensor. The sensor is as quiet, and the card says so.
+  const moving = { ...quiet, co2: 1310, co2_standing: false, co2_last_reading: false };
+  assert.deepEqual(airReason(moving), ['CO2 is estimated at {value} ppm from how long the room is in use.', { value: 1310 }]);
+  assert.equal(airJudgedOn({ ...moving, state: 'ok' }), 'air');
+  const estimated = airStanding(moving);
+  const estimatedUser = airStanding(moving, false);
+  assert.deepEqual(estimated, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. Check them in Home Assistant.']);
+  assert.deepEqual(estimatedUser, ['The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. An administrator can check them.']);
+  // Fine, too: nothing else on that card would name the sensor.
+  assert.deepEqual(airStanding({ ...moving, state: 'ok', recommended: false, reason: null, minutes: null, co2: 640 }), estimated);
+  // A room without a CO2 sensor has such an estimate by design: nothing to check.
+  assert.equal(airStanding({ ...moving, co2_sensor_silent: false }), null);
+  // While it is aired the progress line says that a sensor stopped reporting.
+  assert.equal(airStanding({ ...moving, state: 'airing', airing: { elapsed_minutes: 3, planned_minutes: 5 } }), null);
+  // A reading held for a moment is no quiet sensor yet.
+  assert.equal(airStanding({ ...moving, co2_held: true, co2_sensor_silent: false }), null);
   for (const language of ['nl', 'de', 'fr', 'es']) {
-    for (const phrase of [why, whyUser, kept, keptUser]) assert.ok(PANEL_TRANSLATIONS[language][phrase[0]], `${language}: ${phrase[0]}`);
+    for (const phrase of [why, whyUser, kept, keptUser, estimated, estimatedUser]) assert.ok(PANEL_TRANSLATIONS[language][phrase[0]], `${language}: ${phrase[0]}`);
     assert.notEqual(panelText({ language }, 'last reading'), 'last reading');
+  }
+  // None of them reads as if the sensor gives off CO2.
+  for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
+    for (const phrase of [why, kept, estimated]) assert.doesNotMatch(panelText({ language }, phrase[0]), /No CO2 comes|Er komt geen CO2|kommt kein CO2|Aucun CO2 ne vient|No llega ning/);
   }
   // Fine on its humidity: the same line, no other sensor asked for.
   const fine = { ...quiet, state: 'ok', recommended: false, reason: null, minutes: null, co2: 620 };
@@ -1485,10 +1508,26 @@ test('a room whose CO2 sensor went quiet says so, not that its use is unknown', 
   assert.deepEqual(airBadge(warm, NOW), { label: 'Not enough measurements', tone: 'muted' });
   assert.deepEqual(airHeadline(warm, window), ['This room reports only its temperature.']);
   const silent = airDiagnosis(warm, window);
-  assert.deepEqual(silent, { icon: 'mdi:access-point-network-off', text: ['No CO2 comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.'] });
-  for (const language of ['nl', 'de', 'fr', 'es']) assert.ok(PANEL_TRANSLATIONS[language][silent.text[0]], language);
-  assert.deepEqual(airDiagnosis(warm, window, false).text, ['An administrator can check its sensors.']);
+  assert.deepEqual(silent, { icon: 'mdi:access-point-network-off', text: ['The SmartHomeShop sensors of this room are not reporting CO2 readings. Check them in Home Assistant.'] });
+  // Somebody who cannot open the settings is told the same, and who can check them.
+  const silentUser = airDiagnosis(warm, window, false);
+  assert.deepEqual(silentUser, { icon: 'mdi:access-point-network-off', text: ['The SmartHomeShop sensors of this room are not reporting CO2 readings. An administrator can check them.'] });
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    assert.ok(PANEL_TRANSLATIONS[language][silent.text[0]], language);
+    assert.ok(PANEL_TRANSLATIONS[language][silentUser.text[0]], language);
+  }
   assert.equal(airStanding(warm), null);
+  // Its window is needed for a room behind it: the headline asks for that, the room says what it reports itself, and the number on its card is still explained.
+  const asked = { ...warm, shared: plan() };
+  assert.equal(airWindowIsNeeded(asked, window), true);
+  assert.deepEqual(airBadge(asked, NOW, window), { label: 'Window needed', tone: 'urgent' });
+  assert.deepEqual(airWindowOwn(asked, window), ['This room itself reports only its temperature, so its air is not judged.']);
+  assert.deepEqual(airDiagnosis(asked, window), silent);
+  assert.deepEqual(airDiagnosis(asked, window, false), silentUser);
+  // Any other room whose window is needed has nothing under its headline: what it lacks is said by the room itself.
+  assert.equal(airDiagnosis({ ...asked, co2: null, co2_estimated: false, co2_standing: false, co2_sensor_silent: false, co2_last_reading: false }, window), null);
+  assert.equal(airDiagnosis({ ...asked, co2_sensor_silent: false, co2_last_reading: false }, window), null);
+  assert.equal(airDiagnosis({ ...asked, temperature: null, humidity: 60 }, window), null);
   // The same once the number was moved: the sensor is as quiet.
   assert.deepEqual(airDiagnosis({ ...warm, co2_last_reading: false }, window), silent);
   // A room without a CO2 sensor is not told that one is quiet.

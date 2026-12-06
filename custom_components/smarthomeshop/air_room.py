@@ -204,6 +204,12 @@ def mark_aired(state: dict[str, Any], now: datetime, local_date: str) -> dict[st
     state["presence_minutes"] = 0.0
     if state["estimated_co2"] is not None:
         state["estimated_co2"] = AIRED_CO2_PPM
+    seen = state["co2_seen"]
+    if seen is not None:
+        # Said to be fresh. That also goes for the last reading of a CO2
+        # sensor that is quiet: it is from before this airing, so an
+        # estimate starts at fresh air instead of at that reading.
+        state["co2_seen"] = {**seen, "lowered": AIRED_CO2_PPM}
     state["session"] = None
     state["build_up"] = None
     state["rebound_until"] = (now + timedelta(minutes=REBOUND_MINUTES)).isoformat()
@@ -246,6 +252,10 @@ def end_airing(
         # goes back to what the closed room reached meanwhile.
         if state["estimated_co2"] is not None and _is_number(session.get("closed_co2")):
             state["estimated_co2"] = float(session["closed_co2"])
+        seen = state["co2_seen"]
+        if session.get("lowered_reading") and seen is not None:
+            # Nor did it lower the last reading of a CO2 sensor that is quiet.
+            state["co2_seen"] = {key: value for key, value in seen.items() if key != "lowered"}
         state["session"] = None
         state["detect_after"] = (now + timedelta(minutes=DETECT_PAUSE_MINUTES)).isoformat()
         events.append(
@@ -481,17 +491,35 @@ def step_room(
             max_temperature_drop=max(0.5, limits.max_temperature_drop - still_cooled),
         )
 
+    minute = now.timestamp() / 60
+    samples.append(
+        {
+            "minute": minute,
+            "co2": co2,
+            "absolute_humidity": (
+                absolute_humidity(measured_temperature, measured_humidity)
+                if measured_temperature is not None and measured_humidity is not None
+                else None
+            ),
+            "temperature": measured_temperature,
+            "humidity": measured_humidity,
+        }
+    )
+    while samples and minute - samples[0]["minute"] > SAMPLE_MINUTES:
+        samples.pop(0)
+
     session = state["session"]
     # A room without a CO2 sensor is judged by who was in it: the same mass
     # balance a sensor would show, fed by the radar instead.
     seen = state["co2_seen"] or {}
     seen_at = _parse(seen.get("at"))
     held = float(seen["value"]) if seen_at is not None and _is_number(seen.get("value")) else None
-    # Aired since the sensor last reported: what it read is from before that
-    # airing, so it neither stands in for a missed reading nor is where an
-    # estimate starts.
-    last_aired = _parse(state["last_aired"])
-    aired_since = seen_at is not None and last_aired is not None and last_aired > seen_at
+    # What an airing has made of that reading since, while the sensor was
+    # quiet: an open window lowers the air whether it is measured or not.
+    lowered = float(seen["lowered"]) if held is not None and _is_number(seen.get("lowered")) else None
+    # A window is open, and whether this is the step it is found closed.
+    aired = session is not None and bool(session.get("time_constant"))
+    ends = aired and _airing_ends(session, window_open, samples, now)
     co2_held = False
     co2_standing = False
     effective_co2: float | None = None
@@ -502,13 +530,26 @@ def step_room(
     elif (
         held is not None
         and seen_at is not None
-        and not aired_since
+        # No estimate took over from it: the room was not said to be aired.
+        and state["estimated_co2"] is None
+        # Nor did an airing that is over lower it: what that airing left of
+        # the reading is what the room has from the step the window closes.
+        and (lowered is None or (aired and not ends))
         and (now - seen_at).total_seconds() <= CO2_HOLD_MINUTES * 60
     ):
         # The sensor missed a reading or two: the last one still stands, so a
         # stuffy room does not look fresh for a moment.
         effective_co2 = held
         co2_held = True
+        if aired and step > 0:
+            # The window is open meanwhile. What that does to the air is
+            # kept next to the reading: it is where the estimate starts if
+            # the sensor stays quiet, however short or long the airing was.
+            lowered = OUTDOOR_CO2_PPM + ((held if lowered is None else lowered) - OUTDOOR_CO2_PPM) * math.exp(
+                -step / session["time_constant"]
+            )
+            state["co2_seen"] = {**seen, "lowered": round(lowered, 1)}
+            session["lowered_reading"] = True
     else:
         # Nobody knows whether the room is in use: that is not an empty room.
         # What the closed room does meanwhile cannot be worked out, so its
@@ -516,13 +557,14 @@ def step_room(
         # asking. An open window still lowers it: that is the airing,
         # whoever is in the room.
         people = None if occupied is None else (1.0 if occupied else 0.0)
-        aired = session is not None and bool(session.get("time_constant"))
         # Whether anything of the room itself still reports.
         alive = temperature is not None or humidity is not None
         estimate = state["estimated_co2"]
         # Where an estimate starts once the sensor is quiet: its last
-        # reading, or fresh air when the room was aired since.
-        seed = None if held is None else (AIRED_CO2_PPM if aired_since else held)
+        # reading, as an airing since has left it.
+        seed = held if lowered is None else lowered
+        # What the closed room has, for an airing that turns out to be none.
+        closed = held if estimate is None and held is not None else None
         if people is not None:
             # Gone quiet: carry on from what it last measured, not from
             # fresh air.
@@ -552,7 +594,7 @@ def step_room(
             # reached meanwhile is kept with it, to go back to.
             provisional = session is not None and session.get("source") == "detected"
             if provisional and not _is_number(session.get("closed_co2")):
-                session["closed_co2"] = round(estimate, 1)
+                session["closed_co2"] = round(estimate if closed is None else closed, 1)
             if step > 0:
                 if provisional and people is not None:
                     session["closed_co2"] = round(
@@ -580,15 +622,22 @@ def step_room(
             state["estimated_co2"] = round(estimate, 1)
             effective_co2 = estimate
             co2_standing = people is None and not aired
-    # An estimate stands still while a sensor linked to the room measures
-    # CO2: that sensor is what is quiet, whatever is known of who is in.
-    co2_sensor_silent = co2_standing and co2_sensor is True
+    # The CO2 of the room is an estimate, or kept out of sight, while a
+    # sensor linked to the room measures CO2: that sensor is what is quiet,
+    # whether the estimate stands still or moves with who is in the room.
+    co2_sensor_silent = bool(
+        co2_sensor is True
+        and co2 is None
+        and not co2_held
+        and (co2_standing or effective_co2 is not None)
+    )
     # The number that stands is that sensor's last reading, untouched.
     co2_last_reading = bool(
         co2_sensor_silent
+        and co2_standing
         and effective_co2 is not None
         and held is not None
-        and not aired_since
+        and lowered is None
         and round(effective_co2) == round(held)
     )
 
@@ -618,23 +667,6 @@ def step_room(
     state["cool_hint"] = (
         advice.state == "air" and advice.reason == "cooling" and not advice.recommended
     )
-
-    minute = now.timestamp() / 60
-    samples.append(
-        {
-            "minute": minute,
-            "co2": co2,
-            "absolute_humidity": (
-                absolute_humidity(measured_temperature, measured_humidity)
-                if measured_temperature is not None and measured_humidity is not None
-                else None
-            ),
-            "temperature": measured_temperature,
-            "humidity": measured_humidity,
-        }
-    )
-    while samples and minute - samples[0]["minute"] > SAMPLE_MINUTES:
-        samples.pop(0)
 
     def start_session(source: str, started: datetime, first: dict[str, Any]) -> None:
         nonlocal session
@@ -773,15 +805,7 @@ def step_room(
                     session["unknown_since"] = now.isoformat()
             else:
                 session.pop("unknown_since", None)
-            quiet = _parse(session.get("unknown_since")) or now
-            ended = window_open is False or (
-                window_open is None
-                and (now - quiet).total_seconds() / 60 > MAX_UNKNOWN_MINUTES
-            )
-        else:
-            ended = window_open is False or airing_stopped(
-                samples, session.get("start") or {}, elapsed
-            )
+        ended = _airing_ends(session, window_open, samples, now)
         if ended:
             ending, finished = current, now
             if session.get("source") == "detected" and window_open is not False:
@@ -1060,6 +1084,32 @@ def _brief_reason(advice: Any, temperature: float | None, outdoor: float | None)
     ):
         return "hot"
     return "humid"
+
+
+def _airing_ends(
+    session: dict[str, Any],
+    window_open: bool | None,
+    samples: list[dict[str, Any]],
+    now: datetime,
+) -> bool:
+    """Whether the airing in progress is over at this step.
+
+    `samples` holds the readings of this step already. Nothing is changed
+    here, so the room step can ask before it follows the airing.
+    """
+    if window_open is False:
+        return True
+    if window_open is True:
+        return False
+    if session.get("source") == "window":
+        # A window sensor that went quiet for half a day says nothing any
+        # more. The half day counts from when it went quiet, so a short gap
+        # after a long airing does not end it.
+        quiet = _parse(session.get("unknown_since")) or now
+        return (now - quiet).total_seconds() / 60 > MAX_UNKNOWN_MINUTES
+    started = _parse(session.get("started")) or now
+    elapsed = max(0.0, (now - started).total_seconds() / 60)
+    return airing_stopped(samples, session.get("start") or {}, elapsed)
 
 
 def _finish(

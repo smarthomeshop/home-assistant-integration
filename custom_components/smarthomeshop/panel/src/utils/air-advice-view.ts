@@ -111,7 +111,10 @@ export interface AirAdvice {
    * Without its number (`co2` is null) while nothing else of the room reports.
    */
   co2_standing?: boolean;
-  /** It stands still because a CO2 sensor linked to the room is quiet. */
+  /**
+   * A CO2 sensor linked to the room is quiet: the number is what it left,
+   * or an estimate that moves with who is in the room.
+   */
   co2_sensor_silent?: boolean;
   /** The number that stands is that sensor's last reading, untouched. */
   co2_last_reading?: boolean;
@@ -809,7 +812,8 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
 /**
  * Under the headline of a room without advice: what is missing, and who can
  * see to it. Nothing while its window is needed for other rooms, as the
- * headline then asks for that.
+ * headline then asks for that: only a quiet CO2 sensor is still named, as
+ * its last number is on the card.
  */
 export const airDiagnosis = (
   advice: AirAdvice | null,
@@ -817,20 +821,23 @@ export const airDiagnosis = (
   admin = true,
 ): { icon: string; text: AirPhrase } | null => {
   if (advice && (advice.available || advice.airing)) return null;
-  if (airWindowIsNeeded(advice, route)) return null;
   // Its estimate waits for a sensor that is quiet: no other sensor is asked for.
   const standing = airWaitsForSensor(advice);
   const damp = Boolean(!standing && advice && advice.humidity != null && advice.temperature == null);
+  // Its CO2 sensor is linked and quiet, and the number on the card is what
+  // that sensor left: said so, and nothing is asked to be linked.
+  const silent = Boolean(!standing && !damp && advice?.co2_sensor_silent);
+  if (airWindowIsNeeded(advice, route) && !silent) return null;
   const icon = damp ? 'mdi:thermometer-off' : 'mdi:access-point-network-off';
+  if (silent) {
+    return { icon, text: [admin
+      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings. Check them in Home Assistant.'
+      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings. An administrator can check them.'] };
+  }
   if (!admin) return { icon, text: ['An administrator can check its sensors.'] };
   if (standing) return { icon, text: ['Check the SmartHomeShop sensors of this room in Home Assistant.'] };
   if (damp) {
     return { icon, text: ['The humidity can only be judged together with the temperature. Check the SmartHomeShop sensors of this room in Home Assistant.'] };
-  }
-  // Its CO2 sensor is linked and quiet, and the number on the card is what
-  // that sensor left: said so, and nothing is asked to be linked.
-  if (advice?.co2_sensor_silent) {
-    return { icon, text: ['No CO2 comes from the SmartHomeShop sensors of this room. Check them in Home Assistant.'] };
   }
   if (airTooFewReadings(advice)) {
     return { icon, text: ['Air advice also needs CO2 or humidity. Check that a SmartHomeShop sensor that measures one of them is linked to this room and online.'] };
@@ -993,25 +1000,35 @@ export type AirNumber = (value: number, digits: number) => string;
 const plainNumber: AirNumber = (value, digits) => value.toFixed(digits);
 
 /**
- * On the card of a room whose CO2 is a number that stands still: why it
- * does, and who can see to it. A room with a CO2 sensor is told that this
- * sensor is quiet; a room without one, that nobody knows whether it is in
- * use. A room without advice says so in its headline instead.
+ * On the card of a room whose CO2 is not a reading of now: why, and who can
+ * see to it. A room with a CO2 sensor is told that this sensor is quiet,
+ * whether the number stands still or is estimated on from who is in the
+ * room; a room without one, that nobody knows whether it is in use. A room
+ * without advice says so in its headline instead, and a room that is being
+ * aired in its progress line.
  */
 export const airStanding = (advice: AirAdvice | null, admin = true): AirPhrase | null => {
   // No number on the card, or no advice: nothing to explain here.
-  if (!advice || !advice.co2_standing || advice.co2 == null || !advice.available) return null;
+  if (!advice || advice.co2 == null || !advice.available) return null;
+  if (!advice.co2_standing) {
+    // An estimate that moves is what a room without a CO2 sensor has too:
+    // only a sensor that is linked and quiet is named.
+    if (!advice.co2_sensor_silent || advice.airing) return null;
+    return [admin
+      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. Check them in Home Assistant.'
+      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 is estimated. An administrator can check them.'];
+  }
   // Only a quiet CO2 sensor has a last reading that stands.
   if (advice.co2_last_reading) {
     return [admin
-      ? 'No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. Check them in Home Assistant.'
-      : 'No CO2 comes from the SmartHomeShop sensors of this room, so its last reading is kept. An administrator can check them.'];
+      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the last reading is kept. Check them in Home Assistant.'
+      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the last reading is kept. An administrator can check them.'];
   }
   if (advice.co2_sensor_silent) {
     // Aired, or estimated on from that reading while the room was in use.
     return [admin
-      ? 'No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. Check them in Home Assistant.'
-      : 'No CO2 comes from the SmartHomeShop sensors of this room, so its CO2 estimate is kept as it was. An administrator can check them.'];
+      ? 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. Check them in Home Assistant.'
+      : 'The SmartHomeShop sensors of this room are not reporting CO2 readings, so the CO2 estimate is kept as it was. An administrator can check them.'];
   }
   return [admin
     ? 'Whether this room is in use is not known now, so its CO2 estimate is kept as it was. Check the SmartHomeShop sensors of this room in Home Assistant.'
@@ -1171,7 +1188,9 @@ const airOwnTooFew = (advice: AirAdvice): AirPhrase => {
   if (advice.humidity != null && advice.temperature == null) {
     return ['This room itself reports its humidity but not its temperature, so its air is not judged.'];
   }
-  if (advice.temperature != null && advice.humidity == null && advice.co2 == null) {
+  // A number that its quiet CO2 sensor left is no reading of now: that
+  // sensor is named under it (airDiagnosis).
+  if (advice.temperature != null && advice.humidity == null && (advice.co2 == null || advice.co2_sensor_silent)) {
     return ['This room itself reports only its temperature, so its air is not judged.'];
   }
   return ['This room itself has too few measurements to judge its air.'];
