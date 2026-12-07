@@ -128,34 +128,86 @@ test('an airing past its time and a planned stop read differently', () => {
     const notes = airRoomNotes(overview({
         longer: advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 7, extended: true } }),
         planned: advice({ state: 'close_window', close_reason: 'limit' }),
-        // With who is in the room the window does not get the air fresh:
-        // the plan says what helps, as the card does, not only to wait.
+        // With who is in the room too little fresh air comes in through
+        // the window: the plan says what helps, as the card does, not only
+        // to wait.
         stuck: advice({ state: 'airing', airing: { elapsed_minutes: 34, planned_minutes: 30, extended: true, unreachable: true } }),
         // Only past its time: until then the airing counts as any other.
         early: advice({ state: 'airing', airing: { elapsed_minutes: 12, planned_minutes: 30, extended: false, unreachable: true } }),
         // The heating closes it before the air is fresh: still to keep open.
         warmth: advice({ state: 'airing', airing: { elapsed_minutes: 15, planned_minutes: 11, extended: true, closes_first: true, remaining_minutes: 7 } }),
+        // Too little fresh air comes in until then: opening it wider is
+        // what helps in the minutes that are left, as the card says.
+        widerWarmth: advice({ state: 'airing', airing: { elapsed_minutes: 15, planned_minutes: 11, extended: true, closes_first: true, remaining_minutes: 7, open_wider: true } }),
+        // Only past its time.
+        widerEarly: advice({ state: 'airing', airing: { elapsed_minutes: 12, planned_minutes: 30, extended: false, open_wider: true } }),
     }), 'en', NOW);
     assert.deepEqual(notes, {
         longer: { text: 'Not fresh yet, keep it open', tone: 'active' },
         planned: { text: 'Time to close', tone: 'warn' },
-        stuck: { text: 'Not fresh this way, open it wider', tone: 'active' },
+        stuck: { text: 'Too little fresh air, open it wider', tone: 'active' },
         early: { text: 'Airing, 12 of 30 min', tone: 'active' },
         warmth: { text: 'Not fresh yet, keep it open', tone: 'active' },
+        widerWarmth: { text: 'Too little fresh air, open it wider', tone: 'active' },
+        widerEarly: { text: 'Airing, 12 of 30 min', tone: 'active' },
     });
     const stuck = { stuck: advice({ state: 'airing', airing: { elapsed_minutes: 34, planned_minutes: 30, extended: true, unreachable: true } }) };
     const said = {
-        nl: ['Zo niet fris, raam verder openzetten', 'Raam verder openzetten'],
-        de: ['So nicht frisch, weiter öffnen', 'Weiter öffnen'],
-        fr: ['Pas frais ainsi, ouvrez davantage', 'Ouvrez davantage'],
-        es: ['Así no llega a estar fresco, ábrela más', 'Ábrela más'],
-        en: ['Not fresh this way, open it wider', 'Open it wider'],
+        nl: ['Te weinig frisse lucht, raam verder openzetten', 'Raam verder openzetten'],
+        de: ['Zu wenig frische Luft, weiter öffnen', 'Weiter öffnen'],
+        fr: ["Trop peu d'air frais, ouvrez davantage", 'Ouvrez davantage'],
+        es: ['Entra poco aire fresco, ábrela más', 'Ábrela más'],
+        en: ['Too little fresh air, open it wider', 'Open it wider'],
     };
     for (const [language, [text, short]] of Object.entries(said)) {
         const note = roomNotesWithShort(overview(stuck), language, NOW).stuck;
         assert.deepEqual([note.text, note.short, note.tiny, note.tone], [text, short, undefined, 'active'], language);
         // In a small room the line is what the long one ends with: what to do.
         assert.ok(note.text.toLowerCase().endsWith(`, ${short.toLowerCase()}`), language);
+        // No verdict on how the airing ends, as on the card.
+        assert.ok(!/not fresh|niet fris|nicht frisch|pas frais|no llega/i.test(note.text), language);
+    }
+});
+
+test('a close the heating season ends an airing with is no window left open', () => {
+    // The window closes at twice the planned time with the air not fresh,
+    // in this room or in a room aired through its window. The card counted
+    // down to it: the plan says it is time to close, in the colour of a
+    // close the advice planned, and names where the window is.
+    const airing = { elapsed_minutes: 22, planned_minutes: 11 };
+    const via = { has_window: false, via_names: ['Hall'], route_windows: 1 };
+    const both = { has_window: false, via_names: ['Hall'], route_windows: 2 };
+    const notes = roomNotesWithShort(planned({
+        own: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: true } }),
+        behind: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: true } }),
+        windows: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: true } }),
+        fresh: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: false, unfinished_for: ['Bathroom'] } }),
+        // A window that was left open after the air got fresh.
+        left: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: false, unfinished_for: [] } }),
+        plain: advice({ state: 'close_window', close_reason: 'long', airing }),
+        none: advice({ state: 'close_window', close_reason: 'long' }),
+        // Only for a window that is open long: a room that cooled down
+        // keeps its urgent line.
+        cold: advice({ state: 'close_window', close_reason: 'cooled', airing: { ...airing, unfinished: true, unfinished_for: ['Bathroom'] } }),
+    }, { behind: via, windows: both }), 'en', NOW);
+    assert.deepEqual(Object.fromEntries(Object.entries(notes).map(([id, { text, tone }]) => [id, [text, tone]])), {
+        own: ['Time to close', 'warn'],
+        behind: ['Time to close the window in Hall', 'warn'],
+        windows: ['Time to close the windows in Hall', 'warn'],
+        fresh: ['Time to close', 'warn'],
+        left: ['Close the window', 'urgent'],
+        plain: ['Close the window', 'urgent'],
+        none: ['Close the window', 'urgent'],
+        cold: ['Close the window', 'urgent'],
+    });
+    // As any planned close: the short form names the window, the smallest
+    // rooms only say that it is time.
+    assert.deepEqual([notes.behind.short, notes.behind.tiny], ['Close the window in Hall', 'Time to close']);
+    assert.equal(notes.own.short, undefined);
+    const said = { nl: 'Tijd om dicht te doen', de: airText('de').timeToClose, fr: airText('fr').timeToClose, es: airText('es').timeToClose };
+    for (const [language, text] of Object.entries(said)) {
+        const note = roomNotesWithShort(overview({ own: advice({ state: 'close_window', close_reason: 'long', airing: { ...airing, unfinished: true } }) }), language, NOW).own;
+        assert.deepEqual([note.text, note.tone], [text, 'warn'], language);
     }
 });
 

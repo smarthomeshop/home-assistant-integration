@@ -105,6 +105,21 @@ def test_the_entity_says_time_to_close_and_paused_as_the_card_does():
         assert _advice_value({"state": "close_window", "close_reason": reason}) == "time_to_close"
     for reason in ("heat", "cooled", "long"):
         assert _advice_value({"state": "close_window", "close_reason": reason}) == "close_window"
+    # So is the heating season ending an airing that ran past its time
+    # before the air is fresh, here or in a room at the same window: the
+    # card counted down to it. A window left open after that is not.
+    for airing, value in (
+        ({"unfinished": True}, "time_to_close"),
+        ({"unfinished": False, "unfinished_for": ["Bathroom"]}, "time_to_close"),
+        ({"unfinished": False, "unfinished_for": []}, "close_window"),
+        ({"unfinished": False}, "close_window"),
+        (None, "close_window"),
+    ):
+        assert _advice_value({"state": "close_window", "close_reason": "long", "airing": airing}) == value, airing
+    for reason in ("heat", "cooled"):
+        assert _advice_value(
+            {"state": "close_window", "close_reason": reason, "airing": {"unfinished": True}}
+        ) == "close_window", reason
     # Paused while it asks, or while it holds back the request it was paused with.
     later, earlier = "2099-12-04T20:00:00+00:00", "2020-12-04T20:00:00+00:00"
     assert _advice_value({"state": "air", "snoozed_until": later}) == "paused"
@@ -207,9 +222,10 @@ def test_the_mark_as_aired_button_counts_for_the_whole_request():
 
 
 def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
-    # An automation sees why there are no minutes: the window does not get
-    # the air fresh with who is in the room. And whose minutes they are:
-    # until the air is fresh, or until the window closes for the warmth.
+    # An automation sees why there are no minutes: with who is in the room
+    # too little fresh air comes in through the window. And whose minutes
+    # they are: until the air is fresh, or until the window closes for the
+    # warmth.
     airing = {
         "source": "window",
         "started": "2026-01-10T12:00:00+00:00",
@@ -221,7 +237,9 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
         "extended": True,
         "closes_first": False,
         "unreachable": True,
+        "open_wider": True,
         "unfinished": True,
+        "unfinished_for": None,
     }
     entity = object.__new__(SmartHomeShopAiringBinarySensor)
     entity._room_id = "bedroom"
@@ -237,14 +255,21 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
     attributes = entity.extra_state_attributes
     assert (attributes["remaining_minutes"], attributes["closes_first"]) == (7, True)
     assert attributes["unreachable"] is False
+    # Opening the window wider still helps while the minutes are those
+    # until it closes: that stays on.
+    assert attributes["open_wider"] is True
     # Once the heating season closes the window before the air is fresh,
     # the airing no longer goes on past its time. That it was not done is
     # still there, for an automation to tell it from a forgotten window.
-    airing.update(remaining_minutes=None, extended=False, closes_first=False)
+    airing.update(remaining_minutes=None, extended=False, closes_first=False, open_wider=False)
     attributes = entity.extra_state_attributes
     assert (attributes["extended"], attributes["unfinished"]) == (False, True)
-    airing.update(unfinished=False)
-    assert entity.extra_state_attributes["unfinished"] is False
+    assert (attributes["open_wider"], attributes["unfinished_for"]) == (False, None)
+    # A room that is fresh itself names the rooms at its window that are
+    # not: they are the ones to air again.
+    airing.update(unfinished=False, unfinished_for=["Bathroom"])
+    attributes = entity.extra_state_attributes
+    assert (attributes["unfinished"], attributes["unfinished_for"]) == (False, ["Bathroom"])
     # No airing: off, and every attribute is there without a value.
     entity.coordinator = SimpleNamespace(data={"bedroom": {"airing": None}})
     assert entity.is_on is False

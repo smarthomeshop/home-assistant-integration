@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .air_advice import AirSettings
+from .air_advice import AirSettings, routine_close
 
 LANGUAGES = ("en", "nl", "de", "fr", "es")
 
@@ -50,6 +50,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "The room has cooled by {cooled} °C. Close {the_window} to keep the warmth in.",
         "close_long": "Aired for {elapsed} minutes. Close {the_window} to keep the warmth in.",
         "close_unfinished": "The air is not fresh yet, but close {the_window} now to keep the warmth in. Air again a little later.",
+        "close_unfinished_for": "The air in {rooms} is not fresh yet, but close {the_window} now to keep the warmth in. Air again a little later.",
         "close_heat": "It is warmer outside than inside now. Close {the_window} to keep the heat out.",
         "close_not_cooler": "It is no longer cooler outside than inside. Close {the_window} before the heat comes in.",
         "close_limit": "Close {the_window} now so the room stays warm. Air again a little later.",
@@ -125,6 +126,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "De kamer is {cooled} °C afgekoeld. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_long": "Al {elapsed} minuten gelucht. Doe {the_window} dicht om de warmte binnen te houden.",
         "close_unfinished": "De lucht is nog niet fris, maar doe {the_window} nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
+        "close_unfinished_for": "De lucht in {rooms} is nog niet fris, maar doe {the_window} nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
         "close_heat": "Buiten is het nu warmer dan binnen. Doe {the_window} dicht om de warmte buiten te houden.",
         "close_not_cooler": "Buiten is het niet meer koeler dan binnen. Doe {the_window} dicht voordat de warmte binnenkomt.",
         "close_limit": "Doe {the_window} nu dicht, zodat de kamer warm blijft. Lucht straks nog een keer.",
@@ -200,6 +202,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "Der Raum ist um {cooled} °C abgekühlt. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_long": "Seit {elapsed} Minuten gelüftet. Schließen Sie {the_window}, damit die Wärme drin bleibt.",
         "close_unfinished": "Die Luft ist noch nicht frisch, aber schließen Sie {the_window} jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
+        "close_unfinished_for": "Die Luft in {rooms} ist noch nicht frisch, aber schließen Sie {the_window} jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
         "close_heat": "Draußen ist es jetzt wärmer als drinnen. Schließen Sie {the_window}, damit die Hitze draußen bleibt.",
         "close_not_cooler": "Draußen ist es nicht mehr kühler als drinnen. Schließen Sie {the_window}, bevor die Hitze hereinkommt.",
         "close_limit": "Schließen Sie {the_window} jetzt, damit der Raum warm bleibt. Lüften Sie etwas später noch einmal.",
@@ -275,6 +278,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "La pièce a perdu {cooled} °C. Fermez {the_window} pour garder la chaleur.",
         "close_long": "Aération depuis {elapsed} minutes. Fermez {the_window} pour garder la chaleur.",
         "close_unfinished": "L'air n'est pas encore frais, mais fermez {the_window} maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
+        "close_unfinished_for": "L'air dans {rooms} n'est pas encore frais, mais fermez {the_window} maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
         "close_heat": "Il fait maintenant plus chaud dehors que dedans. Fermez {the_window} pour garder la chaleur dehors.",
         "close_not_cooler": "Il fait maintenant au moins aussi chaud dehors que dedans. Fermez {the_window} avant que la chaleur n'entre.",
         "close_limit": "Fermez {the_window} maintenant pour garder la pièce au chaud. Aérez de nouveau un peu plus tard.",
@@ -350,6 +354,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "close_cooled": "La habitación se ha enfriado {cooled} °C. Cierra {the_window} para conservar el calor.",
         "close_long": "Llevas {elapsed} minutos ventilando. Cierra {the_window} para conservar el calor.",
         "close_unfinished": "El aire aún no está fresco, pero cierra {the_window} ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
+        "close_unfinished_for": "El aire en {rooms} aún no está fresco, pero cierra {the_window} ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
         "close_heat": "Ahora hace más calor fuera que dentro. Cierra {the_window} para que no entre el calor.",
         "close_not_cooler": "Fuera ya no hace más fresco que dentro. Cierra {the_window} antes de que entre el calor.",
         "close_limit": "Cierra {the_window} ahora para que la habitación siga caliente. Vuelve a ventilar un poco más tarde.",
@@ -511,8 +516,9 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
     if kind == "close":
         reason = room.get("close_reason")
         source = room.get("close_from") or {}
-        if reason in ("limit", "brief", "humid"):
+        if routine_close(reason, airing):
             # The airing went as planned: time to close, as the card says.
+            # Also when the heating season ends it before the air is fresh.
             title = text["routine_title"].format(room=name, the_window=the_window)
         if reason == "heat" and source.get("room_name"):
             # The shared window closes for the heat in another room, which
@@ -558,6 +564,14 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
             # its time before the air is fresh, as its card said it would.
             # Not a window that was forgotten, and the room airs again later.
             return title, text["close_unfinished"].format(the_window=the_window)
+        behind = [str(item) for item in airing.get("unfinished_for") or []]
+        if behind:
+            # The air of this room is fresh, that of a room at the same
+            # window is not. Only this message goes out for the window, so
+            # it says which room is to be aired again.
+            return title, text["close_unfinished_for"].format(
+                rooms=_names(behind, text), the_window=the_window
+            )
         return title, text["close_long"].format(
             elapsed=_number(airing.get("elapsed_minutes")), the_window=the_window
         )

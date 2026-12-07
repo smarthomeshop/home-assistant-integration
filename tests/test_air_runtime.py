@@ -13,7 +13,9 @@ import pytest
 from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.smarthomeshop import air_runtime
+from custom_components.smarthomeshop import air_entities, air_runtime
+from custom_components.smarthomeshop.air_messages import build_message
+from custom_components.smarthomeshop.air_physics import co2_after_presence
 from custom_components.smarthomeshop.air_runtime import (
     ACTION_DONE,
     ACTION_SNOOZE,
@@ -1837,16 +1839,213 @@ def test_events_follow_what_a_room_shows_after_sharing():
     state = {"session": {"enough_sent": False, "close_sent": False}}
     # Closed for another room: it gets its own close event, once.
     assert air_runtime._shown_events(closed, state, []) == [
-        {"type": "close_window", "close_reason": "limit"}
+        {"type": "close_window", "close_reason": "limit", "unfinished": False}
     ]
     assert air_runtime._shown_events(closed, state, []) == []
-
-    # Its own close event carries the reason the group chose.
-    state = {"session": {"enough_sent": False, "close_sent": True}}
-    events = [{"type": "close_window", "close_reason": "long"}]
-    assert air_runtime._shown_events(closed, state, events) == [
-        {"type": "close_window", "close_reason": "limit"}
+    # Whether its own air was fresh goes with it, whichever room the
+    # window closes for.
+    state = {"session": {"enough_sent": False, "close_sent": False}}
+    behind = {**closed, "airing": {"unfinished": True, "unfinished_for": ["Hall"]}}
+    assert air_runtime._shown_events(behind, state, []) == [
+        {"type": "close_window", "close_reason": "limit", "unfinished": True}
     ]
+
+    # Its own close event carries the reason the group chose, and what it
+    # said of its own air.
+    state = {"session": {"enough_sent": False, "close_sent": True}}
+    events = [{"type": "close_window", "close_reason": "long", "unfinished": True}]
+    assert air_runtime._shown_events(closed, state, events) == [
+        {"type": "close_window", "close_reason": "limit", "unfinished": True}
+    ]
+
+
+def test_a_fresh_room_names_the_rooms_at_its_window_the_heating_season_ends_the_airing_for():
+    # The bathroom is aired through the bedroom. The heating season ends the
+    # airing before the air of the bathroom is fresh; that of the bedroom is.
+    data, runtime = _shared("aired_enough", "close_window")
+    data["bathroom"]["close_reason"] = "long"
+    data["bathroom"]["airing"] = {**data["bathroom"]["airing"], "remaining_minutes": None, "unfinished": True}
+    data["bedroom"]["airing"]["unfinished"] = False
+    air_runtime._share_windows(data, runtime)
+    for room_id in ("bedroom", "bathroom"):
+        assert (data[room_id]["state"], data[room_id]["close_reason"]) == ("close_window", "long")
+    # One message goes out for the window, that of the bedroom. It says
+    # which room is not fresh yet, and its own air stays what it was.
+    assert data["bedroom"]["airing"]["unfinished_for"] == ["Bathroom"]
+    assert data["bedroom"]["airing"]["unfinished"] is False
+    assert "unfinished_for" not in data["bathroom"]["airing"]
+    assert build_message("close", data["bedroom"], "en") == (
+        "Bedroom: time to close the window",
+        "The air in Bathroom is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
+    )
+    # The Advice sensor of both says time to close: this went as planned.
+    assert [air_entities._advice_state(data[room_id]) for room_id in ("bedroom", "bathroom")] == ["time_to_close"] * 2
+    # The window of the study is another one.
+    assert "unfinished_for" not in data["study"]["airing"]
+    # Two rooms behind the window that are not fresh, and one that is.
+    data, runtime = _shared("aired_enough", "close_window")
+    data["bathroom"]["close_reason"] = "long"
+    data["bathroom"]["airing"]["unfinished"] = True
+    for room_id, name, unfinished in (("landing", "Landing", True), ("closet", "Closet", False)):
+        data[room_id] = {
+            "room_id": room_id, "room_name": name, "has_window": False, "via": ["bedroom"],
+            "state": "close_window" if unfinished else "aired_enough", "close_reason": "long" if unfinished else None,
+            "airing": {"started": "2026-01-10T12:00:00+00:00", "remaining_minutes": None, "unfinished": unfinished},
+        }
+        runtime[room_id] = {}
+    air_runtime._share_windows(data, runtime)
+    assert data["bedroom"]["airing"]["unfinished_for"] == ["Bathroom", "Landing"]
+    # The closet is fresh as well, and names them too: its card is about
+    # the same window.
+    assert (data["closet"]["state"], data["closet"]["close_reason"]) == ("close_window", "long")
+    assert data["closet"]["airing"]["unfinished_for"] == ["Bathroom", "Landing"]
+    # A room that is not fresh itself says that of itself.
+    assert "unfinished_for" not in data["bathroom"]["airing"]
+    assert "unfinished_for" not in data["landing"]["airing"]
+    # Every room at the window is fresh: a window that was left open.
+    data, runtime = _shared("close_window", "aired_enough", close_reason="long")
+    air_runtime._share_windows(data, runtime)
+    assert (data["bathroom"]["state"], data["bathroom"]["close_reason"]) == ("close_window", "long")
+    for room_id in ("bedroom", "bathroom"):
+        assert "unfinished_for" not in data[room_id]["airing"], room_id
+    assert build_message("close", {**data["bedroom"], "airing": {**data["bedroom"]["airing"], "elapsed_minutes": 52.0}}, "en") == (
+        "Bedroom: close the window",
+        "Aired for 52 minutes. Close the window to keep the warmth in.",
+    )
+    # Another reason to close has its own sentence, which names what it
+    # closes for: nothing is added to it.
+    for reason in ("limit", "cooled", "heat"):
+        data, runtime = _shared("aired_enough", "close_window")
+        data["bathroom"]["close_reason"] = reason
+        data["bathroom"]["airing"]["unfinished"] = True
+        air_runtime._share_windows(data, runtime)
+        assert data["bedroom"]["close_reason"] == reason
+        assert "unfinished_for" not in data["bedroom"]["airing"], reason
+
+
+def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_heating_season_ends_the_airing(monkeypatch):
+    """Bedroom and bathroom ask together on a mild day with the heating on; the bathroom is aired through the bedroom."""
+    clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def home(language):
+        coordinator = _coordinator(
+            monkeypatch,
+            [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+            settings={
+                "notify": _NOTIFY,
+                "heating": {"mode": "on"},
+                "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}},
+            },
+            snapshots={
+                "bathroom": _snapshot(co2=1500.0, occupied=True),
+                "bedroom": _snapshot(co2=1500.0, occupied=True),
+            },
+            states=[State("binary_sensor.window", "off")],
+            services=["mobile_app_phone"],
+        )
+        coordinator.hass.config.language = language
+        coordinator.hass.states.set(_weather(temperature=15.0, humidity=60))
+        return coordinator
+
+    def aired(language="en"):
+        """The steps of the airing: what the rooms show, and what the phone gets."""
+        clock[0] = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+        coordinator = home(language)
+        snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+        asked = _update(coordinator)
+        clock[0] += timedelta(minutes=1)
+        coordinator.hass.states.set(State("binary_sensor.window", "on"))
+        _update(coordinator)
+        coordinator.hass.calls.clear()
+        bedroom = bathroom = 1500.0
+        steps = []
+        for _minute in range(52):
+            clock[0] += timedelta(minutes=1)
+            # The bedroom window takes under seven minutes for its air; the
+            # bathroom behind it gets a sixth of that.
+            bedroom = co2_after_presence(bedroom, 1.0, 40.0, 1, 9.0)
+            bathroom = co2_after_presence(bathroom, 1.0, 40.0, 1, 1.5)
+            snapshots["bedroom"] = _snapshot(co2=bedroom, occupied=True)
+            snapshots["bathroom"] = _snapshot(co2=bathroom, occupied=True)
+            steps.append(_update(coordinator))
+        said = [(call[2]["title"], call[2]["message"]) for call in coordinator.hass.calls if call[2].get("title")]
+        return coordinator, asked, steps, said, (bedroom, bathroom)
+
+    coordinator, asked, steps, said, (bedroom, bathroom) = aired()
+    # One request for the window, at the time of the room that needs the
+    # longest: 26 minutes, which no limit kept short.
+    assert [(asked[room_id]["minutes"], asked[room_id]["shared"]["minutes"]) for room_id in ("bedroom", "bathroom")] == [
+        (9, 26), (26, 26),
+    ]
+    assert steps[0]["bedroom"]["airing"]["planned_minutes"] == steps[0]["bathroom"]["airing"]["planned_minutes"] == 26
+    assert steps[0]["bathroom"]["airing"]["limited_by"] is None
+
+    def shown(step, room_id):
+        room = steps[step - 1][room_id]
+        airing = room["airing"]
+        return room["state"], room["close_reason"], airing["remaining_minutes"], airing["closes_first"]
+
+    # The bedroom is fresh after eleven minutes and keeps its window open
+    # for the bathroom. That is not fresh when the planned time is up, and
+    # with the heating on its card counts down to twice that time.
+    assert steps[10]["bedroom"]["airing"]["waiting_for"] == ["Bathroom"]
+    assert [shown(step, "bathroom") for step in (25, 26, 51)] == [
+        ("airing", None, 1, False), ("airing", None, 26, True), ("airing", None, 1, True),
+    ]
+    assert [shown(step, "bedroom")[:3] for step in (25, 26, 51)] == [
+        ("airing", None, 1), ("airing", None, 26), ("airing", None, 1),
+    ]
+    assert steps[50]["bathroom"]["airing"]["unfinished"] is True
+    assert steps[50]["bedroom"]["airing"]["unfinished"] is False
+    # Too little fresh air reaches the bathroom with somebody in it, which
+    # its card says with those minutes.
+    assert steps[50]["bathroom"]["airing"]["open_wider"] is True
+    # Minute 52: the window closes for the warmth, for both rooms.
+    assert [shown(52, room_id)[:2] for room_id in ("bedroom", "bathroom")] == [("close_window", "long")] * 2
+    assert (round(bedroom), round(bathroom)) == (473, 945)
+    last = steps[51]
+    assert last["bathroom"]["airing"]["unfinished"] is True
+    assert (last["bedroom"]["airing"]["unfinished"], last["bedroom"]["airing"]["unfinished_for"]) == (False, ["Bathroom"])
+    assert "unfinished_for" not in last["bathroom"]["airing"]
+    # One message in the whole airing, from the room the window is in. Its
+    # own air is fresh, so it says which room is not and is to be aired
+    # again.
+    assert said == [
+        (
+            "Bedroom: time to close the window",
+            "The air in Bathroom is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
+        )
+    ]
+    # The Advice sensor of both rooms says time to close, and each close
+    # event says whether the air of that room was fresh.
+    assert [air_entities._advice_state(last[room_id]) for room_id in ("bedroom", "bathroom")] == ["time_to_close"] * 2
+    closed = [
+        (event["room_id"], event["close_reason"], event["unfinished"])
+        for kind, event in coordinator.hass.events
+        if kind == "smarthomeshop_air_advice" and event["type"] == "close_window"
+    ]
+    assert sorted(closed) == [("bathroom", "long", True), ("bedroom", "long", False)]
+    # The same airing in the other languages of the messages.
+    assert {language: aired(language)[3] for language in ("nl", "de", "fr", "es")} == {
+        "nl": [(
+            "Bedroom: tijd om het raam dicht te doen",
+            "De lucht in Bathroom is nog niet fris, maar doe het raam nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
+        )],
+        "de": [(
+            "Bedroom: Zeit, das Fenster zu schließen",
+            "Die Luft in Bathroom ist noch nicht frisch, aber schließen Sie das Fenster jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
+        )],
+        "fr": [(
+            "Bedroom : il est temps de fermer la fenêtre",
+            "L'air dans Bathroom n'est pas encore frais, mais fermez la fenêtre maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
+        )],
+        "es": [(
+            "Bedroom: hora de cerrar la ventana",
+            "El aire en Bathroom aún no está fresco, pero cierra la ventana ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
+        )],
+    }
 
 
 def test_a_thermostat_between_bursts_still_counts_as_heating(monkeypatch):

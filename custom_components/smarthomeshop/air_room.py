@@ -870,9 +870,13 @@ def step_room(
         if (
             not isinstance(counted, dict)
             or counted.get("people") != people
-            or not _is_number(counted.get("minute"))
+            # No minute yet when the window never had any to give.
+            or not (_is_number(counted.get("minute")) or counted.get("late") is True)
         ):
             counted = None
+        earliest = (
+            counted["minute"] if counted and _is_number(counted.get("minute")) else None
+        )
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -901,21 +905,19 @@ def step_room(
             people=people,
             present=_people(session.get("presence")),
             volume=volume,
-            fresh_by=counted["minute"] if counted else None,
+            fresh_by=earliest,
             fresh_late=bool(counted) and counted.get("late") is True,
         )
-        if progress["fresh_by"] is not None:
+        if progress["fresh_by"] is not None or progress["fresh_late"]:
+            ends = [
+                minute for minute in (progress["fresh_by"], earliest) if minute is not None
+            ]
             session["fresh_by"] = {
-                "minute": round(
-                    min(progress["fresh_by"], counted["minute"])
-                    if counted
-                    else progress["fresh_by"],
-                    2,
-                ),
+                "minute": round(min(ends), 2) if ends else None,
                 "people": people,
             }
             if progress["fresh_late"]:
-                # The end moved away: no minutes until it is back.
+                # No minutes: none again until the end is clearly back.
                 session["fresh_by"]["late"] = True
         elif not counted:
             # Somebody came in or left: what was counted before is about
@@ -959,7 +961,15 @@ def step_room(
                 events.append({"type": "aired_enough", "measured": not guess})
         if shown_state == "close_window" and not session.get("close_sent"):
             session["close_sent"] = True
-            events.append({"type": "close_window", "close_reason": close_reason})
+            events.append(
+                {
+                    "type": "close_window",
+                    "close_reason": close_reason,
+                    # The air was not fresh: with `long`, the heating
+                    # season ended this airing, nobody forgot the window.
+                    "unfinished": progress["unfinished"],
+                }
+            )
         airing = {
             "started": session.get("started"),
             "source": session.get("source"),
@@ -975,10 +985,13 @@ def step_room(
             "borrowed": bool(session.get("borrowed")),
             "remaining_minutes": progress["remaining_minutes"],
             "extended": progress["extended"],
-            # With who is in the room the window does not get the air fresh.
+            # With who is in the room too little fresh air comes in: no
+            # minutes.
             "unreachable": progress["unreachable"],
             # The minutes are those until the window closes for the warmth.
             "closes_first": progress["closes_first"],
+            # Too little fresh air comes in, whatever the minutes are.
+            "open_wider": progress["open_wider"],
             # Past its time and not done, also once the window is to close.
             "unfinished": progress["unfinished"],
             "replaced": progress["replaced"],

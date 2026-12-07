@@ -9,6 +9,8 @@ import pytest
 from custom_components.smarthomeshop import air_advice as advice_module
 from custom_components.smarthomeshop.air_advice import (
     CO2_WOBBLE_PPM,
+    GROWING_MINUTES,
+    NEARLY_ALL_REPLACED,
     AirSettings,
     Conditions,
     RoomModel,
@@ -16,11 +18,13 @@ from custom_components.smarthomeshop.air_advice import (
     evaluate,
     minutes_until_needed,
     need_score,
+    routine_close,
 )
 from custom_components.smarthomeshop.air_physics import (
     absolute_humidity,
     co2_after_presence,
     humidity_after_full_exchange,
+    measured_time_constant,
 )
 
 # A bedroom of 41.6 m3 with one window of 1.0 by 1.2 metres.
@@ -1086,7 +1090,7 @@ def test_the_minutes_past_the_planned_time_follow_the_readings_to_where_the_airi
     assert math.ceil(20 * math.log((moisture - 5.0) / (7.0 - 5.0))) == 16
 
 
-def test_minutes_that_keep_ending_later_say_that_the_window_does_not_get_the_air_fresh():
+def test_minutes_that_keep_ending_later_say_that_too_little_fresh_air_comes_in():
     # Two people in 40 m3 behind a window that replaces the air in 20
     # minutes. They and the window settle at 737 ppm, above the 700 at which
     # the airing is done. A presence sensor says that somebody is in, not
@@ -1105,13 +1109,17 @@ def test_minutes_that_keep_ending_later_say_that_the_window_does_not_get_the_air
         now = replace(two(minute), co2=two(minute).co2 + shift)
         return airing_progress(minute, 30, start, now, time_constant=20, targets=target, **kept, **someone)
 
-    # Counted from scratch at every step, the minutes hardly go down and
-    # then go up: 36 at the half hour, 32 half an hour on, 54 and 86 later.
-    free = {minute: counted(minute) for minute in (30, 45, 50, 51, 60, 90, 100)}
+    def said(progress):
+        return (progress["unreachable"], progress["remaining_minutes"], progress["fresh_late"])
+
+    # Counted from scratch at every step, the minutes hardly go down for
+    # half an hour: 36 at the end of the planned time, 32 a quarter of an
+    # hour on and still 31 at minute 60.
+    free = {minute: counted(minute) for minute in (30, 45, 50, 51, 60, 90)}
     assert {minute: progress["remaining_minutes"] for minute, progress in free.items()} == {
-        30: 36, 45: 32, 50: 32, 51: 32, 60: 32, 90: 54, 100: 86,
+        30: 36, 45: 32, 50: 32, 51: 32, 60: 31, 90: 12,
     }
-    assert not any(progress["unreachable"] for progress in free.values())
+    assert not any(progress["unreachable"] or progress["open_wider"] for progress in free.values())
     # Each step says the minute of the airing it counts to at the latest,
     # for the room to keep the earliest of. That is the end of a reading 15
     # ppm higher: a sensor that reads a little low for once does not leave
@@ -1123,14 +1131,28 @@ def test_minutes_that_keep_ending_later_say_that_the_window_does_not_get_the_air
     own = counted(30, -CO2_WOBBLE_PPM)["fresh_by"]
     assert own == pytest.approx(65.7, abs=0.05)
     assert free[30]["remaining_minutes"] == math.ceil(own - 30)
-    assert [round(free[minute]["fresh_by"], 1) for minute in (45, 50, 51, 60)] == [83.0, 88.4, 89.5, 101.4]
+    assert [round(free[minute]["fresh_by"], 1) for minute in (45, 50, 51, 60, 90)] == [
+        83.0, 88.4, 89.5, 93.7, 105.3,
+    ]
     # Nothing is kept before the time is up.
     early = counted(20)
     assert (early["fresh_by"], early["remaining_minutes"]) == (None, 10)
-    # At minute 100 the reading 15 ppm higher has no end with one person
-    # in: the step has none to say, and what was kept stands.
-    assert free[100]["fresh_by"] is None
-    assert counted(100, fresh_by=first)["fresh_by"] == first
+    # From minute 95 a reading 15 ppm higher has no end with one person in:
+    # for all the sensor says, this window does not get the CO2 down to
+    # where an airing is done. No minutes then, and no end to keep.
+    for minute in (95, 99):
+        slow = counted(minute)
+        assert said(slow) == (True, None, True), minute
+        assert (slow["fresh_by"], slow["open_wider"]) == (None, True), minute
+    # Minutes that are nearly over, five or fewer, are left to run out
+    # instead: a card that counted down to here does not take its last
+    # minutes back. At minute 107 the airing is done (the next test).
+    assert GROWING_MINUTES == 5
+    for minute, left in ((100, 5), (106, 1)):
+        last = counted(minute)
+        assert said(last) == (False, left, False), minute
+        assert (last["fresh_by"], last["open_wider"]) == (None, False), minute
+    assert counted(107)["state"] == "aired_enough"
 
     def lower_end(minute):
         """The minute a reading 15 ppm lower is counted to be done by."""
@@ -1140,46 +1162,62 @@ def test_minutes_that_keep_ending_later_say_that_the_window_does_not_get_the_air
     # than five minutes past it for a reading 15 ppm lower as well. At
     # minute 50 that reading ends at 74.8 and the card goes on counting. At
     # minute 51 it ends at 75.6: more is added to the air than one person
-    # does, and the window does not get there.
+    # does, or the window lets less through than it did.
     assert [round(lower_end(minute), 1) for minute in (50, 51)] == [74.8, 75.6]
     near = counted(50, fresh_by=first)
-    assert (near["unreachable"], near["remaining_minutes"], near["fresh_late"]) == (False, 32, False)
-    for minute in (51, 60, 90, 100):
+    assert said(near) == (False, 32, False)
+    for minute in (51, 60, 90, 95):
         far = counted(minute, fresh_by=first)
         assert (far["state"], far["extended"]) == ("airing", True), minute
-        assert (far["unreachable"], far["remaining_minutes"], far["fresh_late"]) == (True, None, True), minute
-        # What it counted to is still said, so the earliest stays the earliest.
-        assert far["fresh_by"] == (free[minute]["fresh_by"] or first), minute
-    # An end that had moved away has to come all the way back before the
-    # card gives minutes again: readings that go up and down a little would
-    # otherwise make it change its mind at every step. Within those five
-    # minutes again is not back.
+        assert said(far) == (True, None, True), minute
+        assert far["open_wider"] is True, minute
+        # What it counted to is still said, where it counted to anything,
+        # so the earliest stays the earliest.
+        assert far["fresh_by"] == (free[minute]["fresh_by"] if minute in free else None), minute
+    # A card that has no minutes gets them back when the end comes clearly
+    # before the earliest one, five minutes or more, as it does after the
+    # window was opened wider: readings that go up and down a little would
+    # otherwise make it change its mind at every step.
+    end = near["fresh_by"]
+    assert end == pytest.approx(88.4, abs=0.05)
     held = counted(50, fresh_by=first, fresh_late=True)
-    assert (held["unreachable"], held["remaining_minutes"], held["fresh_late"]) == (True, None, True)
-    assert held["fresh_by"] == near["fresh_by"] == pytest.approx(88.4, abs=0.05)
-    # Back at the earliest end, and before it: 32 minutes.
-    for earliest in (lower_end(50) + 0.01, lower_end(50) + 3):
+    assert said(held) == (True, None, True) and held["fresh_by"] is None
+    for earliest in (end + GROWING_MINUTES + 0.01, end + 8):
         back = counted(50, fresh_by=earliest, fresh_late=True)
-        assert (back["unreachable"], back["remaining_minutes"], back["fresh_late"]) == (False, 32, False), earliest
-    almost = counted(50, fresh_by=lower_end(50) - 0.01, fresh_late=True)
-    assert (almost["unreachable"], almost["fresh_late"]) == (True, True)
+        assert said(back) == (False, 32, False), earliest
+        assert back["fresh_by"] == end, earliest
+    almost = counted(50, fresh_by=end + GROWING_MINUTES - 0.01, fresh_late=True)
+    assert said(almost) == (True, None, True)
+    # Five minutes before it to the minute is back.
+    exact = end + GROWING_MINUTES
+    assert exact - GROWING_MINUTES == end
+    assert said(counted(50, fresh_by=exact, fresh_late=True)) == (False, 32, False)
+    # Not for minutes that are nearly over either: this card did not count
+    # down to them.
+    for minute in (100, 106):
+        assert said(counted(minute, fresh_by=first, fresh_late=True)) == (True, None, True), minute
+    # No earliest end yet, as when the window had no minutes to give from
+    # the start: the first end there is to compare with is said, for the
+    # room to keep.
+    unkept = counted(50, fresh_late=True)
+    assert said(unkept) == (True, None, True) and unkept["fresh_by"] == end
     # An end that had not moved away keeps its five minutes.
     assert not counted(50, fresh_by=lower_end(50) - 4.99)["fresh_late"]
     assert counted(50, fresh_by=lower_end(50) - 5.01)["fresh_late"]
-    # To the minute: a reading within 15 ppm of where the airing is done
-    # could be done for all the sensor says, so its end is this minute.
-    nearly = replace(two(50), co2=710.0)
 
-    def at_the_end(**kept):
-        return airing_progress(50, 30, start, nearly, time_constant=20, targets=target, **kept, **someone)
+    def close_to(co2, **kept):
+        now = replace(two(50), co2=co2)
+        return airing_progress(50, 30, start, now, time_constant=20, targets=target, **kept, **someone)
 
-    assert at_the_end()["remaining_minutes"] == 3
-    assert not at_the_end(fresh_by=50.0, fresh_late=True)["fresh_late"]
-    assert at_the_end(fresh_by=49.99, fresh_late=True)["fresh_late"]
-    assert not at_the_end(fresh_by=45.0)["fresh_late"]
-    assert at_the_end(fresh_by=44.99)["fresh_late"]
-    # Nothing was counted before: nothing to be late for.
-    assert not counted(50, fresh_late=True)["fresh_late"]
+    # However far the end has moved, minutes that are nearly over are left
+    # to run out here too. At 710 ppm the airing is three minutes from
+    # done. At 735 it is nine, and for a reading 15 ppm lower five: the
+    # sensor cannot tell those apart. At 736 that reading has more.
+    assert said(close_to(710.0, fresh_by=30.0)) == (False, 3, False)
+    assert said(close_to(735.0, fresh_by=30.0)) == (False, 9, False)
+    assert said(close_to(736.0, fresh_by=30.0)) == (True, None, True)
+    assert said(close_to(736.0)) == (False, 10, False)
+    assert said(close_to(710.0, fresh_by=30.0, fresh_late=True)) == (True, None, True)
     # One person behind that window is counted right: the minutes run out
     # with the clock, and the end they are counted to at the latest stays
     # a little past the 40.5 at which the airing is done.
@@ -1202,41 +1240,192 @@ def test_minutes_that_keep_ending_later_say_that_the_window_does_not_get_the_air
             60, 30, start, two(60), time_constant=20, targets=target, fresh_by=first, fresh_late=True, **who
         )
         assert (empty["unreachable"], empty["fresh_by"], empty["fresh_late"]) == (False, None, False), who
-        assert empty["remaining_minutes"] is not None, who
-    # The heating closes the window before any of that matters.
-    heated = airing_progress(
-        51, 30, replace(start, heating=True), replace(two(51), heating=True),
-        time_constant=20, targets=target, fresh_by=first, **someone,
-    )
-    assert (heated["unreachable"], heated["closes_first"], heated["remaining_minutes"]) == (False, True, 9)
-    # That the end moved away is still said, for when the heating goes off.
-    assert heated["fresh_late"] is True
-    # Somebody walked in a moment ago and the reading has hardly moved: the
-    # plan is what there is to count with, and it says 41 minutes. A
-    # reading 15 ppm lower did move, by so little that it has no end at
-    # all. That is no end that came sooner: the count of the reading
-    # itself is what is held against the earliest end.
+        assert (empty["open_wider"], empty["remaining_minutes"] is not None) == (False, True), who
+    # The heating closes the window before any of that matters: the minutes
+    # are those until then.
+    def heated(minute):
+        return airing_progress(
+            minute, 30, replace(start, heating=True), replace(two(minute), heating=True),
+            time_constant=20, targets=target, fresh_by=first, **someone,
+        )
+
+    assert (heated(51)["unreachable"], heated(51)["closes_first"], heated(51)["remaining_minutes"]) == (False, True, 9)
+    # That the end moved away is still said, for when the heating goes off,
+    # and so is that opening the window wider is what helps meanwhile.
+    assert (heated(51)["fresh_late"], heated(51)["open_wider"]) == (True, True)
+    assert (heated(50)["closes_first"], heated(50)["remaining_minutes"]) == (True, 10)
+    assert (heated(50)["fresh_late"], heated(50)["open_wider"]) == (False, False)
+    # Not once the window is to close: nothing is left to open wider.
+    assert (heated(60)["state"], heated(60)["close_reason"], heated(60)["open_wider"]) == ("close_window", "long", False)
+    # Somebody walked in a moment ago, and in the half hour the window was
+    # open the reading has hardly moved. A reading 15 ppm higher is that of
+    # the start: for all the sensor says, nothing came in. The plan would
+    # count 41 minutes, which these readings contradict: no minutes,
+    # whatever was kept, and no end to keep.
     walked_in = {"people": 1.0, "present": 0.0, "volume": 40.0}
     still = replace(two(30), co2=1490.0)
-    for earliest, moved in ((68.0, False), (60.0, True)):
+    for earliest in (None, 68.0, 60.0):
         progress = airing_progress(
             30, 30, start, still, time_constant=20, targets=target, fresh_by=earliest, **walked_in
         )
-        assert (progress["unreachable"], progress["fresh_late"]) == (moved, moved), earliest
-        assert progress["remaining_minutes"] == (None if moved else 41), earliest
-        # A reading 15 ppm higher is above that of the start and has no
-        # end either: what was kept stands.
-        assert progress["fresh_by"] == earliest
-    # A minute into an airing of one minute the lower reading does have an
-    # end, an hour and a half later than that of the reading itself. It
-    # counts for as little.
+        assert said(progress) == (True, None, True), earliest
+        assert progress["fresh_by"] is None, earliest
+    # A reading that did move, by a ppm more than a sensor may be off, has
+    # the minutes of the plan: 41, the half hour of the airing later than
+    # the end that was kept or not.
+    moved = replace(two(30), co2=1484.0)
+    for earliest, late in ((68.0, False), (60.0, True)):
+        progress = airing_progress(
+            30, 30, start, moved, time_constant=20, targets=target, fresh_by=earliest, **walked_in
+        )
+        assert (progress["unreachable"], progress["fresh_late"]) == (late, late), earliest
+        assert progress["remaining_minutes"] == (None if late else 41), earliest
+    # A minute into an airing of one minute a reading 15 ppm lower has an
+    # end an hour and a half later than that of the reading itself. It
+    # counts for as little as it did: the end of the reading itself is what
+    # is held against the earliest one.
     brief = replace(two(30), co2=1480.0)
-    for earliest, moved in ((8.0, False), (5.0, True)):
+    for earliest, late in ((8.0, False), (5.0, True)):
         progress = airing_progress(
             1, 1, start, brief, time_constant=7, targets=target, fresh_by=earliest, **walked_in
         )
-        assert (progress["unreachable"], progress["fresh_late"]) == (moved, moved), earliest
-        assert progress["remaining_minutes"] == (None if moved else 11), earliest
+        assert (progress["unreachable"], progress["fresh_late"]) == (late, late), earliest
+        assert progress["remaining_minutes"] == (None if late else 11), earliest
+
+
+def test_with_somebody_in_an_airing_is_done_once_the_window_has_done_what_it_can():
+    # One person in 40 m3 behind a window that takes 40 minutes for the air
+    # of the room. They and the window settle at 737 ppm: above the 700 at
+    # which an airing is done, and well inside the range where the air is
+    # fine, which ends at 800.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17)
+    target = {"co2": 650}
+    someone = {"people": 1.0, "present": 1.0, "volume": 40.0}
+    assert 420 + 475 * 40 / 60 == pytest.approx(737, abs=1)
+    assert (NEARLY_ALL_REPLACED, AirSettings().co2_good) == (0.95, 800)
+
+    def room(minute, rate=1.5, first=1500):
+        return co2_after_presence(first, 1, 40, minute, rate)
+
+    def at(minute, co2, first=1500, planned=30, who=someone, **kept):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        return airing_progress(
+            minute, planned, replace(start, co2=first), now, time_constant=20, targets=target, **kept, **who
+        )
+
+    def said(progress):
+        return (progress["state"], progress["remaining_minutes"], progress["unreachable"])
+
+    # The CO2 never gets to 700 here. The airing is done once 95% of the
+    # air is replaced, from where the card says that nearly all of it is:
+    # at minute 120, with 775 ppm in the room.
+    assert 40 * math.log(20) == pytest.approx(119.8, abs=0.05)
+    assert room(120) == pytest.approx(775, abs=1)
+    assert said(at(119, room(119))) == ("airing", 1, False)
+    done = at(120, room(120))
+    assert said(done) == ("aired_enough", 0, False)
+    assert (done["replaced"], done["replaced_from"], done["unfinished"]) == (0.95, "co2", False)
+    # Until five minutes before that the card has no minutes, and says
+    # what to do about the window: it does not get the CO2 down to where
+    # an airing is done.
+    for minute in (30, 60, 114):
+        waiting = at(minute, room(minute))
+        assert said(waiting) == ("airing", None, True), minute
+        assert (waiting["open_wider"], waiting["fresh_late"], waiting["fresh_by"]) == (True, True, None), minute
+    assert said(at(115, room(115))) == ("airing", 5, False)
+    # A card that said so goes on saying it until the airing is done, and
+    # says the minute a reading 15 ppm higher would be done by, for the
+    # room to keep: minutes come back when the end comes clearly before it.
+    told = at(31, room(31), fresh_late=True)
+    assert said(told) == ("airing", None, True)
+    assert told["fresh_by"] == pytest.approx(124.2, abs=0.05)
+    for minute in (60, 115, 119):
+        assert said(at(minute, room(minute), fresh_by=124.2, fresh_late=True)) == ("airing", None, True), minute
+    assert said(at(120, room(120), fresh_by=124.2, fresh_late=True)) == ("aired_enough", 0, False)
+    # From 3000 ppm the same window has replaced 95% of the air with 849
+    # ppm in the room, which is not in the range where the air is fine.
+    # The airing goes on until it is, at minute 154, and the last minutes
+    # count to that.
+    assert room(120, first=3000) == pytest.approx(849, abs=1)
+    high = at(120, room(120, first=3000), 3000)
+    assert said(high) == ("airing", None, True) and high["replaced"] == 0.95
+    assert said(at(151, room(151, first=3000), 3000)) == ("airing", 3, False)
+    assert room(153, first=3000) > 785 > room(154, first=3000)
+    assert said(at(153, room(153, first=3000), 3000)) == ("airing", 1, False)
+    assert said(at(154, room(154, first=3000), 3000)) == ("aired_enough", 0, False)
+    # In that range is under 785: a reading may lie 15 ppm above what the
+    # air holds, and one that does must not end an airing over the 800.
+    assert said(at(200, 784.9)) == ("aired_enough", 0, False)
+    assert said(at(200, 785.0)) == ("airing", None, True)
+    # A window that takes 50 minutes leaves 816 ppm with that person in,
+    # which is above the range: this airing has no end to count to, and
+    # is not done however long the window is open. From minute 196 more of
+    # the air is replaced than a window can be read from, and the plan
+    # would count 15 minutes at every step that never get fewer.
+    assert 420 + 475 * 50 / 60 == pytest.approx(816, abs=1)
+    assert measured_time_constant(1500, room(195, 1.2), 420, 195, 475) == pytest.approx(50)
+    assert measured_time_constant(1500, room(196, 1.2), 420, 196, 475) is None
+    for minute in (30, 120, 195, 196, 260):
+        stays = at(minute, room(minute, 1.2))
+        assert said(stays) == ("airing", None, True), minute
+        assert (stays["open_wider"], stays["fresh_by"]) == (True, None), minute
+    # Nobody known to be in: nothing keeps the CO2 above where an airing
+    # is done, and the minutes count to that as they did.
+    assert said(at(120, room(120), who={})) == ("airing", 26, False)
+    # Before the planned time is up the planned minutes are what is said.
+    assert said(at(120, room(120), planned=150)) == ("airing", 30, False)
+    # The sensor missed the start: how much of the air is replaced is then
+    # worked out from the time, which no airing ends on.
+    unseen = airing_progress(
+        120, 30, replace(start, co2=None),
+        Conditions(temperature=20, humidity=54, co2=room(120), outdoor_temperature=17),
+        time_constant=20, targets=target, **someone,
+    )
+    assert said(unseen) == ("airing", 10, False) and unseen["replaced_from"] == "time"
+    # Nothing known of the window either: no minutes, and nothing says
+    # that too little fresh air comes in, as nothing shows that.
+    blind = airing_progress(
+        120, 30, replace(start, co2=None),
+        Conditions(temperature=20, humidity=54, co2=room(120), outdoor_temperature=17),
+        time_constant=None, targets=target, **someone,
+    )
+    assert said(blind) == ("airing", None, False)
+    assert (blind["open_wider"], blind["fresh_late"], blind["fresh_by"]) == (False, False, None)
+    # A room nobody is in has none of this, however stuffy it was: nothing
+    # keeps its CO2 up. From 8000 ppm the window has replaced 95% of the
+    # air with 799 ppm left. Two minutes on it is at 779 ppm, under the
+    # 785: the airing goes on, with the ten minutes to where it is done.
+    def emptied(minute, first):
+        return 420 + (first - 420) * math.exp(-minute / 40)
+
+    assert (emptied(120, 8000), emptied(122, 8000)) == (pytest.approx(797, abs=1), pytest.approx(779, abs=1))
+    going = at(122, emptied(122, 8000), 8000, who={})
+    assert said(going) == ("airing", 10, False)
+    assert (going["replaced"], going["open_wider"]) == (0.95, False)
+    # Past what a window can be read from, the plan gives the minutes of
+    # an empty room, as it did.
+    assert emptied(165, 30000) == pytest.approx(898, abs=1)
+    assert measured_time_constant(30000, emptied(165, 30000), 420, 165, 0) is None
+    assert said(at(165, emptied(165, 30000), 30000, who={})) == ("airing", 11, False)
+
+
+def test_a_window_that_closes_as_the_advice_planned_is_routine():
+    # The planned time or its limit is reached, or the outdoor air no
+    # longer dries the room: nothing went wrong.
+    for reason in ("limit", "brief", "humid"):
+        assert routine_close(reason, None) is True, reason
+        assert routine_close(reason, {"unfinished": False}) is True, reason
+    # The heating season ends an airing that ran past its time before the
+    # air is fresh, in this room or in a room at the same window: the card
+    # counted down to that.
+    assert routine_close("long", {"unfinished": True}) is True
+    assert routine_close("long", {"unfinished": False, "unfinished_for": ["Study"]}) is True
+    # A window that was left open after the air got fresh was forgotten.
+    for airing in (None, {}, {"unfinished": False}, {"unfinished": False, "unfinished_for": []}):
+        assert routine_close("long", airing) is False, airing
+    # The other reasons are about what the open window does to the room.
+    for reason in ("cooled", "heat", "not_cooler", None):
+        assert routine_close(reason, {"unfinished": True, "unfinished_for": ["Study"]}) is False, reason
 
 
 def test_a_reading_that_goes_up_and_down_a_little_does_not_move_the_end_away(monkeypatch):
@@ -1250,12 +1439,18 @@ def test_a_reading_that_goes_up_and_down_a_little_does_not_move_the_end_away(mon
     someone = {"people": 1.0, "present": 1.0, "volume": 40.0}
     assert 420 + 475 * 30 / 60 == pytest.approx(657, abs=1)
 
-    def replay(people, rate, wobble, seed):
-        """The steps of an airing whose readings go `wobble` ppm up and down, as a room keeps them."""
+    def replay(people, rate, wobble, seed, steps=1, bell=False):
+        """The steps of an airing whose readings go up and down, as a room keeps them.
+
+        `wobble` is how far a reading may lie off, or how far most do when
+        they spread like a `bell`. `steps` is the number of readings a minute.
+        """
         noise = random.Random(seed)
         kept, late, said = None, False, []
-        for minute in range(1, 151):
-            co2 = co2_after_presence(1500, people, 40, minute, rate) + noise.uniform(-wobble, wobble)
+        for step in range(1, 150 * steps + 1):
+            minute = step / steps
+            off = noise.gauss(0.0, wobble) if bell else noise.uniform(-wobble, wobble)
+            co2 = co2_after_presence(1500, people, 40, minute, rate) + off
             now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
             progress = airing_progress(
                 minute, 30, start, now, time_constant=20, targets=target, fresh_by=kept, fresh_late=late, **someone
@@ -1268,33 +1463,62 @@ def test_a_reading_that_goes_up_and_down_a_little_does_not_move_the_end_away(mon
                 break
         return said
 
+    def changes(said):
+        """How often the card went from minutes to none or back, past the planned time."""
+        told = [unreachable for minute, _, unreachable, _ in said[:-1] if minute >= 30]
+        return sum(1 for before, after in zip(told, told[1:]) if before != after)
+
     # Readings without any wobble: 60 minutes at the half hour, 1 at the last.
     clean = replay(1, 2.0, 0.0, 0)
     assert [clean[29][3], clean[88][3]] == [60, 1]
     assert clean[-1][:2] == (90, "aired_enough")
     assert not any(unreachable for _, _, unreachable, _ in clean)
     # Readings that go 10 ppm up and down, twenty-five times over: the card
-    # never says that the window does not get the air fresh, has minutes
-    # at every step, and the airing is done around its ninetieth minute.
+    # never says that too little fresh air comes in, has minutes at every
+    # step, and the airing is done around its ninetieth minute.
     for seed in range(25):
         said = replay(1, 2.0, 10.0, seed)
         assert not any(unreachable for _, _, unreachable, _ in said), seed
         assert all(left is not None for _, _, _, left in said[:-1]), seed
         assert said[-1][1] == "aired_enough" and 83 <= said[-1][0] <= 97, (seed, said[-1])
-    # Two people behind the window of 20 minutes of the test above settle
-    # over the 700: with the same wobble the card still says so, between
-    # minute 40 and 56, and goes on saying it.
+    # The same of readings that spread like those of a real sensor do, most
+    # of them within 5 ppm, at one reading a minute and at four.
+    for steps in (1, 4):
+        for seed in range(25):
+            said = replay(1, 2.0, 5.0, seed, steps, bell=True)
+            assert not any(unreachable for _, _, unreachable, _ in said), (steps, seed)
+            assert said[-1][1] == "aired_enough" and 78 <= said[-1][0] <= 97, (steps, seed, said[-1])
+    # One and a half person behind a window of 20 minutes settle at 657 ppm
+    # as well. The count of one person is too short for them at first, and
+    # catches up: no word about the window, and done around the hour.
+    for seed in range(25):
+        said = replay(1.5, 3.0, 10.0, seed)
+        assert not any(unreachable for _, _, unreachable, _ in said), seed
+        assert said[-1][1] == "aired_enough" and 52 <= said[-1][0] <= 66, (seed, said[-1])
+    # Two people behind that window settle at 737 ppm, over the 700: with
+    # the same wobble the card says so from between minute 40 and 56, keeps
+    # saying it, and the airing is done once nearly all of the air is
+    # replaced, between minute 100 and 112.
     for seed in range(25):
         said = replay(2, 3.0, 10.0, seed)
         switched = [minute for minute, _, unreachable, _ in said if unreachable]
         assert switched and 40 <= switched[0] <= 56, (seed, switched[:1])
-        assert all(unreachable for minute, _, unreachable, _ in said if minute >= 60), seed
+        assert changes(said) == 1, seed
+        assert said[-1][1] == "aired_enough" and 100 <= said[-1][0] <= 112, (seed, said[-1])
+    # One person behind a window of 50 minutes settles at 816 ppm, above
+    # the range where the air is fine: the card says so from the end of the
+    # planned time, and no reading that lies a little low ends the airing.
+    for seed in range(25):
+        said = replay(1, 1.2, 10.0, seed)
+        assert all(unreachable for minute, _, unreachable, _ in said if minute >= 30), seed
         assert said[-1][:2] == (150, "airing"), seed
-    # Without the allowance for the sensor every one of the airings of one
+    # Without the allowance for the sensor most of the airings of one
     # person would have said it, for a window that does get the air fresh.
     monkeypatch.setattr(advice_module, "CO2_WOBBLE_PPM", 0.0)
-    for seed in range(25):
-        assert any(unreachable for _, _, unreachable, _ in replay(1, 2.0, 10.0, seed)), seed
+    flagged = sum(
+        any(unreachable for _, _, unreachable, _ in replay(1, 2.0, 10.0, seed)) for seed in range(25)
+    )
+    assert flagged >= 20, flagged
 
 
 def test_a_co2_that_does_not_get_fresh_leaves_no_minutes_for_another_reading_either():
@@ -1322,23 +1546,27 @@ def test_a_co2_that_does_not_get_fresh_leaves_no_minutes_for_another_reading_eit
     # With fresh air in the room the humidity has the say: three minutes.
     dry_soon = judge(reading(co2=600))
     assert (dry_soon["state"], dry_soon["extended"]) == ("airing", True)
-    assert (dry_soon["remaining_minutes"], dry_soon["unreachable"]) == (3, False)
+    assert (dry_soon["remaining_minutes"], dry_soon["unreachable"], dry_soon["open_wider"]) == (3, False, False)
     # With a CO2 that this window does not get down, those three minutes
     # are not the airing's: it would not be done when they are over. No
     # minutes, and what to do about the window.
     stuck = judge(reading())
     assert (stuck["state"], stuck["extended"]) == ("airing", True)
     assert (stuck["remaining_minutes"], stuck["unreachable"], stuck["closes_first"]) == (None, True, False)
+    assert stuck["open_wider"] is True
     # While the heating is on the window closes at twice the planned time,
     # seven minutes on. Those are the minutes, not the three of the
-    # humidity: the card says that the window closes after them.
+    # humidity: the card says that the window closes after them, and that
+    # opening it wider is what helps until then.
     warm = judge(reading(heating=True))
     assert (warm["state"], warm["extended"]) == ("airing", True)
     assert (warm["remaining_minutes"], warm["unreachable"], warm["closes_first"]) == (7, False, True)
+    assert warm["open_wider"] is True
     # Fresh air and the heating on: the three minutes of the humidity come
     # before the window closes, and are what is said.
     soon = judge(reading(heating=True, co2=600))
     assert (soon["remaining_minutes"], soon["unreachable"], soon["closes_first"]) == (3, False, False)
+    assert soon["open_wider"] is False
     # A CO2 that is only estimated and still asks: the same. A window of an
     # hour and a half does not get the estimate under where it keeps the
     # window open; one of an hour does, in 46 minutes.
@@ -1373,6 +1601,9 @@ def test_while_the_heating_is_on_the_minutes_end_where_the_window_closes():
     progress = airing_progress(15, 11, start, reading(15), time_constant=7, targets=target, **someone)
     assert (progress["state"], progress["close_reason"], progress["extended"]) == ("airing", None, True)
     assert (progress["closes_first"], progress["remaining_minutes"], progress["unreachable"]) == (True, 7, False)
+    # This window would get the air fresh, given the time: nothing about
+    # opening it wider.
+    assert progress["open_wider"] is False
     # They count down to the minute the window closes.
     said = {
         minute: airing_progress(minute, 11, start, reading(minute), time_constant=7, targets=target, **someone)
@@ -1409,6 +1640,9 @@ def test_while_the_heating_is_on_the_minutes_end_where_the_window_closes():
     assert (stuck["unreachable"], stuck["closes_first"], stuck["remaining_minutes"]) == (True, False, None)
     warm = airing_progress(15, 11, start, slow, time_constant=7, targets=target, **someone)
     assert (warm["unreachable"], warm["closes_first"], warm["remaining_minutes"]) == (False, True, 7)
+    # That too little fresh air comes in is still said, apart from the
+    # minutes: the card adds to open the window wider.
+    assert (stuck["open_wider"], warm["open_wider"]) == (True, True)
     # An estimate that still asks: the same.
     guessed = Conditions(temperature=19.5, humidity=54, co2=1262, co2_estimated=True, outdoor_temperature=14, heating=True)
     estimate = airing_progress(12, 11, replace(start, co2=None), guessed, time_constant=60, targets=target, **someone)
@@ -1426,6 +1660,14 @@ def test_while_the_heating_is_on_the_minutes_end_where_the_window_closes():
     early = airing_progress(6, 11, start, reading(6), time_constant=7, targets=target, **someone)
     assert (early["extended"], early["closes_first"], early["remaining_minutes"]) == (False, False, 5)
     assert early["unfinished"] is False
+    # Also behind the window that is too slow: nothing is said about it
+    # until the planned time is up, with the heating on or off.
+    for heating in (True, False):
+        soon = airing_progress(
+            6, 11, replace(start, heating=heating), reading(6, 60.0, heating), time_constant=7, targets=target, **someone
+        )
+        assert (soon["extended"], soon["remaining_minutes"]) == (False, 5), heating
+        assert (soon["unreachable"], soon["open_wider"], soon["unfinished"]) == (False, False, False), heating
     # An airing without a planned time has no minutes that could run past
     # anything: it says none, as before.
     untimed = airing_progress(12, None, start, reading(12), time_constant=7, targets=target, **someone)

@@ -13,8 +13,13 @@ export interface AirAiring {
   remaining_minutes: number | null;
   /** Past the planned time, because the air is not fresh yet. */
   extended?: boolean;
-  /** Past its time, and with who is in the room the window does not get the air fresh. */
+  /** Past its time, and with who is in the room too little fresh air comes in through the window. */
   unreachable?: boolean;
+  /**
+   * The same of the window, also while the minutes are those until it
+   * closes for the warmth: opening it wider is what helps.
+   */
+  open_wider?: boolean;
   /**
    * Past its time while the heating is on: the minutes still to go are those
    * until the window closes to keep the warmth in, before the air is fresh.
@@ -22,6 +27,11 @@ export interface AirAiring {
   closes_first?: boolean;
   /** Past its time and the air is not fresh yet, also once the window is to close. */
   unfinished?: boolean;
+  /**
+   * The air here is fresh; that of these rooms at the same window is not
+   * when the heating season ends the airing.
+   */
+  unfinished_for?: string[];
   replaced: number | null;
   /** Measured by the CO2 sensor, or worked out from the time. */
   replaced_from?: 'co2' | 'time' | null;
@@ -32,7 +42,7 @@ export interface AirAiring {
   timed?: boolean;
   /** Done here, but the shared window stays open for these rooms. */
   waiting_for?: string[];
-  /** Those of them whose air the window does not get fresh while somebody is in. */
+  /** Those of them that too little fresh air reaches while somebody is in. */
   waiting_unreachable?: string[];
   /** Held open for another room after drying as far as the outdoor air allows. */
   humid?: boolean;
@@ -628,9 +638,9 @@ export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute 
         ? { label: 'Wait before airing', tone: 'info' }
         : { label: 'Warming up after airing', tone: 'info' };
     case 'close_window':
-      // Closing at the planned limit or time, or when the outdoor air stopped
-      // drying the room, is routine; a room that cools down is not.
-      return advice.close_reason === 'limit' || advice.close_reason === 'brief' || advice.close_reason === 'humid'
+      // Closing as the advice planned it is routine; a room that cools
+      // down, or a window that was left open, is not.
+      return airRoutineClose(advice)
         ? { label: 'Time to close', tone: 'warn' }
         : { label: 'Close the window', tone: 'urgent' };
     case 'ok':
@@ -639,6 +649,19 @@ export const airBadge = (advice: AirAdvice | null, now: number, route: AirRoute 
     default:
       return { label: 'No measurements', tone: 'muted' };
   }
+};
+
+/**
+ * Whether the window closes as the advice planned it: the planned time or
+ * its limit is reached, or the outdoor air no longer dries the room. Also
+ * when the heating season ends an airing that ran past its time before the
+ * air is fresh, in this room or in a room at the same window: the card
+ * counted down to that, so it is no window that was left open.
+ */
+export const airRoutineClose = (advice: AirAdvice): boolean => {
+  const reason = advice.close_reason;
+  if (reason === 'limit' || reason === 'brief' || reason === 'humid') return true;
+  return reason === 'long' && Boolean(advice.airing?.unfinished || advice.airing?.unfinished_for?.length);
 };
 
 /** Which sentence asks to open the windows: one or all of them, one door or more. */
@@ -745,23 +768,27 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.', 'The air is not fresh yet, but close the window in {rooms} now to keep the warmth in. Air again a little later.'],
     many: ['The air is not fresh yet, but close the windows now to keep the warmth in. Air again a little later.', 'The air is not fresh yet, but close the windows in {rooms} now to keep the warmth in. Air again a little later.'],
   },
+  unfinished_for: {
+    one: ['The air in {other} is not fresh yet, but close the window now to keep the warmth in. Air again a little later.', 'The air in {other} is not fresh yet, but close the window in {rooms} now to keep the warmth in. Air again a little later.'],
+    many: ['The air in {other} is not fresh yet, but close the windows now to keep the warmth in. Air again a little later.', 'The air in {other} is not fresh yet, but close the windows in {rooms} now to keep the warmth in. Air again a little later.'],
+  },
 };
 
 /** The longest the advice airs a room, in minutes, as the integration has it. */
 export const AIR_MAX_MINUTES = 30;
 
-const closing = (key: string, windows: 'one' | 'many', via: string[], other = '', planned: number | null = null): AirPhrase => {
+const closing = (key: string, windows: 'one' | 'many', via: string[], other: string | string[] = '', planned: number | null = null): AirPhrase => {
   const [own, through] = CLOSE[key][windows];
   const variables: Record<string, string | string[] | number> = {};
   if (via.length) variables.rooms = via;
-  if (other) variables.other = other;
+  if (other.length) variables.other = other;
   // An airing ended by the maximum was planned at exactly that time.
   if (key === 'maximum') variables.minutes = planned ?? AIR_MAX_MINUTES;
   return Object.keys(variables).length ? [via.length ? through : own, variables] : [own];
 };
 
 /** Why the window should close; a shared window may close for another room. */
-const closeKey = (advice: AirAdvice): { key: string; other: string } => {
+const closeKey = (advice: AirAdvice): { key: string; other: string | string[] } => {
   const reason = advice.close_reason && advice.close_reason in CLOSE ? advice.close_reason : 'long';
   const other = advice.close_from?.room_name || '';
   // The longest airing time ended it, not the cooling of a room.
@@ -774,6 +801,11 @@ const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   // air is fresh, as the card said it would: no window that was forgotten,
   // and the room airs again later.
   if (reason === 'long' && advice.airing?.unfinished) return { key: 'unfinished', other: '' };
+  // The air of this room is fresh, that of a room at the same window is
+  // not: the card says which room is to be aired again, as the one message
+  // of the window does.
+  const behind = advice.airing?.unfinished_for ?? [];
+  if (reason === 'long' && behind.length) return { key: 'unfinished_for', other: behind };
   return { key: reason, other: '' };
 };
 
@@ -783,9 +815,9 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
   const planned = airing.planned_minutes;
   if (airing.waiting_for?.length) {
     const rooms = airing.waiting_for;
-    // The window does not get the air of a room behind it fresh while
-    // somebody is in there, as the card of that room says: "a little
-    // longer" would never end, so the card says for how long it is.
+    // Too little fresh air reaches a room behind the window while
+    // somebody is in there, as the card of that room says: nothing says
+    // when "a little longer" would end, so the card says for how long it is.
     const stuck = airing.waiting_unreachable?.length ? airing.waiting_unreachable : null;
     // Only what is known about this room: warmer outside than in here, by
     // the clock, as dry or as cool as it gets, cool, or fresh.
@@ -839,14 +871,23 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     // air is fresh: the minutes are those until then, and the card says
     // what follows them.
     if (airing.closes_first && remaining) {
+      // Too little fresh air comes in with who is in the room: opening
+      // the window wider is what helps in the minutes that are left.
+      if (airing.open_wider) {
+        return remaining === 1
+          ? ['Window open for {elapsed} minutes. The air is not fresh yet: open the window wider if you can, and close it in about 1 minute to keep the warmth in. Air again a little later.', { elapsed }]
+          : ['Window open for {elapsed} minutes. The air is not fresh yet: open the window wider if you can, and close it in about {remaining} minutes to keep the warmth in. Air again a little later.', { elapsed, remaining }];
+      }
       return remaining === 1
         ? ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about 1 more minute, then close it to keep the warmth in. Air again a little later.', { elapsed }]
         : ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about {remaining} more minutes, then close it to keep the warmth in. Air again a little later.', { elapsed, remaining }];
     }
-    // With who is in the room this window does not get the CO2 down to
-    // where the airing is done: no number of minutes, so say what helps,
-    // and what to do when the window opens no wider. Closing it is not it.
-    if (airing.unreachable) return ['Window open for {elapsed} minutes. With somebody in the room, the air does not get fresh this way. Open the window wider if you can, or else keep it open.', { elapsed }];
+    // With who is in the room too little fresh air comes in through this
+    // window to count the minutes it still needs: say what helps, and what
+    // to do when the window opens no wider. Closing it is not it. The
+    // sentence does not say how the airing ends: that may be with the air
+    // fresh, once the window has replaced nearly all of it.
+    if (airing.unreachable) return ['Window open for {elapsed} minutes. With somebody in the room, too little fresh air comes in this way. Open the window wider if you can, or else keep it open.', { elapsed }];
     if (!remaining) return ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open a little longer.', { elapsed }];
     return remaining === 1
       ? ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about 1 more minute.', { elapsed }]
@@ -1468,15 +1509,15 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
  * None for an airing to cool down: the temperature of the room ends it, so
  * a bar of replaced air would read as nearly done. It is shown again when
  * that temperature stopped reporting and the CO2 decides instead. None as
- * well once the card says that the window does not get the air fresh.
+ * well once the card says that too little fresh air comes in.
  */
 export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
   const airing = advice?.airing;
   const replaced = airing?.replaced;
   if (replaced == null || !Number.isFinite(replaced)) return null;
   if (airing?.cooling && !(airing.cool_unknown && !airing.outdoor_unknown)) return null;
-  // The window does not get the air fresh with who is in the room: a bar
-  // that goes on filling up under that sentence would say the opposite.
+  // Too little fresh air comes in with who is in the room: a bar that
+  // goes on filling up under that sentence would say the opposite.
   if (airing?.unreachable) return null;
   return Math.max(0, Math.min(100, Math.round(replaced * 100)));
 };

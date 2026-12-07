@@ -30,7 +30,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .air_advice import STATES
+from .air_advice import STATES, routine_close
 from .air_runtime import AIR_ADVICE_COORDINATOR, AirAdviceCoordinator, window_needed
 from .const import DOMAIN, MANUFACTURER, SIGNAL_AIR_CHANGED, SIGNAL_ROOMS_CHANGED
 from .room_entities import _remove_entity_from_registry, _remove_room_device_if_orphaned
@@ -60,9 +60,6 @@ ADVICE_OPTIONS = [state for state in STATES if state != "unknown"] + [
     "co2_fine",
     "humidity_fine",
 ]
-# Closing for these reasons is routine; a room that cooled down too far, or
-# that was open far too long, is asked to close in so many words.
-ROUTINE_CLOSE = ("limit", "brief", "humid")
 MOULD_OPTIONS = ["low", "raised", "high"]
 
 
@@ -97,7 +94,12 @@ def _advice_state(advice: dict[str, Any]) -> str | None:
     state = advice.get("state")
     if state == "unknown":
         return None
-    if state == "close_window" and advice.get("close_reason") in ROUTINE_CLOSE:
+    if state == "close_window" and routine_close(
+        advice.get("close_reason"), advice.get("airing")
+    ):
+        # Closing as planned is routine; a room that cooled down too far,
+        # or a window that was left open, is asked to close in so many
+        # words.
         return "time_to_close"
     airing = advice.get("airing") or {}
     if state == "aired_enough" and airing.get("cool_unknown"):
@@ -404,14 +406,16 @@ class SmartHomeShopAiringBinarySensor(_AirEntity, BinarySensorEntity):
                     "source", "started", "elapsed_minutes", "planned_minutes",
                     "remaining_minutes", "replaced", "cooled",
                     # Past its planned time; then also whether the minutes
-                    # are those until the window closes for the warmth, and
-                    # whether the window does not get the air fresh with
-                    # who is in the room (no minutes then).
-                    "extended", "closes_first", "unreachable",
-                    # The air was not fresh when the planned time was up.
-                    # It stays on once the window is to close: the heating
-                    # season ended this airing, nobody forgot the window.
-                    "unfinished",
+                    # are those until the window closes for the warmth,
+                    # whether too little fresh air comes in for who is in
+                    # the room (no minutes then), and whether opening the
+                    # window wider would help, whatever the minutes are.
+                    "extended", "closes_first", "unreachable", "open_wider",
+                    # Past the planned time and not fresh. It stays on once
+                    # the window is to close: the heating season ended this
+                    # airing, nobody forgot the window. For a room that is
+                    # fresh itself, the rooms at its window that are not.
+                    "unfinished", "unfinished_for",
                 )
             },
         }

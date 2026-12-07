@@ -291,27 +291,45 @@ The details:
     - For humidity the minutes always follow the window as the airing was
       planned with.
     - When both are still too high, the card says the longer of the two.
-      When the CO2 does not get down at all (see **Somebody in the room**),
-      it gives no minutes, also when the humidity would have some.
+      When too little fresh air comes in to count the minutes for the CO2
+      (see **Somebody in the room**), it gives no minutes, also when the
+      humidity would have some. While you heat, it gives the minutes until
+      the window closes instead (see **How long an airing lasts**).
   - **Somebody in the room.** Who is known to be in the room goes on
     breathing while it is aired. The share of the air that the card shows as
     replaced is what the window itself did, with that breath taken out, so
     it is more than the drop of the CO2 alone would say. The minutes the
-    card gives past the planned time count that breath too. A window that is
-    too slow to get the air fresh with somebody in gets no minutes that
-    would never run out: the card says that the air does not get fresh this
-    way and asks you to open the window wider if you can, or else to keep
-    it open. Live Home says it in short (**Not fresh this way, open it
-    wider**), and a room whose window stays open for that room says to keep
-    it open while somebody is in there, not a little longer. The bar of
-    replaced air is left out from then on.
+    card gives past the planned time count that breath too.
+    - **Too little fresh air.** With somebody in, a window can bring in too
+      little fresh air to get the CO2 down to the level at which the airing
+      is done (700 ppm with the standard limits), or only very slowly. It
+      gets no minutes that would never run out: the card says that too
+      little fresh air comes in this way and asks you to open the window
+      wider if you can, or else to keep it open. Live Home says it in short
+      (**Too little fresh air, open it wider**), and a room whose window
+      stays open for that room says to keep it open while somebody is in
+      there, not a little longer. The bar of replaced air is left out from
+      then on. Minutes that are nearly over (five or fewer) are left to run
+      out.
+    - **How such an airing ends.** The sentence does not say that the air
+      stays stale. Once the window has replaced nearly all of the air (95%)
+      and the CO2 is clearly in the range the room counts as fine (under
+      785 ppm with the standard limits), the window has done what it can
+      with who is in the room. The room then says it is aired enough, with
+      the CO2 it came down to. A window that leaves the CO2 higher than
+      that keeps asking to be opened wider.
+    - **You open it wider.** The CO2 then comes down faster, and the card
+      gives minutes again once they end at least five minutes earlier than
+      the earliest end it counted before. That takes a few minutes of
+      readings.
   - **More than one person in the room.** A presence sensor tells whether
     somebody is in the room, not how many, so the minutes are those of one
     person. With more people in, the end of the airing keeps moving away.
     Once it has moved more than five minutes, the card says the same as for
-    a window that is too slow. It goes on saying that until the end is back
-    where it was at its earliest, so it does not change its mind every
-    minute.
+    a window that brings in too little fresh air. It goes on saying that
+    until the airing is done, or until the end comes at least five minutes
+    earlier than the earliest one it counted, so it does not change its
+    mind every minute.
     - A CO2 sensor does not read the same air the same twice, and close to
       the end of an airing a few ppm move the minutes a lot. The card
       therefore allows for a reading that is 15 ppm off either way before
@@ -319,7 +337,7 @@ The details:
       little then does not make a window that does get the air fresh look
       too slow.
     - The price of that: with more people in, the card counts minutes a
-      little longer before it says that the window is too slow.
+      little longer before it says that too little fresh air comes in.
   - **A sensor goes quiet.** When a sensor stops reporting during an airing,
     or the outdoor humidity is unknown so nothing shows the room got drier,
     the room says the planned time is over instead of calling the air fresh.
@@ -423,10 +441,20 @@ The details:
     cooled down by the most you allow. When the air would not be fresh by
     then, the minutes on the card are those until then, and the card says
     that the window closes after them to keep the warmth in and that the
-    room is aired again a little later. Once they are up, the card and the
-    message say the same: the air is not fresh yet, close the window now
-    to keep the warmth in, and air again a little later. A window that is
-    still open that long after the air got fresh is only asked to close.
+    room is aired again a little later. When too little fresh air comes in
+    with somebody in the room, it also asks you to open the window wider in
+    those minutes, and Live Home says so too. Once they are up, the card
+    and the message say the same: the air is not fresh yet, close the
+    window now to keep the warmth in, and air again a little later. The
+    card counted down to that close, so it shows as **Time to close**, not
+    as a window that was left open.
+    - A room whose own air is fresh by then, at a window that closes this
+      way for a room aired through it, names that room: the air in the
+      bathroom is not fresh yet, close the window now to keep the warmth
+      in, and air again a little later. The one message of that window
+      says the same.
+    - A window that is still open that long after the air got fresh is only
+      asked to close.
   - Without heating, the room asks you to keep the window open until the air
     is fresh.
   - An airing advised only briefly ends at its planned time, as above.
@@ -607,7 +635,7 @@ The details:
     lasts**, and says **Airing time is over** once the estimate is under
     that. A window that is too slow for the room in use does not get the
     estimate that low: for as long as the room is used, the card says that
-    the air does not get fresh this way and asks you to open the window
+    too little fresh air comes in this way and asks you to open the window
     wider if you can, or else to keep it open.
   - **A CO2 sensor that stops reporting.** A CO2 sensor that goes quiet in a
     room nobody is known to be in is treated like a presence sensor that
@@ -734,10 +762,12 @@ panel at the card of that room. The messages:
   should the readings go once more), and **Aired enough** or **Cool enough**
   follows once the room is aired enough or cool enough.
 - **Time to close the window**, when the airing went as planned: the time
-  that was kept short for the warmth or for a brief airing is up, or the room
-  is as humid as the air outside, so airing does not dry it any further.
-- **Close the window**, when the room cools down too far, when the window has
-  been open too long in the heating season, when it gets warmer outside than
+  that was kept short for the warmth or for a brief airing is up, the room
+  is as humid as the air outside, so airing does not dry it any further, or
+  the heating season ends an airing before the air is fresh, as the card
+  counted down to.
+- **Close the window**, when the room cools down too far, when the window is
+  left open too long in the heating season, when it gets warmer outside than
   inside (a short airing for fresh air on a hot day first gets its minutes),
   or when it is no longer cooler outside during an airing to cool down. Those
   last two are taken off the phones when it is clearly cooler outside again
@@ -914,24 +944,42 @@ airing** (`warming_up`). These states have a word of their own:
   recommended** stays off there, as the room itself does not ask. A room that
   asks but whose own reminders are paused shows it too.
 - **Time to close** (`time_to_close`): the window closes as planned. The
-  planned time or limit is reached, or the outdoor air no longer dries the
-  room. **Close the window** (`close_window`) is for the other reasons; the
-  `close_reason` attribute says which.
+  planned time or limit is reached (`close_reason` `limit` or `brief`), the
+  outdoor air no longer dries the room (`humid`), or the heating season
+  ends an airing before the air is fresh, in this room or in a room aired
+  through its window (`long` with `unfinished` on or with rooms in
+  `unfinished_for`, see **Airing** below). **Close the window**
+  (`close_window`) is for the other reasons; the `close_reason` attribute
+  says which.
 - **Paused** (`paused`): paused reminders hold back a request. The
   `snoozed_until` attribute says until when.
 
 **Airing** has the airing as its attributes: when it started, the minutes it
 is open and was planned for, the share of the air replaced and the
-`remaining_minutes`. Past the planned time `extended` is on. Then
-`closes_first` says that those minutes are the ones until the window closes
-to keep the warmth in, not until the air is fresh, and `unreachable` that
-the window does not get the air fresh with who is in the room: there are no
-minutes then, also when the room is aired for its humidity as well and that
-would have some. `unfinished` says that the air was not fresh when the
-planned time was up. It stays on once the window is to close: **Close the
-window** with `close_reason` `long` and `unfinished` on is an airing that
-the heating season ended before the air was fresh, and with `unfinished`
-off a window that was left open.
+`remaining_minutes`. What it says past the planned time:
+
+- `unfinished`: the planned time has passed and the airing has not reached
+  what it was for yet. It is the state of this moment, not a record of the
+  planned end: it goes off when the air gets fresh, and it stays on once
+  the window is to close with the air still not fresh.
+- `extended`: the same while the window is to stay open. It is off once the
+  room asks you to close the window.
+- `closes_first`: the `remaining_minutes` are the ones until the window
+  closes to keep the warmth in, not until the air is fresh.
+- `unreachable`: too little fresh air comes in with who is in the room to
+  count minutes. There are none then, also when the room is aired for its
+  humidity as well and that would have some.
+- `open_wider`: the same, and also on while `closes_first` counts down the
+  minutes until the window closes. It is what the card and Live Home ask
+  you to open the window wider on.
+- `unfinished_for`: the rooms aired through this room's window whose air
+  is not fresh when the heating season ends the airing, while the air of
+  this room itself is.
+
+The window is to close with `close_reason` `long`: with `unfinished` on, or
+with rooms in `unfinished_for`, that is an airing the heating season ended
+before the air was fresh (**Time to close**), and otherwise a window that
+was left open (**Close the window**).
 
 **Air advice** stays available as **Window needed** and during an airing, also
 in a room without readings of its own. When the room shares a window with
@@ -983,7 +1031,9 @@ with other rooms, and empty otherwise. What each type adds:
 - `close_window`: the `close_reason` (`cooled`, `limit`, `brief`, `long`,
   `heat`, `not_cooler` or `humid`). `heat` is warmer outside than inside;
   `not_cooler` is an airing to cool down while it is about as warm outside as
-  in the room, up to half a degree warmer.
+  in the room, up to half a degree warmer. `unfinished` says whether the air
+  of the room was still not fresh: with `long` that is an airing the heating
+  season ended, not a window that was left open.
 - `aired_enough`: whether it was `measured`. It is false when the time
   decided, so nothing measured that the air is fresh: a reading, the outdoor
   humidity, or the room or outdoor temperature of an airing to cool down was

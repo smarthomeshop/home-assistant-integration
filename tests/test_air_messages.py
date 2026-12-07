@@ -436,10 +436,13 @@ def test_an_airing_the_heating_season_ends_before_the_air_is_fresh_says_so():
     # that follows says the same: this is no window that was forgotten.
     airing = {"elapsed_minutes": 22.0, "planned_minutes": 11, "unfinished": True}
     room = _room(state="close_window", close_reason="long", airing=airing)
+    # Its title is that of an airing that went as planned, as on the card:
+    # time to close, not a room that asks to.
     assert build_message("close", room, "en") == (
-        "Bedroom: close the window",
+        "Bedroom: time to close the window",
         "The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
     )
+    assert build_message("close", room, "nl")[0] == "Bedroom: tijd om het raam dicht te doen"
     said = {language: build_message("close", room, language)[1] for language in ("nl", "de", "fr", "es")}
     assert said == {
         "nl": "De lucht is nog niet fris, maar doe het raam nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
@@ -465,7 +468,8 @@ def test_an_airing_the_heating_season_ends_before_the_air_is_fresh_says_so():
     # A window left open after the air got fresh, or one whose airing had
     # no planned time to run past: open long, as it was.
     for plain in ({"elapsed_minutes": 22.0}, {"elapsed_minutes": 22.0, "unfinished": False}):
-        _title, text = build_message("close", _room(state="close_window", close_reason="long", airing=plain), "en")
+        title, text = build_message("close", _room(state="close_window", close_reason="long", airing=plain), "en")
+        assert title == "Bedroom: close the window"
         assert text == "Aired for 22 minutes. Close the window to keep the warmth in."
     # Only for a window that is open long: an airing past its time that
     # closes for another reason says that reason.
@@ -485,6 +489,81 @@ def test_an_airing_the_heating_season_ends_before_the_air_is_fresh_says_so():
     # the card and here.
     _title, text = build_message("close", _room(state="close_window", close_reason="later", airing=airing), "en")
     assert text.startswith("The air is not fresh yet, but close the window now")
+
+
+def test_a_fresh_room_says_which_room_at_its_window_is_not_fresh_yet():
+    # Bathroom is aired through the window of Bedroom. The air of the
+    # bedroom is fresh; that of the bathroom is not when the heating season
+    # ends the airing. One message goes out for a window, that of the room
+    # it is in: it says which room is to be aired again.
+    airing = {"elapsed_minutes": 52.0, "planned_minutes": 26, "unfinished": False, "unfinished_for": ["Bathroom"]}
+    room = _room(state="close_window", close_reason="long", airing=airing)
+    assert build_message("close", room, "en") == (
+        "Bedroom: time to close the window",
+        "The air in Bathroom is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
+    )
+    said = {language: build_message("close", room, language) for language in ("nl", "de", "fr", "es")}
+    assert said == {
+        "nl": (
+            "Bedroom: tijd om het raam dicht te doen",
+            "De lucht in Bathroom is nog niet fris, maar doe het raam nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
+        ),
+        "de": (
+            "Bedroom: Zeit, das Fenster zu schließen",
+            "Die Luft in Bathroom ist noch nicht frisch, aber schließen Sie das Fenster jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
+        ),
+        "fr": (
+            "Bedroom : il est temps de fermer la fenêtre",
+            "L'air dans Bathroom n'est pas encore frais, mais fermez la fenêtre maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
+        ),
+        "es": (
+            "Bedroom: hora de cerrar la ventana",
+            "El aire en Bathroom aún no está fresco, pero cierra la ventana ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
+        ),
+    }
+    # It is the sentence of a room that is not fresh itself, with the room
+    # named in it.
+    for language in LANGUAGES:
+        text = messages._TEXT[language]
+        assert _fields(text["close_unfinished_for"]) == {"rooms", "the_window"}, language
+        named = text["close_unfinished_for"].split("{rooms}", 1)[1]
+        assert named.startswith(" ") and text["close_unfinished"].endswith(named), language
+    # Two rooms behind the window, and three.
+    for rooms, names in ((["Bathroom", "Hall"], "Bathroom and Hall"), (["Bathroom", "Hall", "Study"], "Bathroom, Hall and Study")):
+        both = _room(state="close_window", close_reason="long", airing={**airing, "unfinished_for": rooms})
+        assert build_message("close", both, "en")[1].startswith(f"The air in {names} is not fresh yet, but close"), rooms
+    two = _room(state="close_window", close_reason="long", airing={**airing, "unfinished_for": ["Bathroom", "Hall"]})
+    assert build_message("close", two, "nl")[1].startswith("De lucht in Bathroom en Hall is nog niet fris, maar doe")
+    # More windows than one, and a room whose window is in another room.
+    several = _room(state="close_window", close_reason="long", airing=airing, route_windows=2)
+    assert build_message("close", several, "en")[1] == (
+        "The air in Bathroom is not fresh yet, but close the windows now to keep the warmth in. Air again a little later."
+    )
+    through = _room(state="close_window", close_reason="long", airing=airing, via_names=["Hall"])
+    assert build_message("close", through, "en")[1] == (
+        "The air in Bathroom is not fresh yet, but close the window in Hall now to keep the warmth in. Air again a little later."
+    )
+    # A room that is not fresh itself says that of itself.
+    own = _room(state="close_window", close_reason="long", airing={**airing, "unfinished": True})
+    assert build_message("close", own, "en")[1].startswith("The air is not fresh yet, but close the window now")
+    # No room behind it is named: a window that was left open, as it was.
+    for nobody in ([], None):
+        left = _room(state="close_window", close_reason="long", airing={**airing, "unfinished_for": nobody})
+        assert build_message("close", left, "en") == (
+            "Bedroom: close the window",
+            "Aired for 52 minutes. Close the window to keep the warmth in.",
+        ), nobody
+    # Only for a window that is open long: another reason to close says
+    # that reason, and its own title.
+    for reason, title, starts in (
+        ("cooled", "Bedroom: close the window", "The room has cooled by"),
+        ("heat", "Bedroom: close the window", "It is warmer outside"),
+        ("limit", "Bedroom: time to close the window", "Close the window now so"),
+        ("humid", "Bedroom: time to close the window", "The room is now about as humid"),
+    ):
+        other = _room(state="close_window", close_reason=reason, airing={**airing, "cooled": 2.0})
+        said = build_message("close", other, "en")
+        assert said[0] == title and said[1].startswith(starts), (reason, said)
 
 
 def test_a_cooling_airing_closes_as_it_is_no_longer_cooler_outside():

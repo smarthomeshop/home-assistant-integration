@@ -1947,7 +1947,14 @@ def _shown_events(
         kept.append(event)
     if shown == "close_window" and isinstance(session, dict) and not session.get("close_sent"):
         session["close_sent"] = True
-        kept.append({"type": "close_window", "close_reason": room.get("close_reason")})
+        kept.append(
+            {
+                "type": "close_window",
+                "close_reason": room.get("close_reason"),
+                # Of this room itself, whichever room the window closes for.
+                "unfinished": bool((room.get("airing") or {}).get("unfinished")),
+            }
+        )
     return kept
 
 
@@ -2429,6 +2436,17 @@ def _share_windows(
                 if isinstance(session, dict):
                     # So the room warms up afterwards as if it closed itself.
                     session["group_close_reason"] = reason
+            if reason == "long" and not room["airing"].get("unfinished"):
+                # The air here is fresh, that of a room at the same window
+                # is not when the heating season ends the airing. This
+                # room says which, as the one message of the window is its.
+                behind = [
+                    data[other]["room_name"]
+                    for other in sharing[room_id]
+                    if data[other]["airing"].get("unfinished")
+                ]
+                if behind:
+                    room["airing"] = {**room["airing"], "unfinished_for": behind}
             continue
         session = (runtime.get(room_id) or {}).get("session")
         if isinstance(session, dict) and session.get("group_close_reason") == "heat":
@@ -2467,8 +2485,8 @@ def _share_windows(
                 # open; another room behind it can wait for it as well.
                 "still_cools": [data[other]["room_name"] for other in still_cools],
                 "waiting_for": [data[other]["room_name"] for other in waiting],
-                # Those of them whose air this window does not get fresh
-                # while somebody is in: no "a little longer" for them.
+                # Those of them that too little fresh air reaches while
+                # somebody is in: no "a little longer" for them.
                 "waiting_unreachable": [
                     data[other]["room_name"]
                     for other in waiting

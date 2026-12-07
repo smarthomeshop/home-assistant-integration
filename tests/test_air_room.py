@@ -1153,6 +1153,48 @@ def test_a_room_in_use_with_a_co2_sensor_says_what_its_window_did_and_can_do():
     assert airing["remaining_minutes"] == pytest.approx(constant * math.log((co2 - 420) / 280), abs=1)
 
 
+def test_a_window_that_is_opened_wider_gets_its_minutes_back():
+    # The window on the tilt and somebody in the room: about an hour for
+    # the air of this room, where half an hour was planned. From the end of
+    # the half hour the card has no minutes and says to open the window
+    # wider. No end was ever counted, and the room keeps that.
+    room, constant, co2, shown, said = measured_airing(TILTED, True, 1.0, 45)
+    assert 55 < constant < 70
+    assert [row[:4] for row in shown[29:]] == [("airing", True, True, None)] * 16
+    assert room.result["airing"]["open_wider"] is True
+    assert room.state["session"]["fresh_by"] == {"minute": None, "people": 1.0, "late": True}
+    # At minute 45 somebody does: from here the window takes ten minutes
+    # for the air of the room.
+    steps = []
+    for minute in range(46, 59):
+        co2 = co2_after_presence(co2, 1.0, 40.0, 1, 6.0)
+        said += [(minute, kind) for kind in room.step(co2=co2)]
+        airing = room.result["airing"]
+        steps.append((room.result["state"], airing["unreachable"], airing["open_wider"], airing["remaining_minutes"]))
+    # The readings of the whole airing have to show it first, for a reading
+    # 15 ppm higher as well: six minutes on the card has minutes again.
+    assert steps[:6] == [("airing", True, True, None)] * 6
+    # The first of them are too long, as they follow what the window did
+    # since it opened, most of which was the tilt. They come down fast,
+    # and the airing is done at minute 58.
+    assert steps[6:12] == [("airing", False, False, left) for left in (47, 40, 30, 19, 11, 4)]
+    assert steps[12] == ("aired_enough", False, False, 0)
+    assert said == [(58, "aired_enough")]
+    assert co2 == pytest.approx(691, abs=1)
+    # The first end there was to compare with is the one the room kept
+    # while the card had no minutes: the minutes came back when the end
+    # came five minutes or more before it.
+    kept, _, level, _, _ = measured_airing(TILTED, True, 1.0, 45)
+    ends = []
+    for _ in range(7):
+        level = co2_after_presence(level, 1.0, 40.0, 1, 6.0)
+        kept.step(co2=level)
+        ends.append(kept.state["session"]["fresh_by"])
+    assert ends[:2] == [{"minute": None, "people": 1.0, "late": True}] * 2
+    assert ends[2:6] == [{"minute": 275.42, "people": 1.0, "late": True}] * 4
+    assert ends[6] == {"minute": 101.53, "people": 1.0}
+
+
 def test_the_minutes_past_the_planned_time_run_out_as_the_airing_ends():
     # Nobody in, and the window on the tilt: about an hour for the air of
     # this room, where half an hour was planned. The readings reach the 700
@@ -1214,9 +1256,10 @@ def test_minutes_that_keep_ending_later_turn_into_what_to_do_about_the_window():
     assert replayed == shown
     assert again.state["session"]["fresh_by"] == room.state["session"]["fresh_by"]
     # Once the end has moved away, a reading that is a little lower does not
-    # bring the minutes back: the count has to end where it did at its
-    # earliest again. Readings that go up and down a little would otherwise
-    # make the card change its mind at every step.
+    # bring the minutes back: the end has to come five minutes before the
+    # earliest one, as it does after the window was opened wider. Readings
+    # that go up and down a little would otherwise make the card change its
+    # mind at every step.
     assert co2 == pytest.approx(751, abs=1)
 
     def next_reading(reading, late=True):
@@ -1226,17 +1269,15 @@ def test_minutes_that_keep_ending_later_turn_into_what_to_do_about_the_window():
         airing = twin.result["airing"]
         return airing["unreachable"], airing["remaining_minutes"], twin.state["session"]["fresh_by"]
 
-    # 720 ppm at the next step, the 61st minute. A reading 15 ppm lower
-    # would end two minutes on, after the earliest end but within the five
-    # it may move. Still no minutes.
-    assert next_reading(720.0) == (True, None, {"minute": 61.72, "people": 1.0, "late": True})
+    # 715 ppm at the next step, the 61st minute: for all the sensor says
+    # the air could be at its 700. Still no minutes. The earliest end is the
+    # 62nd minute, and no end comes five minutes before that any more: the
+    # card says what it says until the airing is done.
+    assert next_reading(715.0) == (True, None, {"minute": 61.72, "people": 1.0, "late": True})
     # The same reading where the end had not moved away, or where what was
-    # stored about that cannot be read: 7 minutes.
+    # stored about that cannot be read: 6 minutes.
     for unset in (False, None, "yes", 1):
-        assert next_reading(720.0, unset) == (False, 7, {"minute": 61.72, "people": 1.0}), unset
-    # 715 ppm: for all the sensor says the air could be at its 700, so the
-    # end is back before the earliest one. Minutes again.
-    assert next_reading(715.0) == (False, 6, {"minute": 61.72, "people": 1.0})
+        assert next_reading(715.0, unset) == (False, 6, {"minute": 61.72, "people": 1.0}), unset
     # Nothing is kept before the planned time is up.
     early = measured_airing(wide, True, 2.0, 29)[0]
     assert "fresh_by" not in early.state["session"]
@@ -1260,6 +1301,21 @@ def test_minutes_that_keep_ending_later_turn_into_what_to_do_about_the_window():
     alone, _, _, counted, heard = measured_airing(wide, True, 1.0, 45)
     assert not any(unreachable for _, _, unreachable, _, _, _ in counted)
     assert heard == [(30 + counted[29][3], "aired_enough")]
+    # The two stay, and the window stays as it is. The card goes on saying
+    # what to do about it, and the airing is done once the window has done
+    # what it can: 95% of the air replaced, at minute 100, with 722 ppm in
+    # the room. That is said once, with the reading as it is.
+    longer, _, _, on, told = measured_airing(wide, True, 2.0, 105)
+    assert [row[:4] for row in on[51:99]] == [("airing", True, True, None)] * 48
+    assert [row[:4] for row in on[99:]] == [("aired_enough", False, False, 0)] * 6
+    assert (on[98][4], on[99][4:]) == (0.95, (0.95, "co2"))
+    assert told == [(100, "aired_enough")]
+    done = measured_airing(wide, True, 2.0, 100)[0]
+    assert done.events[-1] == {"type": "aired_enough", "measured": True}
+    assert build_message("enough", {**done.result, "room_name": "Study"}, "en") == (
+        "Study: aired enough",
+        "CO2 is down to 722 ppm. You can close the window.",
+    )
     # A step that counts nothing, such as a reading back above that of the
     # start, does not forget what was counted.
     room.step(co2=1510.0)
@@ -1355,10 +1411,13 @@ def test_in_the_heating_season_the_minutes_past_the_planned_time_are_those_until
     # It closes with the air not fresh yet, and the card and the message
     # say so: this is no window that was forgotten.
     assert room.result["airing"]["unfinished"] is True
+    assert room.events[-1] == {"type": "close_window", "close_reason": "long", "unfinished": True}
     assert build_message("close", {**room.result, "room_name": "Study"}, "en") == (
-        "Study: close the window",
+        "Study: time to close the window",
         "The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
     )
+    # The Advice sensor says the same: time to close, as planned.
+    assert _advice_value(room.result) == "time_to_close"
     # Closed at 1036 ppm: better than it was, and not yet where the room
     # asks again.
     assert co2 == pytest.approx(1036, abs=2)
@@ -2380,7 +2439,7 @@ def test_a_cooling_airing_closes_when_it_is_no_longer_cooler_outside():
     assert (room.result["state"], room.result["close_reason"]) == ("close_window", "not_cooler")
     assert room.result["airing"]["cooling"] is True
     assert kinds == ["close_window"]
-    assert room.events[-1] == {"type": "close_window", "close_reason": "not_cooler"}
+    assert room.events[-1] == {"type": "close_window", "close_reason": "not_cooler", "unfinished": False}
     assert _advice_value(room.result) == "close_window"
     # A reading that wavers around the room's temperature keeps it closing,
     # and says nothing new.

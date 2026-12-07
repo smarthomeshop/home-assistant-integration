@@ -3365,7 +3365,7 @@ var airCopy = {
     viaOpen: "Luchten via {rooms}",
     noWindow: "Frisse lucht nodig, deur open laten",
     more: "Nog niet fris, raam open laten",
-    wider: "Zo niet fris, raam verder openzetten",
+    wider: "Te weinig frisse lucht, raam verder openzetten",
     widerShort: "Raam verder openzetten",
     airing: "Aan het luchten, {elapsed} van {planned} min",
     airingOpen: "Aan het luchten, {elapsed} min",
@@ -3443,7 +3443,7 @@ var airCopy = {
     viaOpen: "Air via {rooms}",
     noWindow: "Needs fresh air, leave the door open",
     more: "Not fresh yet, keep it open",
-    wider: "Not fresh this way, open it wider",
+    wider: "Too little fresh air, open it wider",
     widerShort: "Open it wider",
     airing: "Airing, {elapsed} of {planned} min",
     airingOpen: "Airing, {elapsed} min",
@@ -3521,7 +3521,7 @@ var airCopy = {
     viaOpen: "Über {rooms} lüften",
     noWindow: "Braucht frische Luft, Tür offen lassen",
     more: "Noch nicht frisch, offen lassen",
-    wider: "So nicht frisch, weiter öffnen",
+    wider: "Zu wenig frische Luft, weiter öffnen",
     widerShort: "Weiter öffnen",
     airing: "Wird gelüftet, {elapsed} von {planned} Min.",
     airingOpen: "Wird gelüftet, {elapsed} Min.",
@@ -3599,7 +3599,7 @@ var airCopy = {
     viaOpen: "Aérez par {rooms}",
     noWindow: "Besoin d'air frais, laissez la porte ouverte",
     more: "Pas encore frais, laissez ouvert",
-    wider: "Pas frais ainsi, ouvrez davantage",
+    wider: "Trop peu d'air frais, ouvrez davantage",
     widerShort: "Ouvrez davantage",
     airing: "Aération, {elapsed} sur {planned} min",
     airingOpen: "Aération, {elapsed} min",
@@ -3677,7 +3677,7 @@ var airCopy = {
     viaOpen: "Ventila por {rooms}",
     noWindow: "Necesita aire fresco, deja la puerta abierta",
     more: "Aún no está fresco, déjala abierta",
-    wider: "Así no llega a estar fresco, ábrela más",
+    wider: "Entra poco aire fresco, ábrela más",
     widerShort: "Ábrela más",
     airing: "Ventilando, {elapsed} de {planned} min",
     airingOpen: "Ventilando, {elapsed} min",
@@ -3887,7 +3887,7 @@ function roomNote(advice, plan, text, now, list2) {
         const held = airing.cool_unknown ? check : airing.warmer_outside ? "heldHeat" : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.not_cooler ? "heldWarm" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: list2(airing.waiting_for) });
       }
-      if (airing?.extended && airing.unreachable) return note("wider", "active");
+      if (airing?.extended && (airing.unreachable || airing.open_wider)) return note("wider", "active");
       if (airing?.extended) return note("more", "active");
       return airing?.planned_minutes ? note("airing", "active", { elapsed, planned: airing.planned_minutes }) : note("airingOpen", "active", { elapsed });
     }
@@ -3899,6 +3899,7 @@ function roomNote(advice, plan, text, now, list2) {
       return closeNote(many ? "enoughOwnMany" : "enoughOwn", "enoughVia", "good");
     case "close_window":
       if (advice.close_reason === "limit" || advice.close_reason === "brief") return closeNote("timeToClose", "timeToCloseVia", "warn");
+      if (advice.close_reason === "long" && (airing?.unfinished || airing?.unfinished_for?.length)) return closeNote("timeToClose", "timeToCloseVia", "warn");
       if (advice.close_reason === "humid") return closeNote(many ? "humidMany" : "humid", "humidVia", "warn");
       return closeNote(many ? "closeMany" : "close", "closeVia", "urgent");
     case "keep_closed":

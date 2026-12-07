@@ -88,9 +88,11 @@ AS_WARM_DEGREES = 0.5
 # person. When they end this many minutes later than the earliest end they
 # were counted to, more is added to the air than that, or the window lets
 # less through than it did: no count to go on promising, and the advice is
-# that of a window that does not get the air fresh. It stays that until the
-# end is back where it was at its earliest, so readings that go up and down
-# a little do not make the card change its mind at every step.
+# that of a window that lets too little air through. It stays that until
+# the end comes this many minutes before the earliest one, as after the
+# window was opened wider, so readings that go up and down a little do not
+# make the card change its mind at every step. Minutes that are nearly
+# over, this many or fewer, are left to run out.
 GROWING_MINUTES = 5.0
 # A CO2 sensor does not read the same air the same twice: a reading may
 # lie this much above or under what the air holds. Near its end an airing
@@ -99,7 +101,17 @@ GROWING_MINUTES = 5.0
 # that of a reading this much higher, and an end has only moved away from
 # it when it also has for a reading this much lower: for one person and a
 # window that stay as they are, the second never comes after the first.
+# Minutes are only given while a reading this much higher has them too,
+# and a reading is in the range where the air is fine when it is this much
+# under the limit of that range.
 CO2_WOBBLE_PPM = 15.0
+# With somebody in the room the CO2 does not fall to the outdoor air but
+# to what they and the window leave between them, which may lie above
+# where an airing is done. Once this much of the air is replaced the
+# window has done what it can: the card says from here that nearly all of
+# the air is replaced, and the airing is done when the CO2 is in the range
+# where the air is fine.
+NEARLY_ALL_REPLACED = 0.95
 
 STATES = (
     "ok",
@@ -113,6 +125,25 @@ STATES = (
     "warming_up",
     "unknown",
 )
+
+# Closing for these reasons is routine: the planned time or limit is
+# reached, or the outdoor air no longer dries the room.
+ROUTINE_CLOSE = ("limit", "brief", "humid")
+
+
+def routine_close(close_reason: str | None, airing: dict[str, Any] | None) -> bool:
+    """Tell whether a window closes as the advice planned it.
+
+    Also when the heating season ends an airing that ran past its time
+    before the air is fresh, in this room or in a room at the same window:
+    its card counted down to that, so it is no window that was left open.
+    """
+    if close_reason in ROUTINE_CLOSE:
+        return True
+    airing = airing or {}
+    return close_reason == "long" and bool(
+        airing.get("unfinished") or airing.get("unfinished_for")
+    )
 
 
 @dataclass(frozen=True)
@@ -778,27 +809,34 @@ def airing_progress(
     opened (None for either: nobody knows) and `volume` the room they are
     in, in m3. Its CO2 then falls towards what they and the window leave
     between them, not towards the outdoor air. The share of the air that is
-    replaced and the minutes still to go count that in, and an airing that
-    cannot get the CO2 down to where it is done while they are in says so
-    (`unreachable`). Presence says that somebody is in, not how many: the
-    count is that of one person. `fresh_by` is the earliest minute of the
-    airing by which those minutes were counted to be over before (None:
-    not counted yet). An end that keeps moving away from it says that more
-    is added than one person does, and that is `unreachable` as well. The
-    minute this step counts to comes back as `fresh_by`, for the caller to
-    keep the earliest of. Both allow for a reading that goes up and down a
-    little: the minute that comes back is that of a reading
-    `CO2_WOBBLE_PPM` higher, and the end has moved away when it is past
-    the earliest one for a reading that much lower as well. `fresh_late`
-    says that the end had moved away at the last step: it then has to be
-    back at that earliest minute before minutes are given again, and comes
-    back as it is after this step.
+    replaced and the minutes still to go count that in. Past the planned
+    time such an airing is done at the level of any other, or once
+    `NEARLY_ALL_REPLACED` of the air is replaced and the CO2 is in the
+    range where the air is fine: the window has done what it can then. The
+    minutes are those to the end that comes first. A window that does not
+    get the CO2 down to where an airing is done while they are in gets no
+    minutes and says so (`unreachable`): too little fresh air comes in.
+    Presence says that somebody is in, not how many: the count is that of
+    one person. `fresh_by` is the earliest minute of the airing by which
+    those minutes were counted to be over before (None: not counted yet).
+    An end that keeps moving away from it says that more is added than one
+    person does, and that is `unreachable` as well. The minute this step
+    counts to comes back as `fresh_by`, for the caller to keep the earliest
+    of. Both allow for a reading that goes up and down a little: the minute
+    that comes back is that of a reading `CO2_WOBBLE_PPM` higher, minutes
+    are only given while that reading has some, and the end has moved away
+    when it is past the earliest one for a reading that much lower as well.
+    `fresh_late` says that the last step gave no minutes: they then only
+    come back when the end comes clearly before that earliest minute, and
+    it comes back as it is after this step.
 
     In the heating season an airing past its time is closed once it has
     been open twice as long as planned, fresh or not. Minutes still to go
-    that would run past that are the minutes until then (`closes_first`).
-    `unfinished` says that the airing is past its time and not done, also
-    when the window is to close: `extended` is off by then.
+    that would run past that are the minutes until then (`closes_first`),
+    also for a window that lets too little air in: `open_wider` says that
+    of it whatever the minutes are, where `unreachable` is only on when
+    there are none. `unfinished` says that the airing is past its time and
+    not done, also when the window is to close: `extended` is off by then.
     """
     settings = settings or AirSettings()
     targets = targets or {}
@@ -894,6 +932,9 @@ def airing_progress(
         done_at = co2_target + 50
         reached = now.co2 <= done_at
         to_go = None
+        # In the range where the air is fine, also for a reading that lies
+        # as far above what the air holds as a reading can.
+        fine = settings.co2_good - CO2_WOBBLE_PPM
 
         def counted(co2: float) -> tuple[float | None, bool]:
             """Return the minutes a reading of `co2` has to go, and whether it gets there."""
@@ -915,27 +956,95 @@ def airing_progress(
                 # promise minutes that these readings contradict: this
                 # window does not get it down.
                 return None, True
-            return _minutes_with_source(co2, done_at, breathing, shown or time_constant)
+            if (
+                breathing
+                and shown is None
+                and start.co2 is not None
+                and replaced_with_source(
+                    start.co2, co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
+                )
+                >= NEARLY_ALL_REPLACED
+            ):
+                # More of the air is replaced than a window can be read
+                # from: the reading is where this one leaves it, and the
+                # plan would promise minutes it does not get any lower in.
+                return None, True
+            minutes, stuck = _minutes_with_source(
+                co2, done_at, breathing, shown or time_constant
+            )
+            if breathing and shown:
+                # With somebody in, the airing is also done once nearly
+                # all of the air is replaced and the CO2 is in the range
+                # where the air is fine: the minutes are those to the end
+                # that comes first. A window that leaves the CO2 above
+                # that range has no such end.
+                under, above = _minutes_with_source(co2, fine, breathing, shown)
+                if not above:
+                    replaced_in = (
+                        minutes_to_replace(NEARLY_ALL_REPLACED, shown) - elapsed_minutes
+                    )
+                    settled = max(0.0, replaced_in, under or 0.0)
+                    minutes = settled if minutes is None else min(minutes, settled)
+            return minutes, stuck
 
+        if (
+            not reached
+            and breathing
+            and time_done
+            and replaced_from == "co2"
+            and replaced >= NEARLY_ALL_REPLACED
+            and now.co2 < fine
+        ):
+            # Past its time with somebody in, nearly all of the air is
+            # replaced and the CO2 is in the range where the air is fine:
+            # the window has done what it can, also when what they and the
+            # window leave between them lies above where an airing is done.
+            reached = True
         if not reached:
-            to_go, unreachable = counted(now.co2)
+            to_go, stuck = counted(now.co2)
+            # Without minutes of any kind the window does not get it down.
+            unreachable = stuck and to_go is None
             if breathing and time_done and to_go is not None:
                 # The end to keep the earliest of is that of a reading at
                 # the upper end of what the sensor may have read of this
-                # air: the airing is over by then, wobble or not. When
-                # that one cannot be counted, what was kept stands.
-                higher = counted(now.co2 + CO2_WOBBLE_PPM)[0]
-                counted_to = fresh_by if higher is None else elapsed_minutes + higher
-                # An end that had moved away has to come all the way back.
-                allowed = 0.0 if fresh_late else GROWING_MINUTES
-                # It has only moved when it also has for a reading at the
-                # lower end, should that one be over sooner.
-                lower = counted(now.co2 - CO2_WOBBLE_PPM)[0]
-                sooner = to_go if lower is None else min(to_go, lower)
-                if fresh_by is not None and elapsed_minutes + sooner > fresh_by + allowed:
+                # air: the airing is over by then, wobble or not.
+                higher, beyond = counted(now.co2 + CO2_WOBBLE_PPM)
+                end = None if higher is None else elapsed_minutes + higher
+                # For a reading at that upper end the window does not get
+                # the CO2 down to where an airing is done, as it then does
+                # not for any lower one it does not get there for either:
+                # these minutes only run to where it has done what it can,
+                # or hang on what a sensor cannot tell apart.
+                slow = beyond or end is None
+                if fresh_late:
+                    # No minutes at the last step. They come back when the
+                    # window gets there and the end comes clearly before
+                    # the earliest one, as after it was opened wider. The
+                    # first end there is to compare with is kept for that.
+                    late = slow or fresh_by is None or end > fresh_by - GROWING_MINUTES
+                    if end is not None and (not late or fresh_by is None):
+                        counted_to = end
+                elif slow:
+                    # No minutes, unless they are nearly over: those are
+                    # left to run out.
+                    late = to_go > GROWING_MINUTES
+                else:
+                    counted_to = end
+                    # It has only moved away when it also has for a reading
+                    # at the lower end, should that one be over sooner.
+                    lower = counted(now.co2 - CO2_WOBBLE_PPM)[0]
+                    sooner = to_go if lower is None else min(to_go, lower)
                     # The end keeps moving away: more is added to the air
-                    # than by the one person the count is for.
-                    unreachable, late = True, True
+                    # than by the one person the count is for. Minutes
+                    # that are nearly over are left to run out here too.
+                    late = (
+                        fresh_by is not None
+                        and sooner > GROWING_MINUTES
+                        and elapsed_minutes + sooner > fresh_by + GROWING_MINUTES
+                    )
+                unreachable = late
+            elif breathing and time_done:
+                late = unreachable
         checks.append((reached, to_go))
         sensed = True
     elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
@@ -1133,17 +1242,21 @@ def airing_progress(
         # airing that the heating season ends says that the air is not
         # fresh yet, where a window left open has nothing more to say.
         "unfinished": extended,
-        # Past its time, and with who is in the room this window does not
-        # get the CO2 down to where the airing is done.
+        # Past its time, and with who is in the room too little fresh air
+        # comes in through this window to count the minutes it still needs.
         "unreachable": unreachable and extended and not close_reason and not closes_first,
+        # The same of the window, also while the minutes are those until
+        # it closes for the warmth: opening it wider is what helps.
+        "open_wider": unreachable and extended and not close_reason,
         # The minutes are those until the window closes to keep the warmth
         # in, which comes before the air is fresh.
         "closes_first": closes_first,
         # The minute of the airing this step counts the CO2 to be done by
         # at the latest, past the planned time with somebody in the room.
         "fresh_by": counted_to,
-        # The end is later than the earliest of those by more than the
-        # count allows, or was at the last step and is not back at it.
+        # This step gave the CO2 no minutes with somebody in the room: the
+        # window does not get it down, the end moved away from the earliest
+        # of those, or it did at an earlier step and is not clearly back.
         "fresh_late": late,
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
