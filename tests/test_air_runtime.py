@@ -1704,7 +1704,8 @@ def test_the_room_at_the_window_knows_which_room_behind_it_the_window_does_not_g
     # The bathroom is past its time and its card says that the window does
     # not get its air fresh with somebody in: it has no minutes to count.
     data["bathroom"]["airing"] = {
-        **data["bathroom"]["airing"], "remaining_minutes": None, "extended": True, "unreachable": True,
+        **data["bathroom"]["airing"], "remaining_minutes": None, "extended": True,
+        "unreachable": True, "open_wider": True,
     }
     # The landing behind the bedroom needs six more minutes.
     data["landing"] = {
@@ -1720,22 +1721,67 @@ def test_the_room_at_the_window_knows_which_room_behind_it_the_window_does_not_g
     assert data["bedroom"]["state"] == "airing"
     assert held["waiting_for"] == ["Bathroom", "Landing"]
     assert held["waiting_unreachable"] == ["Bathroom"]
-    assert held["remaining_minutes"] == 6
+    assert (held["remaining_minutes"], held["closes_first"]) == (6, False)
     # The rooms behind it say what they said.
     assert (data["bathroom"]["state"], data["bathroom"]["airing"]["unreachable"]) == ("airing", True)
     assert "waiting_unreachable" not in data["bathroom"]["airing"]
     # The bathroom gets there after all, with minutes again.
     data, runtime = _shared("aired_enough", "airing")
-    data["bathroom"]["airing"] = {**data["bathroom"]["airing"], "extended": True, "unreachable": False}
+    data["bathroom"]["airing"] = {
+        **data["bathroom"]["airing"], "extended": True, "unreachable": False, "open_wider": False,
+    }
     air_runtime._share_windows(data, runtime)
     assert data["bedroom"]["airing"]["waiting_for"] == ["Bathroom"]
     assert data["bedroom"]["airing"]["waiting_unreachable"] == []
+    assert (data["bedroom"]["airing"]["remaining_minutes"], data["bedroom"]["airing"]["closes_first"]) == (4, False)
+    # The heating is on: the card of the bathroom counts down the nine
+    # minutes until the window closes for the warmth, and still says that
+    # opening it wider is what helps. The bedroom is the room that can do
+    # that, so it knows: for whom, and that its minutes are those until
+    # the window closes. The landing has twelve planned minutes left, which
+    # the window does not stay open for.
+    data, runtime = _shared("aired_enough", "airing")
+    data["bathroom"]["airing"] = {
+        **data["bathroom"]["airing"], "remaining_minutes": 9, "extended": True,
+        "unreachable": False, "open_wider": True, "closes_first": True,
+    }
+    data["landing"] = {
+        "room_id": "landing", "room_name": "Landing", "has_window": False, "via": ["bedroom"],
+        "state": "airing", "close_reason": None,
+        "airing": {"started": "2026-01-10T12:00:00+00:00", "remaining_minutes": 12, "extended": False},
+    }
+    runtime["landing"] = {}
+    air_runtime._share_windows(data, runtime)
+    held = data["bedroom"]["airing"]
+    assert held["waiting_for"] == ["Bathroom", "Landing"]
+    assert held["waiting_unreachable"] == ["Bathroom"]
+    assert (held["remaining_minutes"], held["closes_first"]) == (9, True)
+    # Two rooms that the window closes before: the one that comes first.
+    data["bedroom"]["state"] = "aired_enough"
+    data["landing"]["airing"] = {
+        **data["landing"]["airing"], "remaining_minutes": 5, "extended": True, "closes_first": True,
+    }
+    air_runtime._share_windows(data, runtime)
+    held = data["bedroom"]["airing"]
+    assert (held["remaining_minutes"], held["closes_first"]) == (5, True)
+    assert held["waiting_unreachable"] == ["Bathroom"]
+    # A window that closes first for a room whose window lets enough
+    # through: the countdown without anything to open wider.
+    data, runtime = _shared("aired_enough", "airing")
+    data["bathroom"]["airing"] = {
+        **data["bathroom"]["airing"], "remaining_minutes": 9, "extended": True,
+        "unreachable": False, "open_wider": False, "closes_first": True,
+    }
+    air_runtime._share_windows(data, runtime)
+    held = data["bedroom"]["airing"]
+    assert (held["waiting_unreachable"], held["remaining_minutes"], held["closes_first"]) == ([], 9, True)
     # A bedroom that still airs for itself waits for nobody.
     data, runtime = _shared("airing", "airing")
     data["bathroom"]["airing"] = {**data["bathroom"]["airing"], "remaining_minutes": None, "unreachable": True}
     air_runtime._share_windows(data, runtime)
     assert "waiting_for" not in data["bedroom"]["airing"]
     assert "waiting_unreachable" not in data["bedroom"]["airing"]
+    assert "closes_first" not in data["bedroom"]["airing"]
 
 
 def test_a_room_without_readings_does_not_hold_a_shared_window_open():
@@ -1839,15 +1885,17 @@ def test_events_follow_what_a_room_shows_after_sharing():
     state = {"session": {"enough_sent": False, "close_sent": False}}
     # Closed for another room: it gets its own close event, once.
     assert air_runtime._shown_events(closed, state, []) == [
-        {"type": "close_window", "close_reason": "limit", "unfinished": False}
+        {"type": "close_window", "close_reason": "limit", "unfinished": False, "unfinished_for": []}
     ]
     assert air_runtime._shown_events(closed, state, []) == []
     # Whether its own air was fresh goes with it, whichever room the
-    # window closes for.
+    # window closes for, and so do the other rooms at the window whose air
+    # is not: an automation tells the end of an airing from a window that
+    # was left open by the event alone.
     state = {"session": {"enough_sent": False, "close_sent": False}}
     behind = {**closed, "airing": {"unfinished": True, "unfinished_for": ["Hall"]}}
     assert air_runtime._shown_events(behind, state, []) == [
-        {"type": "close_window", "close_reason": "limit", "unfinished": True}
+        {"type": "close_window", "close_reason": "limit", "unfinished": True, "unfinished_for": ["Hall"]}
     ]
 
     # Its own close event carries the reason the group chose, and what it
@@ -1855,8 +1903,26 @@ def test_events_follow_what_a_room_shows_after_sharing():
     state = {"session": {"enough_sent": False, "close_sent": True}}
     events = [{"type": "close_window", "close_reason": "long", "unfinished": True}]
     assert air_runtime._shown_events(closed, state, events) == [
-        {"type": "close_window", "close_reason": "limit", "unfinished": True}
+        {"type": "close_window", "close_reason": "limit", "unfinished": True, "unfinished_for": []}
     ]
+    # A room that is fresh itself and closes for the heating season names
+    # the rooms at its window that are not, on its own event as well.
+    fresh = {
+        "room_id": "bedroom", "state": "close_window", "close_reason": "long",
+        "airing": {"unfinished": False, "unfinished_for": ["Bathroom", "Landing"]},
+    }
+    events = [{"type": "close_window", "close_reason": "long", "unfinished": False}]
+    assert air_runtime._shown_events(fresh, state, events) == [
+        {"type": "close_window", "close_reason": "long", "unfinished": False, "unfinished_for": ["Bathroom", "Landing"]}
+    ]
+    # The list on the event is its own: changing it does not change the room.
+    sent = air_runtime._shown_events(fresh, state, events)[0]["unfinished_for"]
+    sent.append("Closet")
+    assert fresh["airing"]["unfinished_for"] == ["Bathroom", "Landing"]
+    # A list that is not there, or empty, is an empty one.
+    for airing in (None, {}, {"unfinished_for": None}, {"unfinished_for": []}):
+        alone = {**fresh, "airing": airing}
+        assert air_runtime._shown_events(alone, state, events)[0]["unfinished_for"] == [], airing
 
 
 def test_a_fresh_room_names_the_rooms_at_its_window_the_heating_season_ends_the_airing_for():
@@ -1994,14 +2060,22 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     assert [shown(step, "bathroom") for step in (25, 26, 51)] == [
         ("airing", None, 1, False), ("airing", None, 26, True), ("airing", None, 1, True),
     ]
-    assert [shown(step, "bedroom")[:3] for step in (25, 26, 51)] == [
-        ("airing", None, 1), ("airing", None, 26), ("airing", None, 1),
+    # The card of the bedroom counts down with it: its window is the one
+    # that closes.
+    assert [shown(step, "bedroom") for step in (25, 26, 51)] == [
+        ("airing", None, 1, False), ("airing", None, 26, True), ("airing", None, 1, True),
     ]
     assert steps[50]["bathroom"]["airing"]["unfinished"] is True
     assert steps[50]["bedroom"]["airing"]["unfinished"] is False
     # Too little fresh air reaches the bathroom with somebody in it, which
-    # its card says with those minutes.
+    # its card says with those minutes. The bedroom is where the window
+    # is: its card knows whom opening it wider would help, from the moment
+    # the bathroom says so.
     assert steps[50]["bathroom"]["airing"]["open_wider"] is True
+    assert [steps[step - 1]["bathroom"]["airing"]["open_wider"] for step in (25, 26)] == [False, True]
+    assert [steps[step - 1]["bedroom"]["airing"]["waiting_unreachable"] for step in (25, 26, 51)] == [
+        [], ["Bathroom"], ["Bathroom"],
+    ]
     # Minute 52: the window closes for the warmth, for both rooms.
     assert [shown(52, room_id)[:2] for room_id in ("bedroom", "bathroom")] == [("close_window", "long")] * 2
     assert (round(bedroom), round(bathroom)) == (473, 945)
@@ -2021,12 +2095,13 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     # The Advice sensor of both rooms says time to close, and each close
     # event says whether the air of that room was fresh.
     assert [air_entities._advice_state(last[room_id]) for room_id in ("bedroom", "bathroom")] == ["time_to_close"] * 2
+    # That of the bedroom names the room at its window that is not.
     closed = [
-        (event["room_id"], event["close_reason"], event["unfinished"])
+        (event["room_id"], event["close_reason"], event["unfinished"], event["unfinished_for"])
         for kind, event in coordinator.hass.events
         if kind == "smarthomeshop_air_advice" and event["type"] == "close_window"
     ]
-    assert sorted(closed) == [("bathroom", "long", True), ("bedroom", "long", False)]
+    assert sorted(closed) == [("bathroom", "long", True, []), ("bedroom", "long", False, ["Bathroom"])]
     # The same airing in the other languages of the messages.
     assert {language: aired(language)[3] for language in ("nl", "de", "fr", "es")} == {
         "nl": [(

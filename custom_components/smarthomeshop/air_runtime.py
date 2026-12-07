@@ -1932,6 +1932,10 @@ def _shown_events(
     """
     session = state.get("session") if isinstance(state, dict) else None
     shown = room["state"]
+    # The rooms at the same window whose air is not fresh when the heating
+    # season ends the airing, for a room that is fresh itself: with them a
+    # close for `long` is no window that was left open either.
+    behind = list((room.get("airing") or {}).get("unfinished_for") or [])
     kept: list[dict[str, Any]] = []
     for event in events:
         if event["type"] == "aired_enough" and shown != "aired_enough":
@@ -1943,7 +1947,11 @@ def _shown_events(
                 session["close_sent"] = False
             continue
         if event["type"] == "close_window":
-            event = {**event, "close_reason": room.get("close_reason")}
+            event = {
+                **event,
+                "close_reason": room.get("close_reason"),
+                "unfinished_for": behind,
+            }
         kept.append(event)
     if shown == "close_window" and isinstance(session, dict) and not session.get("close_sent"):
         session["close_sent"] = True
@@ -1953,6 +1961,7 @@ def _shown_events(
                 "close_reason": room.get("close_reason"),
                 # Of this room itself, whichever room the window closes for.
                 "unfinished": bool((room.get("airing") or {}).get("unfinished")),
+                "unfinished_for": behind,
             }
         )
     return kept
@@ -2471,6 +2480,14 @@ def _share_windows(
             before[room_id][0] == "aired_enough" or dried_out or stays_warm or warmer_out
         )
         if done_here and waiting:
+            # The minutes of the rooms the window stays open for that end
+            # with the window closing for the warmth, before their air is
+            # fresh: the window closes then, whatever another room needs.
+            closing = [
+                data[other]["airing"]["remaining_minutes"]
+                for other in waiting
+                if data[other]["airing"].get("closes_first")
+            ]
             # Done here, but the window is still doing its work elsewhere.
             room["state"] = "airing"
             room["close_reason"] = None
@@ -2486,13 +2503,17 @@ def _share_windows(
                 "still_cools": [data[other]["room_name"] for other in still_cools],
                 "waiting_for": [data[other]["room_name"] for other in waiting],
                 # Those of them that too little fresh air reaches while
-                # somebody is in: no "a little longer" for them.
+                # somebody is in: no "a little longer" for them, and
+                # opening this window wider is what helps, also while the
+                # minutes count down to where it closes for the warmth.
                 "waiting_unreachable": [
                     data[other]["room_name"]
                     for other in waiting
-                    if data[other]["airing"].get("unreachable")
+                    if data[other]["airing"].get("open_wider")
                 ],
-                "remaining_minutes": max(
+                "remaining_minutes": min(closing)
+                if closing
+                else max(
                     (
                         data[other]["airing"].get("remaining_minutes")
                         for other in waiting
@@ -2500,6 +2521,9 @@ def _share_windows(
                     ),
                     default=None,
                 ),
+                # The minutes are those until the window closes to keep the
+                # warmth in, as the card of a room it stays open for says.
+                "closes_first": bool(closing),
             }
 
     speakers: dict[str, list[str]] = {}

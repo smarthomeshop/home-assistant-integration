@@ -238,6 +238,7 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
         "closes_first": False,
         "unreachable": True,
         "open_wider": True,
+        "settles": True,
         "unfinished": True,
         "unfinished_for": None,
     }
@@ -251,10 +252,13 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
         "window_entities": ["binary_sensor.window"],
         **airing,
     }
-    airing.update(remaining_minutes=7, closes_first=True, unreachable=False)
+    # No minutes, and `settles` is on: the window leaves the CO2 where the
+    # air is fine, and `replaced` says how far along the airing is.
+    assert (entity.extra_state_attributes["settles"], entity.extra_state_attributes["replaced"]) == (True, 0.39)
+    airing.update(remaining_minutes=7, closes_first=True, unreachable=False, settles=False)
     attributes = entity.extra_state_attributes
     assert (attributes["remaining_minutes"], attributes["closes_first"]) == (7, True)
-    assert attributes["unreachable"] is False
+    assert (attributes["unreachable"], attributes["settles"]) == (False, False)
     # Opening the window wider still helps while the minutes are those
     # until it closes: that stays on.
     assert attributes["open_wider"] is True

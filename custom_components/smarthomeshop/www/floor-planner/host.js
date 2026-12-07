@@ -2200,6 +2200,7 @@ var airCopy = {
     more: "Nog niet fris, raam open laten",
     wider: "Te weinig frisse lucht, raam verder openzetten",
     widerShort: "Raam verder openzetten",
+    heldWider: "Raam verder openzetten voor {rooms}",
     airing: "Aan het luchten, {elapsed} van {planned} min",
     airingOpen: "Aan het luchten, {elapsed} min",
     enough: "Genoeg gelucht",
@@ -2278,6 +2279,7 @@ var airCopy = {
     more: "Not fresh yet, keep it open",
     wider: "Too little fresh air, open it wider",
     widerShort: "Open it wider",
+    heldWider: "Open it wider for {rooms}",
     airing: "Airing, {elapsed} of {planned} min",
     airingOpen: "Airing, {elapsed} min",
     enough: "Aired enough",
@@ -2356,6 +2358,7 @@ var airCopy = {
     more: "Noch nicht frisch, offen lassen",
     wider: "Zu wenig frische Luft, weiter öffnen",
     widerShort: "Weiter öffnen",
+    heldWider: "Für {rooms} weiter öffnen",
     airing: "Wird gelüftet, {elapsed} von {planned} Min.",
     airingOpen: "Wird gelüftet, {elapsed} Min.",
     enough: "Genug gelüftet",
@@ -2434,6 +2437,7 @@ var airCopy = {
     more: "Pas encore frais, laissez ouvert",
     wider: "Trop peu d'air frais, ouvrez davantage",
     widerShort: "Ouvrez davantage",
+    heldWider: "Ouvrez davantage pour {rooms}",
     airing: "Aération, {elapsed} sur {planned} min",
     airingOpen: "Aération, {elapsed} min",
     enough: "Assez aéré",
@@ -2512,6 +2516,7 @@ var airCopy = {
     more: "Aún no está fresco, déjala abierta",
     wider: "Entra poco aire fresco, ábrela más",
     widerShort: "Ábrela más",
+    heldWider: "Ábrela más para {rooms}",
     airing: "Ventilando, {elapsed} de {planned} min",
     airingOpen: "Ventilando, {elapsed} min",
     enough: "Ya está ventilado",
@@ -2629,6 +2634,7 @@ var shortOf = {
   heldWarm: "keepFor",
   heldHeat: "keepFor",
   heldCheck: "keepFor",
+  heldWider: "widerShort",
   humid: "close",
   humidMany: "closeMany",
   checkOwn: "check",
@@ -2716,6 +2722,8 @@ function roomNote(advice, plan, text, now, list2) {
     case "airing": {
       const elapsed = Math.round(airing?.elapsed_minutes ?? 0);
       if (airing?.waiting_for?.length) {
+        const stuck = airing.waiting_unreachable ?? [];
+        if (stuck.length && (airing.cool_unknown || !airing.warmer_outside)) return note("heldWider", "active", { rooms: list2(stuck) });
         const check = airing.outdoor_unknown ? "keepFor" : "heldCheck";
         const held = airing.cool_unknown ? check : airing.warmer_outside ? "heldHeat" : airing.unmeasured || airing.timed ? "heldTime" : airing.humid ? "heldHumid" : airing.not_cooler ? "heldWarm" : airing.cooling ? "heldCool" : "held";
         return note(held, "active", { rooms: list2(airing.waiting_for) });

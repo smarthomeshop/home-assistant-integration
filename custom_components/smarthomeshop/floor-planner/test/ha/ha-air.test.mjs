@@ -413,6 +413,7 @@ test('every line that names rooms has a form for more windows', () => {
         assert.match(text.heldHumid, /\{rooms\}/);
         assert.match(text.heldWarm, /\{rooms\}/);
         assert.match(text.heldHeat, /\{rooms\}/);
+        assert.match(text.heldWider, /\{rooms\}/);
         assert.match(text.laterVia, /\{rooms\}/);
         assert.match(text.warm, /\{minutes\}/);
         assert.ok(text.humid && text.humidMany, `${language}.humid`);
@@ -504,6 +505,57 @@ test('a held room says only what is known about its own air', () => {
         de: 'Draußen wärmer, für Bathroom offen lassen',
         fr: 'Plus chaud dehors, laissez ouvert pour Bathroom',
     });
+});
+
+test('the room at the window is asked to open it wider for the room behind it', () => {
+    // Too little fresh air reaches the bathroom with somebody in it. Its
+    // own note says to open the window wider, but the window is in the
+    // bedroom: the note there asks for it, and says for whom.
+    const held = { elapsed_minutes: 36, planned_minutes: 30, waiting_for: ['Bathroom', 'Landing'], waiting_unreachable: ['Bathroom'] };
+    const rooms = {
+        stuck: advice({ state: 'airing', airing: held }),
+        // The same while the heating counts down to where the window closes.
+        closing: advice({ state: 'airing', airing: { ...held, closes_first: true, remaining_minutes: 9 } }),
+        // Whatever this room says of itself otherwise.
+        clock: advice({ state: 'airing', airing: { ...held, timed: true } }),
+        dry: advice({ state: 'airing', airing: { ...held, humid: true } }),
+        cool: advice({ state: 'airing', airing: { ...held, cooling: true } }),
+        blind: advice({ state: 'airing', airing: { ...held, cooling: true, cool_unknown: true } }),
+        // No such room, or an empty list: kept open as it was.
+        none: advice({ state: 'airing', airing: { ...held, waiting_unreachable: [] } }),
+        plain: advice({ state: 'airing', airing: { ...held, waiting_unreachable: undefined } }),
+        // Warmer outside than in this room: why the window is open at all.
+        heat: advice({ state: 'airing', airing: { ...held, warmer_outside: true } }),
+    };
+    const notes = roomNotesWithShort(overview(rooms), 'en', NOW);
+    const wider = { text: 'Open it wider for Bathroom', short: 'Open it wider', tone: 'active' };
+    assert.deepEqual(notes, {
+        stuck: wider,
+        closing: wider,
+        clock: wider,
+        dry: wider,
+        cool: wider,
+        blind: wider,
+        none: { text: 'Fresh, keep open for Bathroom and Landing', short: 'Keep open for Bathroom and Landing', tiny: 'Keep it open', tone: 'active' },
+        plain: { text: 'Fresh, keep open for Bathroom and Landing', short: 'Keep open for Bathroom and Landing', tiny: 'Keep it open', tone: 'active' },
+        heat: { text: 'Warmer outside, keep open for Bathroom and Landing', short: 'Keep open for Bathroom and Landing', tiny: 'Keep it open', tone: 'active' },
+    });
+    // In every language it is what the note of the room behind it ends
+    // with, and the same short form.
+    const said = {
+        nl: ['Raam verder openzetten voor Bathroom', 'Raam verder openzetten'],
+        de: ['Für Bathroom weiter öffnen', 'Weiter öffnen'],
+        fr: ['Ouvrez davantage pour Bathroom', 'Ouvrez davantage'],
+        es: ['Ábrela más para Bathroom', 'Ábrela más'],
+        en: ['Open it wider for Bathroom', 'Open it wider'],
+    };
+    const behind = { behind: advice({ state: 'airing', airing: { elapsed_minutes: 36, planned_minutes: 30, extended: true, unreachable: true } }) };
+    for (const [language, [text, short]] of Object.entries(said)) {
+        const note = roomNotesWithShort(overview({ stuck: rooms.stuck }), language, NOW).stuck;
+        assert.deepEqual([note.text, note.short, note.tiny, note.tone], [text, short, undefined, 'active'], language);
+        assert.equal(roomNotesWithShort(overview(behind), language, NOW).behind.short, short, language);
+        assert.match(airText(language).heldWider, /\{rooms\}/, language);
+    }
 });
 
 test('a cooling airing ends cool enough', () => {

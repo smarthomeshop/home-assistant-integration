@@ -25,6 +25,11 @@ export interface AirAiring {
    * until the window closes to keep the warmth in, before the air is fresh.
    */
   closes_first?: boolean;
+  /**
+   * No minutes, and the window leaves the CO2 in the range where the air
+   * is fine: the share that is replaced says how far along the airing is.
+   */
+  settles?: boolean;
   /** Past its time and the air is not fresh yet, also once the window is to close. */
   unfinished?: boolean;
   /**
@@ -42,7 +47,10 @@ export interface AirAiring {
   timed?: boolean;
   /** Done here, but the shared window stays open for these rooms. */
   waiting_for?: string[];
-  /** Those of them that too little fresh air reaches while somebody is in. */
+  /**
+   * Those of them that too little fresh air reaches while somebody is in:
+   * opening this window wider is what helps them.
+   */
   waiting_unreachable?: string[];
   /** Held open for another room after drying as far as the outdoor air allows. */
   humid?: boolean;
@@ -772,6 +780,11 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['The air in {other} is not fresh yet, but close the window now to keep the warmth in. Air again a little later.', 'The air in {other} is not fresh yet, but close the window in {rooms} now to keep the warmth in. Air again a little later.'],
     many: ['The air in {other} is not fresh yet, but close the windows now to keep the warmth in. Air again a little later.', 'The air in {other} is not fresh yet, but close the windows in {rooms} now to keep the warmth in. Air again a little later.'],
   },
+  // The rooms that are not fresh are the ones the window is in: named once.
+  unfinished_there: {
+    one: ['The air in {rooms} is not fresh yet, but close the window there now to keep the warmth in. Air again a little later.', 'The air in {rooms} is not fresh yet, but close the window there now to keep the warmth in. Air again a little later.'],
+    many: ['The air in {rooms} is not fresh yet, but close the windows there now to keep the warmth in. Air again a little later.', 'The air in {rooms} is not fresh yet, but close the windows there now to keep the warmth in. Air again a little later.'],
+  },
 };
 
 /** The longest the advice airs a room, in minutes, as the integration has it. */
@@ -809,6 +822,12 @@ const closeKey = (advice: AirAdvice): { key: string; other: string | string[] } 
   return { key: reason, other: '' };
 };
 
+/** Whether two lists name the same rooms, in whatever order. */
+const airSameNames = (left: string | string[], right: string[]): boolean => {
+  const names = Array.isArray(left) ? left : [left];
+  return names.length === right.length && names.every(name => right.includes(name)) && right.every(name => names.includes(name));
+};
+
 /** What an airing in progress has done so far. */
 const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
   const elapsed = Math.round(airing.elapsed_minutes);
@@ -817,18 +836,36 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     const rooms = airing.waiting_for;
     // Too little fresh air reaches a room behind the window while
     // somebody is in there, as the card of that room says: nothing says
-    // when "a little longer" would end, so the card says for how long it is.
+    // when "a little longer" would end, so the card says for how long it
+    // is, and what helps.
+    // This room is where the window is: it is the one that can open it
+    // wider, so its card asks for that.
     const stuck = airing.waiting_unreachable?.length ? airing.waiting_unreachable : null;
+    // The heating is on and the window closes for the warmth before the
+    // air of a room behind it is fresh. The card of that room counts down
+    // to it, and so does this one, whose window it is: the minutes, and
+    // what follows them.
+    const remaining = airing.remaining_minutes;
+    if (airing.closes_first && remaining) {
+      if (stuck) {
+        return remaining === 1
+          ? ['Open the window wider for {rooms} if you can, and close it in about 1 minute to keep the warmth in.', { rooms: stuck }]
+          : ['Open the window wider for {rooms} if you can, and close it in about {remaining} minutes to keep the warmth in.', { rooms: stuck, remaining }];
+      }
+      return remaining === 1
+        ? ['Keep the window open about 1 more minute for {rooms}, then close it to keep the warmth in.', { rooms }]
+        : ['Keep the window open about {remaining} more minutes for {rooms}, then close it to keep the warmth in.', { rooms, remaining }];
+    }
     // Only what is known about this room: warmer outside than in here, by
     // the clock, as dry or as cool as it gets, cool, or fresh.
     if (airing.cool_unknown && airing.outdoor_unknown) {
       return stuck
-        ? ['The outdoor temperature is unknown. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['The outdoor temperature is unknown. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['The outdoor temperature is unknown. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     if (airing.cool_unknown) {
       return stuck
-        ? ['The temperature here is unknown now. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['The temperature here is unknown now. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['The temperature here is unknown now. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     // Why a window stays open while it is warmer outside: it still cools
@@ -836,26 +873,26 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     if (airing.warmer_outside) return ['It is warmer outside than in this room now, but the window still cools {rooms}. Keep it open while it does.', { rooms: airing.still_cools?.length ? airing.still_cools : rooms }];
     if (airing.unmeasured || airing.timed) {
       return stuck
-        ? ['The planned time is over here. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['The planned time is over here. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['The planned time is over here. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     if (airing.humid) {
       return stuck
-        ? ['This room will not get any drier now. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['This room will not get any drier now. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['This room will not get any drier now. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     if (airing.not_cooler) {
       return stuck
-        ? ['This room will not get any cooler now. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['This room will not get any cooler now. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['This room will not get any cooler now. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     if (airing.cooling) {
       return stuck
-        ? ['This room is cool enough. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+        ? ['This room is cool enough. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
         : ['This room is cool enough. Keep the window open a little longer for {rooms}.', { rooms }];
     }
     return stuck
-      ? ['The air here is fresh. Keep the window open for {rooms} while somebody is in there.', { rooms: stuck }]
+      ? ['The air here is fresh. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: stuck }]
       : ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms }];
   }
   // Cooling, and the temperature went quiet while the air is not fresh yet:
@@ -1098,6 +1135,9 @@ export const airHeadline = (
     }
     case 'close_window': {
       const { key, other } = closeKey(advice);
+      // The rooms whose air is not fresh are the very rooms the window is
+      // in: the card names them once, and says "there" for the window.
+      if (key === 'unfinished_for' && via.length && airSameNames(other, via)) return closing('unfinished_there', windows, via);
       return closing(key, windows, via, other, advice.airing?.planned_minutes ?? null);
     }
     case 'ok':
@@ -1509,7 +1549,10 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
  * None for an airing to cool down: the temperature of the room ends it, so
  * a bar of replaced air would read as nearly done. It is shown again when
  * that temperature stopped reporting and the CO2 decides instead. None as
- * well once the card says that too little fresh air comes in.
+ * well once the card says that too little fresh air comes in, unless the
+ * window leaves the CO2 where the air is fine: the airing then ends on the
+ * share the bar shows. And none on a card that says to close for the air
+ * of other rooms: the bar is that of this room.
  */
 export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
   const airing = advice?.airing;
@@ -1517,7 +1560,12 @@ export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
   if (replaced == null || !Number.isFinite(replaced)) return null;
   if (airing?.cooling && !(airing.cool_unknown && !airing.outdoor_unknown)) return null;
   // Too little fresh air comes in with who is in the room: a bar that
-  // goes on filling up under that sentence would say the opposite.
-  if (airing?.unreachable) return null;
+  // goes on filling up under that sentence would say the opposite. Not
+  // where the airing is done once nearly all of the air is replaced
+  // (`settles`): there the bar is the only thing that says how far it is.
+  if (airing?.unreachable && !airing.settles) return null;
+  // The air here is fresh and the card says that of other rooms is not:
+  // a full bar under their names would read as theirs.
+  if (advice?.state === 'close_window' && airing?.unfinished_for?.length) return null;
   return Math.max(0, Math.min(100, Math.round(replaced * 100)));
 };

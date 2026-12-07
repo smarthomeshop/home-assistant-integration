@@ -396,9 +396,25 @@ test('a fresh room says which room at its window is not fresh when the heating s
   assert.deepEqual(ended({ ...window, route_windows: 2 }), [all, { other: ['Bathroom'] }]);
   assert.deepEqual(ended({ has_window: false, via_names: ['Hall'] }), [through, { rooms: ['Hall'], other: ['Bathroom'] }]);
   assert.deepEqual(ended({ has_window: false, via_names: ['Hall', 'Kitchen'], route_windows: 2 }), [allThrough, { rooms: ['Hall', 'Kitchen'], other: ['Bathroom'] }]);
+  // A fresh room without a window, aired through the room that is not
+  // fresh: that room is named once, and its window is the one "there".
+  const there = 'The air in {rooms} is not fresh yet, but close the window there now to keep the warmth in. Air again a little later.';
+  const allThere = 'The air in {rooms} is not fresh yet, but close the windows there now to keep the warmth in. Air again a little later.';
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom'] }), [there, { rooms: ['Bathroom'] }]);
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom'], route_windows: 2 }), [allThere, { rooms: ['Bathroom'] }]);
+  const both = { airing: { ...airing, unfinished_for: ['Hall', 'Bathroom'] } };
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom', 'Hall'], route_windows: 2 }, both), [allThere, { rooms: ['Bathroom', 'Hall'] }]);
+  // Not the same rooms: each list says its own.
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom', 'Hall'], route_windows: 2 }), [allThrough, { rooms: ['Bathroom', 'Hall'], other: ['Bathroom'] }]);
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom'] }, both), [through, { rooms: ['Bathroom'], other: ['Hall', 'Bathroom'] }]);
+  assert.deepEqual(ended({ has_window: false, via_names: ['Hall', 'Kitchen'], route_windows: 2 }, both), [allThrough, { rooms: ['Hall', 'Kitchen'], other: ['Hall', 'Bathroom'] }]);
+  // A room with its own window names the others, whatever it is aired through.
+  assert.deepEqual(ended({ ...window, via_names: ['Bathroom'] }), [own, { other: ['Bathroom'] }]);
   // Its own air not fresh either: the card is about this room first.
   assert.deepEqual(ended(window, { airing: { ...airing, unfinished: true } }),
     ['The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.']);
+  assert.deepEqual(ended({ has_window: false, via_names: ['Bathroom'] }, { airing: { ...airing, unfinished: true } }),
+    ['The air is not fresh yet, but close the window in {rooms} now to keep the warmth in. Air again a little later.', { rooms: ['Bathroom'] }]);
   // No room behind it: a window that is open long, with its urgent badge.
   const long = 'The window has been open for a long time. Close it to keep the warmth in.';
   for (const none of [{ ...airing, unfinished_for: [] }, { ...airing, unfinished_for: undefined }]) {
@@ -436,6 +452,21 @@ test('a fresh room says which room at its window is not fresh when the heating s
   assert.equal(said('de', allThrough, { other: 'Bad', rooms: 'Flur' }), 'Die Luft in Bad ist noch nicht frisch, aber schließen Sie die Fenster in Flur jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.');
   assert.equal(said('fr', all, { other: 'Salle de bain' }), "L'air dans Salle de bain n'est pas encore frais, mais fermez les fenêtres maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.");
   assert.equal(said('es', through, { other: 'Baño', rooms: 'Pasillo' }), 'El aire en Baño aún no está fresco, pero cierra la ventana en Pasillo ahora para conservar el calor. Vuelve a ventilar un poco más tarde.');
+  assert.equal(said('en', there, { rooms: 'Kitchen' }), 'The air in Kitchen is not fresh yet, but close the window there now to keep the warmth in. Air again a little later.');
+  assert.equal(said('nl', there, { rooms: 'Keuken' }), 'De lucht in Keuken is nog niet fris, maar doe het raam daar nu dicht om de warmte binnen te houden. Lucht straks nog een keer.');
+  assert.equal(said('de', allThere, { rooms: 'Küche' }), 'Die Luft in Küche ist noch nicht frisch, aber schließen Sie die Fenster dort jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.');
+  assert.equal(said('fr', there, { rooms: 'Cuisine' }), "L'air dans Cuisine n'est pas encore frais, mais fermez-y la fenêtre maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.");
+  assert.equal(said('es', allThere, { rooms: 'Cocina' }), 'El aire en Cocina aún no está fresco, pero cierra las ventanas de allí ahora para conservar el calor. Vuelve a ventilar un poco más tarde.');
+  // It is the sentence that names both, with the window "there": the same
+  // start, the same reason and the same thing to do next.
+  for (const language of ['nl', 'de', 'fr', 'es']) {
+    for (const [short, long] of [[there, through], [allThere, allThrough]]) {
+      const [first, second] = [PANEL_TRANSLATIONS[language][short], PANEL_TRANSLATIONS[language][long].replace('{other}', '{rooms}')];
+      assert.equal(first.split(', ')[0], second.split(', ')[0], `${language}: ${first}`);
+      assert.equal(first.split('. ')[1], second.split('. ')[1], `${language}: ${first}`);
+      assert.equal(first.match(/\{rooms\}/g).length, 1, `${language}: ${first}`);
+    }
+  }
   // The message on the phone says the same sentence, in each language: its
   // text with the words for the window filled in, and the rooms it names
   // where the card has them.
@@ -592,6 +623,30 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.39, extended: true, unreachable: true } })), null);
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.39, extended: true, unreachable: false } })), 39);
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.6, extended: true, closes_first: true } })), 60);
+  // Unless the window leaves the CO2 where the air is fine: the airing is
+  // then done once nearly all of the air is replaced, and the bar is the
+  // one thing on the card that says how far along that is.
+  const settling = { replaced: 0.78, replaced_from: 'co2', extended: true, unreachable: true, open_wider: true, settles: true };
+  assert.equal(airReplacedPercent(advice({ state: 'airing', airing: settling })), 78);
+  assert.deepEqual(airReplacedLabel(78, false, 'co2'), ['About {percent}% of the air is replaced.', { percent: 78 }]);
+  for (const settles of [false, undefined, null]) {
+    assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, settles } })), null, String(settles));
+  }
+  // The flag alone takes no bar away and brings none back.
+  assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, unreachable: false } })), 78);
+  assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, cooling: true } })), null);
+  assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, replaced: null } })), null);
+  // The window closes for the warmth with the air here fresh and that of
+  // a room behind it not: the card names that room, and a full bar under
+  // its name would read as that room's. It is the bar of this room.
+  const ended = { replaced: 0.97, replaced_from: 'co2', unfinished: false, unfinished_for: ['Bathroom'] };
+  assert.equal(airReplacedPercent(advice({ state: 'close_window', close_reason: 'long', airing: ended })), null);
+  // Its own air not fresh, or no room named: the bar is about what the
+  // card says.
+  assert.equal(airReplacedPercent(advice({ state: 'close_window', close_reason: 'long', airing: { ...ended, unfinished: true, unfinished_for: undefined } })), 97);
+  assert.equal(airReplacedPercent(advice({ state: 'close_window', close_reason: 'long', airing: { ...ended, unfinished_for: [] } })), 97);
+  // While the window is open the list is not there, and would hide nothing.
+  assert.equal(airReplacedPercent(advice({ state: 'airing', airing: ended })), 97);
   assert.deepEqual(airReplacedLabel(41), ['About {percent}% of the air is replaced.', { percent: 41 }]);
   assert.deepEqual(airReplacedLabel(97), ['Nearly all of the air is replaced.']);
   // Without a CO2 reading to show it, the line says the time is the basis.
@@ -694,6 +749,14 @@ test('every sentence is translated in every language', () => {
       collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, unmeasured: true, waiting_for: ['Hall'] } }), route));
       for (const held of [{}, { cooling: true }, { cooling: true, not_cooler: true }, { humid: true }, { unmeasured: true }, { cooling: true, cool_unknown: true }, { cooling: true, cool_unknown: true, outdoor_unknown: true }]) {
         collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, ...held, waiting_for: ['Hall'], waiting_unreachable: ['Hall'] } }), route));
+      }
+      for (const remaining_minutes of [1, 3]) {
+        for (const waiting_unreachable of [[], ['Hall']]) {
+          collect(airHeadline(advice({ state, airing: { elapsed_minutes: 7, planned_minutes: 5, remaining_minutes, closes_first: true, waiting_for: ['Hall'], waiting_unreachable } }), route));
+        }
+      }
+      for (const unfinished_for of [['Bathroom'], ['Hall'], ['Hall', 'Kitchen']]) {
+        collect(airHeadline(advice({ state, close_reason: 'long', airing: { elapsed_minutes: 14, planned_minutes: 7, unfinished: false, unfinished_for } }), route));
       }
       for (const effect of ['moistens', 'neutral', null]) collect(airHeadline(advice({ state, effect }), route));
       sources.add(airBadge(advice({ state, airing: { elapsed_minutes: 7, cooling: true } }), NOW).label);
@@ -1267,10 +1330,11 @@ test('a room keeps a shared window open for the room that still needs it', () =>
   assert.deepEqual(airHeadline(held, window), ['The air here is fresh. Keep the window open a little longer for {rooms}.', { rooms: ['Bathroom'] }]);
 });
 
-test('a room that waits for one too little fresh air reaches says for how long that is', () => {
+test('a room that waits for one too little fresh air reaches says what helps and for how long that is', () => {
   // The card of the bathroom says that too little fresh air comes in
   // with somebody in. "A little longer" on the card of the room at the
-  // window would never end: it says what it is waiting for.
+  // window would never end: it says what it is waiting for. And it is the
+  // room that can open the window wider, so its card is the one that asks.
   const waits = (about, waiting = { waiting_for: ['Bathroom'], waiting_unreachable: ['Bathroom'] }) =>
     airHeadline(advice({ state: 'airing', airing: { elapsed_minutes: 36, planned_minutes: 30, ...about, ...waiting } }), window);
   const forms = [
@@ -1285,13 +1349,13 @@ test('a room that waits for one too little fresh air reaches says for how long t
   ];
   // What it waits for, word for word.
   const keep = {
-    nl: 'Laat het raam open voor {rooms} zolang daar iemand is.',
-    de: 'Lassen Sie das Fenster für {rooms} offen, solange dort jemand ist.',
-    fr: "Laissez la fenêtre ouverte pour {rooms} tant que quelqu'un s'y trouve.",
-    es: 'Deja la ventana abierta para {rooms} mientras haya alguien allí.',
+    nl: 'Zet het raam verder open voor {rooms} als dat kan, en laat het open zolang daar iemand is.',
+    de: 'Öffnen Sie das Fenster für {rooms} weiter, wenn das geht, und lassen Sie es offen, solange dort jemand ist.',
+    fr: "Ouvrez davantage la fenêtre pour {rooms} si vous le pouvez, et laissez-la ouverte tant que quelqu'un s'y trouve.",
+    es: 'Abre más la ventana para {rooms} si puedes, y déjala abierta mientras haya alguien allí.',
   };
   for (const [about, here] of forms) {
-    const stuck = `${here} Keep the window open for {rooms} while somebody is in there.`;
+    const stuck = `${here} Open the window wider for {rooms} if you can, and keep it open while somebody is in there.`;
     const longer = `${here} Keep the window open a little longer for {rooms}.`;
     assert.deepEqual(waits(about), [stuck, { rooms: ['Bathroom'] }]);
     // Without such a room, and with an empty list, it is a little longer.
@@ -1310,8 +1374,71 @@ test('a room that waits for one too little fresh air reaches says for how long t
       assert.equal(rest.join('. '), keep[language], `${language}: ${text}`);
     }
   }
-  assert.equal(panelText({ language: 'nl' }, 'The air here is fresh. Keep the window open for {rooms} while somebody is in there.', { rooms: 'Badkamer' }),
-    'De lucht is hier fris. Laat het raam open voor Badkamer zolang daar iemand is.');
+  assert.equal(panelText({ language: 'nl' }, 'The air here is fresh. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.', { rooms: 'Badkamer' }),
+    'De lucht is hier fris. Zet het raam verder open voor Badkamer als dat kan, en laat het open zolang daar iemand is.');
+  // The heating is on: the card of the bathroom counts down the minutes
+  // until the window closes for the warmth, and so does the card of the
+  // room whose window it is. With the request to open it wider while that
+  // helps the bathroom, and without it when the window lets enough through.
+  const countdown = 'Keep the window open about {remaining} more minutes for {rooms}, then close it to keep the warmth in.';
+  const countdownOne = 'Keep the window open about 1 more minute for {rooms}, then close it to keep the warmth in.';
+  const wider = 'Open the window wider for {rooms} if you can, and close it in about {remaining} minutes to keep the warmth in.';
+  const widerOne = 'Open the window wider for {rooms} if you can, and close it in about 1 minute to keep the warmth in.';
+  const closing = { closes_first: true, remaining_minutes: 9 };
+  for (const [about] of forms) {
+    // Whatever this room says of itself otherwise: the minutes come first.
+    assert.deepEqual(waits({ ...about, ...closing }), [wider, { rooms: ['Bathroom'], remaining: 9 }]);
+    assert.deepEqual(waits({ ...about, ...closing, remaining_minutes: 1 }), [widerOne, { rooms: ['Bathroom'] }]);
+    assert.deepEqual(waits({ ...about, ...closing }, { waiting_for: ['Bathroom'] }), [countdown, { rooms: ['Bathroom'], remaining: 9 }]);
+    assert.deepEqual(waits({ ...about, ...closing }, { waiting_for: ['Bathroom'], waiting_unreachable: [] }), [countdown, { rooms: ['Bathroom'], remaining: 9 }]);
+    assert.deepEqual(waits({ ...about, ...closing, remaining_minutes: 1 }, { waiting_for: ['Bathroom', 'Landing'] }), [countdownOne, { rooms: ['Bathroom', 'Landing'] }]);
+    // Opening it wider is asked for the room it helps.
+    assert.deepEqual(waits({ ...about, ...closing }, { waiting_for: ['Bathroom', 'Landing'], waiting_unreachable: ['Bathroom'] }), [wider, { rooms: ['Bathroom'], remaining: 9 }]);
+    assert.deepEqual(waits({ ...about, ...closing, remaining_minutes: 1 }, { waiting_for: ['Bathroom', 'Landing'], waiting_unreachable: ['Bathroom'] }), [widerOne, { rooms: ['Bathroom'] }]);
+  }
+  // Only with minutes to count down, and only when they are those until
+  // the window closes: otherwise the card says what it said.
+  const fresh = 'The air here is fresh. Open the window wider for {rooms} if you can, and keep it open while somebody is in there.';
+  assert.equal(waits({ closes_first: true, remaining_minutes: null })[0], fresh);
+  assert.equal(waits({ closes_first: true, remaining_minutes: 0 })[0], fresh);
+  assert.equal(waits({ closes_first: false, remaining_minutes: 9 })[0], fresh);
+  assert.equal(waits({ remaining_minutes: 9 }, { waiting_for: ['Bathroom'] })[0], 'The air here is fresh. Keep the window open a little longer for {rooms}.');
+  // It says what the card of the room behind it says: the same request,
+  // the same minutes and the same reason to close, in every language.
+  const behind = 'Window open for {elapsed} minutes. The air is not fresh yet: open the window wider if you can, and close it in about {remaining} minutes to keep the warmth in. Air again a little later.';
+  const why = { en: 'to keep the warmth in.', nl: 'om de warmte binnen te houden.', de: 'damit die Wärme drin bleibt.', fr: 'pour garder la chaleur.', es: 'para conservar el calor.' };
+  const inAbout = { en: 'close it in about {remaining} minutes', nl: 'doe het over ongeveer {remaining} minuten dicht', de: 'schließen Sie es in etwa {remaining} Minuten', fr: 'fermez-la dans environ {remaining} minutes', es: 'ciérrala dentro de unos {remaining} minutos' };
+  for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
+    const read = source => (language === 'en' ? source : PANEL_TRANSLATIONS[language][source]);
+    for (const source of [countdown, countdownOne, wider, widerOne]) {
+      assert.ok(read(source).endsWith(why[language]), `${language}: ${read(source)}`);
+      assert.ok(read(source).includes('{rooms}'), `${language}: ${read(source)}`);
+      assert.equal(read(source).split('. ').length, 1, `${language}: ${read(source)}`);
+    }
+    for (const source of [wider, behind]) assert.ok(read(source).includes(inAbout[language]), `${language}: ${read(source)}`);
+    assert.equal(read(wider).includes('{remaining}'), true, language);
+    assert.equal(read(widerOne).includes('{remaining}'), false, language);
+    assert.equal(read(countdownOne).includes('{remaining}'), false, language);
+  }
+  const said = (language, source, values) => panelText({ language }, source, values);
+  assert.equal(said('en', wider, { rooms: 'Bathroom', remaining: 9 }), 'Open the window wider for Bathroom if you can, and close it in about 9 minutes to keep the warmth in.');
+  assert.equal(said('nl', wider, { rooms: 'Badkamer', remaining: 9 }), 'Zet het raam verder open voor Badkamer als dat kan en doe het over ongeveer 9 minuten dicht om de warmte binnen te houden.');
+  assert.equal(said('de', widerOne, { rooms: 'Bad' }), 'Öffnen Sie das Fenster für Bad weiter, wenn das geht, und schließen Sie es in etwa 1 Minute, damit die Wärme drin bleibt.');
+  assert.equal(said('fr', countdown, { rooms: 'Salle de bain', remaining: 9 }), 'Laissez la fenêtre ouverte encore environ 9 minutes pour Salle de bain, puis fermez-la pour garder la chaleur.');
+  assert.equal(said('es', countdownOne, { rooms: 'Baño' }), 'Deja la ventana abierta 1 minuto más para Baño y luego ciérrala para conservar el calor.');
+  assert.equal(said('nl', countdown, { rooms: 'Badkamer', remaining: 9 }), 'Laat het raam nog ongeveer 9 minuten open voor Badkamer en doe het dan dicht om de warmte binnen te houden.');
+  assert.equal(said('de', countdown, { rooms: 'Bad', remaining: 9 }), 'Lassen Sie das Fenster für Bad noch etwa 9 Minuten offen und schließen Sie es dann, damit die Wärme drin bleibt.');
+  assert.equal(said('fr', wider, { rooms: 'Salle de bain', remaining: 9 }), 'Ouvrez davantage la fenêtre pour Salle de bain si vous le pouvez, puis fermez-la dans environ 9 minutes pour garder la chaleur.');
+  assert.equal(said('es', wider, { rooms: 'Baño', remaining: 9 }), 'Abre más la ventana para Baño si puedes y ciérrala dentro de unos 9 minutos para conservar el calor.');
+  assert.equal(said('de', wider, { rooms: 'Bad', remaining: 9 }), 'Öffnen Sie das Fenster für Bad weiter, wenn das geht, und schließen Sie es in etwa 9 Minuten, damit die Wärme drin bleibt.');
+  assert.equal(said('es', countdown, { rooms: 'Baño', remaining: 9 }), 'Deja la ventana abierta unos 9 minutos más para Baño y luego ciérrala para conservar el calor.');
+  // And the last minute, in the languages not read above.
+  assert.equal(said('nl', widerOne, { rooms: 'Badkamer' }), 'Zet het raam verder open voor Badkamer als dat kan en doe het over ongeveer 1 minuut dicht om de warmte binnen te houden.');
+  assert.equal(said('fr', widerOne, { rooms: 'Salle de bain' }), 'Ouvrez davantage la fenêtre pour Salle de bain si vous le pouvez, puis fermez-la dans environ 1 minute pour garder la chaleur.');
+  assert.equal(said('es', widerOne, { rooms: 'Baño' }), 'Abre más la ventana para Baño si puedes y ciérrala dentro de 1 minuto para conservar el calor.');
+  assert.equal(said('nl', countdownOne, { rooms: 'Badkamer' }), 'Laat het raam nog ongeveer 1 minuut open voor Badkamer en doe het dan dicht om de warmte binnen te houden.');
+  assert.equal(said('de', countdownOne, { rooms: 'Bad' }), 'Lassen Sie das Fenster für Bad noch etwa 1 Minute offen und schließen Sie es dann, damit die Wärme drin bleibt.');
+  assert.equal(said('fr', countdownOne, { rooms: 'Salle de bain' }), 'Laissez la fenêtre ouverte encore environ 1 minute pour Salle de bain, puis fermez-la pour garder la chaleur.');
   // Warmer outside than in here: the card says why the window is open at
   // all, and names the rooms it still cools.
   assert.equal(waits({ warmer_outside: true, still_cools: ['Bedroom'] })[0],

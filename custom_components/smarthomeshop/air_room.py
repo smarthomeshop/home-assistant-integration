@@ -877,6 +877,12 @@ def step_room(
         earliest = (
             counted["minute"] if counted and _is_number(counted.get("minute")) else None
         )
+        # The card had no minutes at the last step: the window is measured
+        # from the last minutes, in case it was opened wider since.
+        late = bool(counted) and counted.get("late") is True
+        # The reading the window is measured from since minutes came back.
+        since = _reading(counted.get("since")) if counted else None
+        opened = started.timestamp() / 60
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -906,19 +912,41 @@ def step_room(
             present=_people(session.get("presence")),
             volume=volume,
             fresh_by=earliest,
-            fresh_late=bool(counted) and counted.get("late") is True,
+            fresh_late=late,
+            # The CO2 readings of this airing that the room still has.
+            readings=[
+                (sample["minute"] - opened, sample["co2"])
+                for sample in samples
+                if late and sample["co2"] is not None and sample["minute"] >= opened
+            ],
+            since=since,
+            settled=late and counted.get("settles") is True,
         )
         if progress["fresh_by"] is not None or progress["fresh_late"]:
             ends = [
-                minute for minute in (progress["fresh_by"], earliest) if minute is not None
+                minute
+                for minute in (
+                    progress["fresh_by"],
+                    # Minutes that came back are those of the window as it
+                    # is now: the ends counted before were another one's.
+                    None if late and not progress["fresh_late"] else earliest,
+                )
+                if minute is not None
             ]
             session["fresh_by"] = {
                 "minute": round(min(ends), 2) if ends else None,
                 "people": people,
             }
             if progress["fresh_late"]:
-                # No minutes: none again until the end is clearly back.
+                # No minutes: none again until the last minutes show a
+                # window that gets there.
                 session["fresh_by"]["late"] = True
+                if progress["settles"]:
+                    session["fresh_by"]["settles"] = True
+            elif progress["fresh_since"]:
+                session["fresh_by"]["since"] = [
+                    round(value, 2) for value in progress["fresh_since"]
+                ]
         elif not counted:
             # Somebody came in or left: what was counted before is about
             # another room than this one is now.
@@ -992,6 +1020,9 @@ def step_room(
             "closes_first": progress["closes_first"],
             # Too little fresh air comes in, whatever the minutes are.
             "open_wider": progress["open_wider"],
+            # No minutes, and the window leaves the CO2 in the range where
+            # the air is fine: the share replaced tells how far along it is.
+            "settles": progress["settles"],
             # Past its time and not done, also once the window is to close.
             "unfinished": progress["unfinished"],
             "replaced": progress["replaced"],
@@ -1613,6 +1644,17 @@ def _parse(value: Any) -> datetime | None:
         return datetime.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _reading(value: Any) -> tuple[float, float] | None:
+    """Return a kept reading as the minute of the airing and its CO2."""
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(_is_number(item) for item in value)
+    ):
+        return float(value[0]), float(value[1])
+    return None
 
 
 def _is_number(value: Any) -> bool:
