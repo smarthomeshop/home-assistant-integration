@@ -2395,7 +2395,7 @@ export class AirAdviceSection extends LitElement {
                     <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
                   </div>
                   ${noKind ? html`<small class="phones-help" id="air-notify-kinds-none">${this._t('Tick at least one, or no messages are sent.')}</small>` : nothing}
-                  <small class="help" id="air-notify-kinds-help">${this._t('"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".')}</small>
+                  <small class="help" id="air-notify-kinds-help">${this._t('"Aired enough" also covers "Cool enough", "Airing time is over", "Check the window" and "Open the window wider". "Close the window" also covers "Time to close the window".')}</small>
                 </div>
                 <div class="field">
                   <label for="air-quiet-start">${this._t('Quiet from')}</label>
@@ -2404,7 +2404,7 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
                   <input id="air-quiet-end" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
-                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago.')} ${this._t('Set both to the same time to get messages at any hour.')}</small>
+                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.')} ${this._t('Set both to the same time to get messages at any hour.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>

@@ -1858,7 +1858,7 @@ def test_a_window_that_closes_for_another_room_says_of_the_airing_what_a_room_th
         {"remaining_minutes": 4, "extended": True, "closes_first": True,
          "unreachable": False, "open_wider": True, "settles": False},
         {"remaining_minutes": None, "extended": True, "closes_first": False,
-         "unreachable": True, "open_wider": True, "settles": True},
+         "unreachable": True, "open_wider": True, "settles": True, "tell_wider": True},
         {"remaining_minutes": 7, "extended": False, "closes_first": False,
          "unreachable": False, "open_wider": False, "settles": False},
     )
@@ -1868,8 +1868,9 @@ def test_a_window_that_closes_for_another_room_says_of_the_airing_what_a_room_th
         air_runtime._share_windows(data, runtime)
         assert (data["bathroom"]["state"], data["bathroom"]["close_reason"]) == ("close_window", "limit")
         # As if it closed by itself, and what it knows of its own airing
-        # stays, also whether its air was fresh.
-        assert data["bathroom"]["airing"] == {**kept, **air_runtime._CLOSED}, said
+        # stays, also whether its air was fresh. Nothing is left to tell
+        # the phones about opening the window wider.
+        assert data["bathroom"]["airing"] == {**kept, **air_runtime._CLOSED, "tell_wider": False}, said
         # The Airing sensor passes that on.
         entity = object.__new__(air_entities.SmartHomeShopAiringBinarySensor)
         entity._room_id = "bathroom"
@@ -1878,7 +1879,7 @@ def test_a_window_that_closes_for_another_room_says_of_the_airing_what_a_room_th
         assert {key: attributes[key] for key in air_runtime._CLOSED} == air_runtime._CLOSED, said
         assert (attributes["unfinished"], attributes["planned_minutes"], attributes["replaced"]) == (True, 12, 0.61)
         # The room that closes for itself says the same.
-        assert data["bedroom"]["airing"] == {"started": kept["started"], **air_runtime._CLOSED}
+        assert data["bedroom"]["airing"] == {"started": kept["started"], **air_runtime._CLOSED, "tell_wider": False}
         # Another window is not involved.
         assert data["study"]["airing"] == {"started": kept["started"], "remaining_minutes": 0}
     # A window that stays open for a room behind it leaves what that room
@@ -2161,14 +2162,26 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     assert last["bathroom"]["airing"]["unfinished"] is True
     assert (last["bedroom"]["airing"]["unfinished"], last["bedroom"]["airing"]["unfinished_for"]) == (False, ["Bathroom"])
     assert "unfinished_for" not in last["bathroom"]["airing"]
-    # One message in the whole airing, from the room the window is in. Its
+    # Two messages in the whole airing. The card of the bathroom has said
+    # for ten minutes on end that too little fresh air comes in, at minute
+    # 36: its phones hear which window to open wider, and when it closes.
+    assert [steps[step - 1]["bathroom"]["airing"]["tell_wider"] for step in (35, 36, 51, 52)] == [
+        False, True, True, False,
+    ]
+    assert [steps[step - 1]["bedroom"]["airing"]["tell_wider"] for step in (35, 36, 51, 52)] == [False] * 4
+    # Then the room the window is in says that it is time to close. Its
     # own air is fresh, so it says which room is not and is to be aired
     # again.
     assert said == [
         (
+            "Bathroom: open the window in Bedroom wider",
+            "The air is not fresh yet: too little fresh air comes in this way. Open the window in Bedroom wider"
+            " if you can. In about 16 minutes it is time to close, to keep the warmth in.",
+        ),
+        (
             "Bedroom: time to close the window",
             "The air in Bathroom is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
-        )
+        ),
     ]
     # The Advice sensor of both rooms says time to close, and each close
     # event says whether the air of that room was fresh.
@@ -2183,22 +2196,267 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     # The same airing in the other languages of the messages.
     assert {language: aired(language)[3] for language in ("nl", "de", "fr", "es")} == {
         "nl": [(
+            "Bathroom: zet het raam in Bedroom verder open",
+            "De lucht is nog niet fris: er komt zo te weinig frisse lucht binnen. Zet het raam in Bedroom verder open"
+            " als dat kan. Over ongeveer 16 minuten is het tijd om dicht te doen, om de warmte binnen te houden.",
+        ), (
             "Bedroom: tijd om het raam dicht te doen",
             "De lucht in Bathroom is nog niet fris, maar doe het raam nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
         )],
         "de": [(
+            "Bathroom: das Fenster in Bedroom weiter öffnen",
+            "Die Luft ist noch nicht frisch: So kommt zu wenig frische Luft herein. Öffnen Sie das Fenster in Bedroom weiter,"
+            " wenn das geht. In etwa 16 Minuten ist es Zeit zu schließen, damit die Wärme drin bleibt.",
+        ), (
             "Bedroom: Zeit, das Fenster zu schließen",
             "Die Luft in Bathroom ist noch nicht frisch, aber schließen Sie das Fenster jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
         )],
         "fr": [(
+            "Bathroom : ouvrez davantage la fenêtre dans Bedroom",
+            "L'air n'est pas encore frais : trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre dans Bedroom"
+            " si vous le pouvez. Dans environ 16 minutes, il sera temps de fermer pour garder la chaleur.",
+        ), (
             "Bedroom : il est temps de fermer la fenêtre",
             "L'air dans Bathroom n'est pas encore frais, mais fermez la fenêtre maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
         )],
         "es": [(
+            "Bathroom: abre más la ventana en Bedroom",
+            "El aire aún no está fresco: así entra demasiado poco aire fresco. Abre más la ventana en Bedroom"
+            " si puedes. En aproximadamente 16 minutos será hora de cerrar para conservar el calor.",
+        ), (
             "Bedroom: hora de cerrar la ventana",
             "El aire en Bathroom aún no está fresco, pero cierra la ventana ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
         )],
     }
+
+
+def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
+    """One person in the bedroom, behind a window that does not get the CO2 down with them in."""
+    clock = [datetime(2026, 5, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    noon = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
+
+    def aired(notify=_NOTIFY, paces=((999, 1.0),), minutes=60, start=noon, language="en"):
+        """The steps of the airing: what the room shows, and what the phone gets at which minute."""
+        clock[0] = start
+        coordinator = _coordinator(
+            monkeypatch,
+            [_room("bedroom", windows=[_WINDOW])],
+            settings={"notify": notify, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+            snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+            states=[State("binary_sensor.window", "off")],
+            services=["mobile_app_phone"],
+        )
+        coordinator.hass.config.language = language
+        coordinator.hass.states.set(_weather(temperature=15.0, humidity=60))
+        snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+        _update(coordinator)
+        clock[0] += timedelta(minutes=1)
+        coordinator.hass.states.set(State("binary_sensor.window", "on"))
+        _update(coordinator)
+        coordinator.hass.calls.clear()
+        co2, steps, sent = 1500.0, [], []
+        for minute in range(1, minutes + 1):
+            clock[0] += timedelta(minutes=1)
+            # The air of the room is replaced this many times an hour.
+            pace = next(pace for last, pace in paces if minute <= last)
+            co2 = co2_after_presence(co2, 1.0, 40.0, 1, pace)
+            snapshots["bedroom"] = _snapshot(co2=co2, occupied=True)
+            before = len(coordinator.hass.calls)
+            steps.append(_update(coordinator)["bedroom"])
+            sent += [
+                (minute, call[2].get("title") or call[2]["message"]) for call in coordinator.hass.calls[before:]
+            ]
+        return coordinator, steps, sent
+
+    def said(steps, key):
+        """The minutes at which the airing says `key`."""
+        return [minute for minute, room in enumerate(steps, start=1) if (room["airing"] or {}).get(key)]
+
+    # On the tilt, an hour for the air of the room. Nine minutes were
+    # planned. From their end the card says that too little fresh air
+    # comes in, and after ten minutes of that the phone hears it: once,
+    # however long the airing goes on.
+    coordinator, steps, sent = aired()
+    assert steps[0]["airing"]["planned_minutes"] == 9
+    assert said(steps, "open_wider") == list(range(9, 61))
+    assert said(steps, "tell_wider") == list(range(19, 61))
+    assert sent == [(19, "Bedroom: open the window wider")]
+    assert [call[2] for call in coordinator.hass.calls] == [
+        {
+            "title": "Bedroom: open the window wider",
+            "message": "With somebody in the room, too little fresh air comes in this way. Open the window wider"
+            " if you can. If not, just keep airing.",
+            "data": {
+                "tag": "shs-air-bedroom", "group": "shs-air",
+                "url": "/smarthomeshop?air=bedroom", "clickAction": "/smarthomeshop?air=bedroom",
+            },
+        }
+    ]
+    notified = coordinator._runtime["bedroom"]["notified"]
+    assert (notified["wider"], notified["showing"]) == ("2026-05-10T12:01:00+00:00", "wider")
+    # It is no event of its own: the room said that it started, and has
+    # nothing new to say until it is done.
+    assert [event["type"] for kind, event in coordinator.hass.events if kind == "smarthomeshop_air_advice"] == [
+        "airing_recommended", "airing_started",
+    ]
+    assert aired(language="nl")[2] == [(19, "Bedroom: zet het raam verder open")]
+    # It goes by the box of "Aired enough", and by the one of all messages.
+    assert air_runtime._NOTIFY_SETTING == {"wider": "enough"}
+    assert aired(notify={**_NOTIFY, "enough": False})[2] == []
+    assert aired(notify={**_NOTIFY, "enabled": False})[2] == []
+    assert aired(notify={**_NOTIFY, "close": False, "recommend": False})[2] == sent
+
+    # The window is opened wide at minute 30. Seven minutes later the card
+    # has minutes again and no longer says that too little air comes in:
+    # the message goes off the phone, and "Aired enough" follows when the
+    # airing is done.
+    coordinator, steps, sent = aired(paces=((30, 1.0), (999, 6.0)), minutes=50)
+    assert said(steps, "open_wider") == list(range(9, 37))
+    assert sent == [
+        (19, "Bedroom: open the window wider"), (38, "clear_notification"), (44, "Bedroom: aired enough"),
+    ]
+    # Put back on the tilt after six minutes, the card says it again and
+    # the ten minutes start anew. The phone heard it for this airing: it
+    # is not told a second time.
+    coordinator, steps, sent = aired(paces=((30, 1.0), (36, 6.0), (999, 1.0)), minutes=75)
+    again = [minute for minute in said(steps, "open_wider") if minute > 37]
+    assert again and said(steps, "tell_wider") == [*range(19, 37), *range(again[0] + 10, 76)]
+    assert sent == [(19, "Bedroom: open the window wider"), (38, "clear_notification")]
+    assert "showing" not in coordinator._runtime["bedroom"]["notified"]
+
+    # In the quiet hours it waits for the morning, also when the window
+    # was opened a moment ago: whoever sleeps beside a window on the tilt
+    # is not woken for it. A message to close that window would be sent.
+    quiet = {"enabled": True, "targets": "all", "quiet_start": "22:00", "quiet_end": "07:00"}
+    assert aired(notify=quiet, start=datetime(2026, 5, 10, 23, 0, tzinfo=UTC))[2] == []
+    # The window opens at 06:31. The card has said it for ten minutes at
+    # 06:50, and the phone hears it at 07:00.
+    early = datetime(2026, 5, 10, 6, 30, tzinfo=UTC)
+    assert aired(notify=quiet, start=early)[2] == [(29, "Bedroom: open the window wider")]
+    opened = {"started": "2026-05-10T23:01:00+00:00"}
+    night = datetime(2026, 5, 10, 23, 20, tzinfo=UTC)
+    assert air_runtime._just_opened("wider", {"airing": opened}, night) is False
+    assert air_runtime._just_opened("enough", {"airing": opened}, night) is True
+
+
+def test_the_message_to_open_the_window_wider_goes_when_the_room_says_something_else(monkeypatch):
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    started = "2026-01-10T11:30:00+00:00"
+    day = datetime(2026, 1, 10, 13, 0, tzinfo=UTC)
+    night = datetime(2026, 1, 10, 23, 30, tzinfo=UTC)
+    wider = {"state": "airing", "airing": {"started": started, "open_wider": True, "tell_wider": True}}
+    close = {"state": "close_window", "close_reason": "cooled", "airing": {"started": started, "cooled": 2.1}}
+    enough = {"state": "aired_enough", "co2": 690.0, "airing": {"started": started}}
+
+    def told(notify, *steps):
+        """What the phone gets as the room says one thing after another, and what is left on it."""
+        coordinator = _coordinator(monkeypatch, [], services=["mobile_app_phone"])
+        settings = normalise_air_settings({"notify": notify})
+        state: dict = {}
+        coordinator._runtime["bedroom"] = state
+        sent = [
+            asyncio.run(
+                coordinator._notify_airing(
+                    {"room_id": "bedroom", "room_name": "Bedroom", **room}, state, settings, now
+                )
+            )
+            for room, now in steps
+        ]
+        titles = [call[2]["title"] for call in coordinator.hass.calls if call[2].get("title")]
+        return sent, titles, state["notified"].get("showing"), "bedroom" in coordinator._clearing
+
+    # The phone has the message and the card goes on saying it: it stays.
+    assert told(_NOTIFY, (wider, day), (wider, day)) == (
+        [True, False], ["Bedroom: open the window wider"], "wider", False,
+    )
+    # The room says to close the window: that message takes its place.
+    assert told(_NOTIFY, (wider, day), (close, day)) == (
+        [True, True], ["Bedroom: open the window wider", "Bedroom: close the window"], "close", False,
+    )
+    # With the box of "Close the window" off the phone gets no such
+    # message. The one to open the window wider does not stay on it while
+    # the card says to close: it is taken off.
+    assert told({**_NOTIFY, "close": False}, (wider, day), (close, day)) == (
+        [True, False], ["Bedroom: open the window wider"], None, True,
+    )
+    # The same when that message waits for the end of the quiet hours.
+    quiet = {"enabled": True, "targets": "all", "quiet_start": "22:00", "quiet_end": "07:00"}
+    assert told(quiet, (wider, day), (close, night)) == (
+        [True, False], ["Bedroom: open the window wider"], None, True,
+    )
+    # An airing that was done, was aired again and is done once more: the
+    # phone heard that it is aired enough and does not hear it twice, and
+    # the message to open the window wider goes.
+    assert told(_NOTIFY, (enough, day), (wider, day), (enough, day)) == (
+        [True, True, False], ["Bedroom: aired enough", "Bedroom: open the window wider"], None, True,
+    )
+    # Another message on the phone is left alone by all of this.
+    assert told({**_NOTIFY, "close": False}, (enough, day), (close, day)) == (
+        [True, False], ["Bedroom: aired enough"], "enough", False,
+    )
+
+
+def test_the_room_is_told_when_its_co2_sensor_last_reported(monkeypatch):
+    clock = [datetime(2026, 5, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def snapshot(co2, sources=("desk",)):
+        """A room whose CO2 is that of the sensors named in `sources`."""
+        room = _snapshot(co2=co2, occupied=True)
+        room["climate"]["co2"]["source_ids"] = list(sources)
+        room["sources"] = [
+            {"source_id": "desk", "climate": {"co2": {"entity_id": "sensor.desk_co2", "value": co2}}},
+            {"source_id": "shelf", "climate": {"co2": {"entity_id": "sensor.shelf_co2", "value": co2}}},
+            {"source_id": "door", "climate": {"temperature": {"entity_id": "sensor.door_temperature"}}},
+        ]
+        return room
+
+    def reading(entity_id, value, reported):
+        state = State(entity_id, str(value))
+        state.last_reported = reported
+        return state
+
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        snapshots={"bedroom": snapshot(900.0)},
+    )
+    snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+    at = datetime(2026, 5, 10, 11, 58, 30, tzinfo=UTC)
+    coordinator.hass.states.set(reading("sensor.desk_co2", 900, at))
+    coordinator.hass.states.set(reading("sensor.shelf_co2", 880, at + timedelta(minutes=1)))
+    _update(coordinator)
+    kept = coordinator._samples["bedroom"]
+    # In minutes, of the sensor the reading of the room is taken from.
+    assert kept[-1]["co2_reported"] == at.timestamp() / 60
+    # A step later the sensor has not reported again: the room reads the
+    # same value with the same time, which is no new reading of an airing.
+    clock[0] += timedelta(minutes=1)
+    _update(coordinator)
+    assert [sample["co2_reported"] for sample in kept[-2:]] == [at.timestamp() / 60] * 2
+    # With both sensors behind the reading it is the later of the two.
+    clock[0] += timedelta(minutes=1)
+    snapshots["bedroom"] = snapshot(890.0, sources=("desk", "shelf"))
+    _update(coordinator)
+    assert kept[-1]["co2_reported"] == (at + timedelta(minutes=1)).timestamp() / 60
+    # A state that does not say when it was reported says when it was
+    # last updated.
+    clock[0] += timedelta(minutes=1)
+    snapshots["bedroom"] = snapshot(890.0)
+    updated = State("sensor.desk_co2", "890")
+    coordinator.hass.states.set(updated)
+    _update(coordinator)
+    assert kept[-1]["co2_reported"] == updated.last_updated.timestamp() / 60
+    # Nothing says when where the room does not say which sensors it
+    # reads, or where their states are gone: every step is a reading.
+    for room in (_snapshot(co2=880.0, occupied=True), snapshot(880.0, sources=("attic",))):
+        clock[0] += timedelta(minutes=1)
+        snapshots["bedroom"] = room
+        _update(coordinator)
+        assert kept[-1]["co2_reported"] is None
 
 
 def test_a_thermostat_between_bursts_still_counts_as_heating(monkeypatch):

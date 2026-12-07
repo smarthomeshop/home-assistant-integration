@@ -1429,8 +1429,11 @@ def test_minutes_come_back_when_the_last_minutes_show_a_window_that_gets_there(m
     # logged readings of a sensor in a home show. On the tilt, readings
     # that are 150 ppm lower for one, two or three minutes from minute 50
     # bring no minutes back at any step, and no bar: a dip is no window
-    # opened wider. Only one that lasts four minutes does, at its fourth
-    # reading.
+    # opened wider. Neither does one that lasts longer. Its fourth reading
+    # has three before it that show the same end, but behind a window that
+    # was opened wider the CO2 goes on falling, and from the first of
+    # those three to the reading of now it does not: they show a window
+    # that takes 48 minutes for the air, which leaves 800 ppm.
     def dipped(minute, lasts):
         return [
             (float(step), room(step, 1.0) - (150 if 50 <= step < 50 + lasts else 0))
@@ -1441,13 +1444,16 @@ def test_minutes_come_back_when_the_last_minutes_show_a_window_that_gets_there(m
         readings = dipped(minute, lasts)
         return late(minute, co2=readings[-1][1], readings=readings)
 
-    for lasts in (1, 2, 3):
-        for minute in range(46, 60):
+    for lasts in (1, 2, 3, 4, 6, 8):
+        for minute in range(46, 64):
             assert said(draught(minute, lasts)) == (True, None, True), (lasts, minute)
             assert draught(minute, lasts)["settles"] is False, (lasts, minute)
-    assert [said(draught(minute, 4)) for minute in (52, 53, 54)] == [
-        (True, None, True), (False, 17, False), (True, None, True),
-    ]
+    low = dipped(53, 4)
+    in_the_dip = measured_time_constant(low[50][1], low[53][1], 420, 3, 475)
+    assert (in_the_dip, 420 + 475 * in_the_dip / 60) == (pytest.approx(48, abs=0.5), pytest.approx(800, abs=4))
+    # The readings of the wide window do, at the step the minutes came
+    # back: ten minutes for the air, as it takes.
+    assert measured_time_constant(room(49), room(52), 420, 3, 475) == pytest.approx(10)
     # A window that is opened a little wider, and takes 20 minutes from
     # there, gets its minutes back a step later: 24, as there are.
     assert shown(51, 3.0) == pytest.approx(20)
@@ -1743,11 +1749,14 @@ def test_with_somebody_in_an_airing_is_done_once_the_window_has_done_what_it_can
     now = room(60)
     slowest = (785 - 420) * 60 / 475
     assert (now, slowest) == (pytest.approx(907, abs=1), pytest.approx(46.1, abs=0.05))
-    # (The three minutes before read what the sensor reads now.)
-    still = [(float(step), now) for step in (57, 58, 59)]
+    # (The three minutes before read what the sensor reads now, or what
+    # the earlier reading was where that is lower: the oldest reading the
+    # room has is taken for a dip when a higher one follows it within
+    # three minutes.)
     for age in (5.0, 10.0, 20.0):
         least = 785 - CO2_WOBBLE_PPM + (now - CO2_WOBBLE_PPM - 785) * math.exp(age / slowest)
         for earlier, goes_along in ((least + 1, True), (least - 1, False)):
+            still = [(float(step), min(now, earlier)) for step in (57, 58, 59)]
             for kept in (False, True):
                 after = at(60, now, fresh_late=True, settled=kept, readings=[(60 - age, earlier), *still])
                 assert said(after) == ("airing", None, True), (age, earlier)
@@ -1931,6 +1940,158 @@ def test_with_somebody_in_an_airing_is_done_once_the_window_has_done_what_it_can
     assert emptied(165, 30000) == pytest.approx(898, abs=1)
     assert measured_time_constant(30000, emptied(165, 30000), 420, 165, 0) is None
     assert said(at(165, emptied(165, 30000), 30000, who={})) == ("airing", 11, False)
+
+
+def test_the_readings_before_are_a_step_apart_and_a_dip_among_them_is_told_from_a_fall():
+    # The readings of the steps before the latest one: each the latest
+    # that is a minute older than the one after it, newest first.
+    before = advice_module._readings_before
+    kept = [(float(minute), 1000.0 - minute) for minute in range(10)]
+    assert before(kept, 9.0, 4) == [(8.0, 992.0), (7.0, 993.0), (6.0, 994.0), (5.0, 995.0)]
+    # With or without the reading of now among them.
+    assert before(kept[:-1], 9.0, 2) == [(8.0, 992.0), (7.0, 993.0)]
+    # The room steps a few seconds early or late: a reading that is a
+    # tenth of a minute short of a step older is a step older, and one
+    # that is closer is not.
+    assert advice_module.STEP_SLACK_MINUTES == 0.1
+    assert before([(7.0, 3.0), (8.05, 2.0)], 9.0, 2) == [(8.05, 2.0), (7.0, 3.0)]
+    assert before([(7.0, 3.0), (8.15, 2.0)], 9.0, 2) == [(7.0, 3.0), None]
+    # Readings that are closer together than a step are not counted twice:
+    # of a sensor that reports three times a minute, the steps before are
+    # still a minute apart.
+    often = [(third / 3, float(third)) for third in range(31)]
+    assert [reading[0] for reading in before(often, 10.0, 3)] == [pytest.approx(9), pytest.approx(8), pytest.approx(7)]
+    # Of a sensor that reports every five minutes, the reading before is
+    # the report before.
+    seldom = [(0.0, 5.0), (5.0, 4.0), (10.0, 3.0)]
+    assert before(seldom, 12.0, 3) == [(10.0, 3.0), (5.0, 4.0), (0.0, 5.0)]
+    # None where the room has no such reading.
+    assert before([], 9.0, 2) == [None, None]
+    assert before(kept[:2], 1.0, 3) == [(0.0, 1000.0), None, None]
+
+    # Behind a window that stays as it is the CO2 falls slower with every
+    # minute. Here by 14, 12 and 10 ppm, to 730: the next reading is no
+    # lower than 720 then. It may lie 30 ppm under that, which is what
+    # two readings may be off between them, and no further.
+    fell_faster = advice_module._fell_faster
+    falling = [(3.0, 730.0), (2.0, 740.0), (1.0, 752.0), (0.0, 766.0)]
+    assert 2 * CO2_WOBBLE_PPM == 30
+    assert fell_faster((4.0, 722.0), falling) is False
+    assert fell_faster((4.0, 690.0), falling) is False
+    assert fell_faster((4.0, 689.0), falling) is True
+    # A dip: the CO2 did not fall to its first reading, nor to the second
+    # or third, each held against the readings from before it. The fourth
+    # in a row has only readings of the dip and one fall into it before:
+    # those four are what the room reads.
+    dip = 580.0
+    assert fell_faster((4.0, dip), falling) is True
+    assert fell_faster((5.0, dip), [(4.0, dip), *falling[:3]]) is True
+    assert fell_faster((6.0, dip), [(5.0, dip), (4.0, dip), *falling[:2]]) is True
+    assert fell_faster((7.0, dip), [(6.0, dip), (5.0, dip), (4.0, dip), falling[0]]) is False
+    # The first reading after a dip is one of the fall before it.
+    assert fell_faster((5.0, 715.0), [(4.0, dip), *falling[:3]]) is False
+    # A reading that went up before is taken as one that stayed.
+    assert fell_faster((4.0, 711.0), [(3.0, 740.0), (2.0, 730.0)]) is False
+    assert fell_faster((4.0, 709.0), [(3.0, 740.0), (2.0, 730.0)]) is True
+    # Readings of five minutes ago or longer are not asked: what happened
+    # since the report before of a sensor that reports now and then cannot
+    # be told from a window that was opened wider.
+    seldom = [(5.0, 900.0), (0.0, 1000.0)]
+    assert fell_faster((9.9, 600.0), seldom) is True
+    assert fell_faster((10.0, 600.0), seldom) is False
+    # A step without a reading is passed over, and so are two readings of
+    # one minute.
+    assert fell_faster((4.0, dip), [None, (3.0, 730.0), None, (2.0, 740.0)]) is False
+    assert fell_faster((4.0, dip), [(3.0, 730.0), (3.0, 740.0)]) is False
+    assert fell_faster((4.0, dip), []) is False
+
+    # An earlier reading that dipped is taken as what it dipped from: the
+    # lower of the highest readings within three steps on either side. A
+    # reading of a fall has nothing higher after it, and is what it is.
+    without_dip = advice_module._without_dip
+    fall = [(float(minute), 1000.0 - 10 * minute) for minute in range(12)]
+    assert [without_dip(fall, reading) for reading in fall] == [co2 for _, co2 in fall]
+    for lasts in (1, 2, 3):
+        low = [(minute, co2 - (100 if 5 <= minute < 5 + lasts else 0)) for minute, co2 in fall]
+        after = fall[5 + lasts][1]
+        assert [without_dip(low, reading) for reading in low[5 : 5 + lasts]] == [after] * lasts
+        rest = low[:5] + low[5 + lasts :]
+        assert [without_dip(low, reading) for reading in rest] == [co2 for _, co2 in rest]
+    # Of four low readings in a row the first has no higher one within
+    # three steps after it and the last has none before it: those stay
+    # low, and say that the CO2 was there.
+    low = [(minute, co2 - (100 if 5 <= minute < 9 else 0)) for minute, co2 in fall]
+    assert [co2 for _, co2 in low[5:9]] == [850.0, 840.0, 830.0, 820.0]
+    assert [without_dip(low, reading) for reading in low[5:9]] == [850.0, 910.0, 910.0, 850.0]
+    # The oldest readings the room has kept do not have three steps before
+    # them any more. What they dipped from may be gone with those: they
+    # are taken as the highest within three steps after them.
+    low = [(minute, co2 - (100 if 5 <= minute < 8 else 0)) for minute, co2 in fall]
+    for first in (5, 6, 7):
+        kept = low[first:]
+        assert [without_dip(kept, reading) for reading in kept[: 8 - first]] == [920.0] * (8 - first), first
+        assert [without_dip(kept, reading) for reading in kept[8 - first :]] == [co2 for _, co2 in kept[8 - first :]]
+    # With all three steps before it still there, the first reading of
+    # the dip has the reading it dipped from among them.
+    assert without_dip(low[2:], low[5]) == 920.0
+    assert without_dip(low[4:], low[4]) == 960.0
+
+
+def test_an_airing_that_was_done_stays_done_while_the_air_is_fine():
+    # One person behind a window that takes 20 minutes, 45 minutes into an
+    # airing of half an hour. At 700 ppm the airing is done, at 701 not.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17)
+    someone = {"people": 1.0, "present": 1.0, "volume": 40.0}
+
+    def at(co2, **more):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        progress = airing_progress(45, 30, start, now, time_constant=20, targets={"co2": 650}, **more)
+        return progress["state"], progress["remaining_minutes"]
+
+    assert at(700.0, **someone) == ("aired_enough", 0)
+    assert at(701.0, **someone)[0] == "airing"
+    # An airing that was done at an earlier step stays done while the CO2
+    # is in the range where the air is fine, which for a reading that may
+    # be 15 ppm off ends at 785. Above it the room is aired again.
+    assert AirSettings().co2_good - CO2_WOBBLE_PPM == 785
+    for co2 in (701.0, 750.0, 784.0):
+        assert at(co2, ended=True, **someone) == ("aired_enough", 0), co2
+        assert at(co2, ended=True) == ("aired_enough", 0), co2
+    for co2 in (785.0, 900.0):
+        assert at(co2, ended=True, **someone)[0] == "airing", co2
+        assert at(co2, ended=True)[0] == "airing", co2
+    # It was done on what the sensors read: nothing is held for a room
+    # whose other reading is not where it should be.
+    damp = {"co2": 650, "absolute_humidity": 7.0}
+    now = Conditions(temperature=20, humidity=54, co2=750.0, outdoor_temperature=17)
+    held = airing_progress(45, 30, start, now, time_constant=20, targets=damp, outdoor_absolute=5.0, ended=True)
+    assert absolute_humidity(20, 54) > 7.5
+    assert held["state"] == "airing"
+
+
+def test_the_bar_is_for_an_airing_that_only_waits_for_its_co2():
+    # One person behind a window that takes 40 minutes, an hour into an
+    # airing of half an hour: no minutes, and the bar. The share of the
+    # air that is replaced says how far along the airing is.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17)
+    someone = {"people": 1.0, "present": 1.0, "volume": 40.0}
+    now = Conditions(temperature=20, humidity=54, co2=co2_after_presence(1500, 1, 40, 60, 1.5), outdoor_temperature=17)
+
+    def at(targets, **more):
+        return airing_progress(60, 30, start, now, time_constant=20, targets=targets, settled=True, **more, **someone)
+
+    alone = at({"co2": 650})
+    assert (alone["state"], alone["unreachable"], alone["settles"]) == ("airing", True, True)
+    # The room is aired for its humidity as well, and that is not where it
+    # should be: the share of the air says nothing of when it will be, and
+    # the card has no bar.
+    assert absolute_humidity(20, 54) == pytest.approx(9.3, abs=0.1)
+    damp = at({"co2": 650, "absolute_humidity": 7.0}, outdoor_absolute=5.0)
+    assert (damp["state"], damp["unreachable"], damp["settles"]) == ("airing", True, False)
+    # With the humidity reached the CO2 is the one reading the airing
+    # waits for, and the bar is back.
+    dry = at({"co2": 650, "absolute_humidity": 10.0}, outdoor_absolute=5.0)
+    assert (dry["state"], dry["unreachable"], dry["settles"]) == ("airing", True, True)
 
 
 def test_a_window_that_closes_as_the_advice_planned_is_routine():

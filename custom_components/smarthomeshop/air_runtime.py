@@ -86,8 +86,8 @@ NOTIFY_TIMEOUT_SECONDS = 15
 # A phone that does not take a message is tried this often in all, on the
 # next updates while the message still applies.
 NOTIFY_TRIES = 3
-# During quiet hours a message about an open window still goes out when the
-# window was opened this recently: somebody was just at it.
+# During quiet hours a message to close an open window still goes out when
+# the window was opened this recently: somebody was just at it.
 QUIET_HOURS_WINDOW_MINUTES = 60
 # When rooms share a window and one says close, this reason wins.
 _CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "not_cooler", "humid")
@@ -119,6 +119,10 @@ _HEATING_MODES = ("heat", "auto", "heat_cool")
 HEATING_HOLD_MINUTES = 120
 # The message that belongs to each state of an airing.
 _AIRING_KIND = {"aired_enough": "enough", "close_window": "close"}
+# Which box under "Send a message for" each message goes with. "Open the
+# window wider" is about an airing that takes longer than planned, as
+# "Aired enough" is about one that is done: one box for both.
+_NOTIFY_SETTING = {"wider": "enough"}
 # After the start of an airing in `notified`: its message only guessed that
 # the room is done ("Check the window" when the temperature of a room aired to
 # cool down is unknown, "Airing time is over" when a reading is missing). The
@@ -765,6 +769,20 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 ids = entry.get("source_ids")
                 return [str(item) for item in ids] if entry.get("available") and isinstance(ids, list) else []
 
+            def reported(metric: str) -> float | None:
+                """When the latest of those sensors last reported, in minutes."""
+                used = set(sensors(metric))
+                times = []
+                for source in snapshot.get("sources") or []:
+                    if not isinstance(source, dict) or str(source.get("source_id")) not in used:
+                        continue
+                    entity_id = ((source.get("climate") or {}).get(metric) or {}).get("entity_id")
+                    reading = self.hass.states.get(entity_id) if entity_id else None
+                    when = getattr(reading, "last_reported", None) or getattr(reading, "last_updated", None)
+                    if isinstance(when, datetime):
+                        times.append(when.timestamp() / 60)
+                return max(times) if times else None
+
             presence = snapshot.get("presence") or {}
             occupied = presence.get("occupied")
             # Whether a sensor linked to the room measures CO2 or tells who
@@ -816,6 +834,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 detect=not route.missing,
                 co2_sensor=co2_sensor,
                 presence_sensor=presence_sensor,
+                # A value that is still the one of an earlier report is no
+                # new reading of an airing.
+                co2_reported=reported("co2"),
             )
             self._runtime[room_id] = state
             result.update(
@@ -1037,9 +1058,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if room_id in speakers:
                 # Another room speaks for this window, when its message says
                 # the same; otherwise this room says it itself.
-                kind = _AIRING_KIND.get(room["state"])
+                kind = _airing_kind(room)
                 if kind is None or any(
-                    _AIRING_KIND.get((data.get(voice) or {}).get("state")) == kind
+                    _airing_kind(data.get(voice) or {}) == kind
                     for voice in speakers[room_id]
                 ):
                     if kind is None:
@@ -1050,12 +1071,12 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 return sent
             # The rooms aired through this window heard it too, the same
             # message (a guess or the measured one).
-            kind = _AIRING_KIND.get(room["state"])
+            kind = _airing_kind(room)
             mark = _UNSURE if (_airing_message(room) or "").endswith(_UNSURE) else ""
             for other_id, voices in speakers.items():
                 other = data.get(other_id) or {}
                 started = (other.get("airing") or {}).get("started")
-                if room_id in voices and started and _AIRING_KIND.get(other.get("state")) == kind:
+                if room_id in voices and started and _airing_kind(other) == kind:
                     self._remember(other_id, None, kind, f"{started}{mark}")
             return True
 
@@ -1224,10 +1245,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     ) -> bool:
         """Say once per airing that it is enough or that the window should close.
 
+        And once, while it goes on, that too little fresh air comes in
+        through the window: the card says so from the moment the readings
+        show it, the phones once it has for `WIDER_MESSAGE_MINUTES`.
+
         Tried again every update while it still applies, so a message held
         back by quiet hours or an empty house still arrives once it can.
         """
-        kind = _AIRING_KIND.get(room["state"])
+        kind = _airing_kind(room)
         message = _airing_message(room)
         notified = state.setdefault("notified", {})
         if kind is None or message is None:
@@ -1240,8 +1265,16 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             if sent == message and self._missed(state, kind, message):
                 # Sent, but not every phone took it: try those again.
                 await self._notify_each(kind, room, state, settings, now, message)
+            if kind != "wider":
+                self._withdraw_wider(room, notified, settings)
             return False
         if not await self._notify_each(kind, room, state, settings, now, message):
+            if kind != "wider":
+                # The room says something else now, and the phones do not
+                # get that message (its box is off, or it waits for the
+                # end of the quiet hours): the one to open the window
+                # wider does not stay on them meanwhile.
+                self._withdraw_wider(room, notified, settings)
             return False
         self._remember(room["room_id"], state, kind, message)
         if kind == "close":
@@ -1264,6 +1297,8 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         A message to close as it was no longer cooler outside: it is clearly
         cooler again, or the window stays open for another room, so the card
         says the airing goes on. Should it say close again, so do the phones.
+
+        A message to open the window wider: see `_withdraw_wider`.
         """
         started = (room.get("airing") or {}).get("started")
         if not started:
@@ -1281,6 +1316,21 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         ):
             self._clear_notification(room["room_id"], settings)
             notified["close"] = f"{started}{_WITHDRAWN}"
+        else:
+            self._withdraw_wider(room, notified, settings)
+
+    def _withdraw_wider(
+        self, room: dict[str, Any], notified: dict[str, Any], settings: dict[str, Any]
+    ) -> None:
+        """Take "open the window wider" off the phones once the room no longer says it.
+
+        The card no longer says that too little fresh air comes in, as
+        after the window was opened wider, or the room says something else
+        that the phones got no new message for. It stays the one message
+        of its kind for this airing.
+        """
+        if notified.get("showing") == "wider":
+            self._clear_notification(room["room_id"], settings)
 
     async def _notify_each(
         self,
@@ -1386,7 +1436,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         nothing is sent now: switched off, quiet hours, or no phone to send to.
         """
         notify = settings["notify"]
-        if not notify["enabled"] or not notify.get(kind):
+        if not notify["enabled"] or not notify.get(_NOTIFY_SETTING.get(kind, kind)):
             return None
         local = dt_util.as_local(now)
         if in_quiet_hours(
@@ -1921,8 +1971,23 @@ def _airing_message(room: dict[str, Any]) -> str | None:
     return str(started)
 
 
+def _airing_kind(room: dict[str, Any]) -> str | None:
+    """Return the message that belongs to an airing as the room shows it."""
+    kind = _AIRING_KIND.get(str(room.get("state")))
+    if kind is None and room.get("state") == "airing" and (room.get("airing") or {}).get("tell_wider"):
+        # Still airing, and the card has said for a while that too little
+        # fresh air comes in through the window.
+        return "wider"
+    return kind
+
+
 def _just_opened(kind: str, room: dict[str, Any], now: datetime) -> bool:
-    """Tell whether a message is about a window that was opened just now."""
+    """Tell whether a message is about a window that was opened just now.
+
+    One that says to close it, that is. A window that may be opened wider
+    can wait for the morning: whoever sleeps beside it on the tilt is not
+    woken for that.
+    """
     if kind not in ("enough", "close"):
         return False
     try:
@@ -2546,7 +2611,8 @@ def _share_windows(
         # says is that of a room that closes by itself. Whether its own
         # air was fresh (`unfinished`) stays. After every room is looked
         # at, as a room that waits reads what the others said themselves.
-        data[room_id]["airing"] = {**data[room_id]["airing"], **_CLOSED}
+        # Nor is there anything left to tell the phones about opening it.
+        data[room_id]["airing"] = {**data[room_id]["airing"], **_CLOSED, "tell_wider": False}
 
     speakers: dict[str, list[str]] = {}
     for room_id in airing:

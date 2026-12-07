@@ -44,6 +44,11 @@ CLOSED_AIR_CHANGES_PER_HOUR = 0.5
 MAX_STEP_MINUTES = 5.0
 # How long samples are kept for noticing an airing.
 SAMPLE_MINUTES = 20.0
+# The phones hear that too little fresh air comes in through a window once
+# the card has said so for this many minutes on end. That is longer than
+# the minutes take to come back after the window is opened wider: whoever
+# read the card and did so gets no message about it.
+WIDER_MESSAGE_MINUTES = 10.0
 # An open window shorter than this is not an airing.
 MIN_AIRING_MINUTES = 2.0
 # Where an estimate starts for a room said to be aired: fresh, as far as
@@ -283,6 +288,43 @@ def end_airing(
     return state, events
 
 
+def _co2_readings(
+    samples: list[dict[str, Any]], opened: float
+) -> list[tuple[float, float]]:
+    """Return the CO2 readings since the window opened, oldest first.
+
+    Each is the minute of the airing and the CO2, `opened` being the minute
+    the window opened at. Every report of the sensor is in it once, at the
+    step that first had it: a step whose value and report are still those
+    of the step before is no new reading. The last one is the reading of
+    now, at the minute of now, also when the sensor reported it earlier:
+    it is what the room reads. Where nothing says when the sensor
+    reported, every step is a reading.
+    """
+    readings: list[tuple[float, float]] = []
+    last: dict[str, Any] | None = None
+    for sample in samples:
+        if sample["co2"] is None:
+            continue
+        reported = sample.get("co2_reported")
+        repeated = (
+            last is not None
+            and reported is not None
+            and reported == last.get("co2_reported")
+            and sample["co2"] == last["co2"]
+        )
+        last = sample
+        if sample["minute"] < opened:
+            continue
+        if not repeated or not readings:
+            # The first one since the window opened is the room as it
+            # was then, whenever the sensor reported it.
+            readings.append((sample["minute"] - opened, sample["co2"]))
+    if readings and last is samples[-1] and last["minute"] >= opened:
+        readings[-1] = (last["minute"] - opened, readings[-1][1])
+    return readings
+
+
 def step_room(
     state: dict[str, Any],
     *,
@@ -309,6 +351,7 @@ def step_room(
     day_start: datetime | None = None,
     co2_sensor: bool | None = None,
     presence_sensor: bool = True,
+    co2_reported: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Advance one room to `now`.
 
@@ -342,6 +385,12 @@ def step_room(
     measures CO2 or tells who is in it, reporting or not. A sensor that is
     quiet can come back; one that was taken out of the room cannot. For the
     CO2, None is for when nothing says which sensors the room has.
+
+    `co2_reported` is when the sensors behind the CO2 reading last
+    reported, in minutes, where Home Assistant tells. The room reads once
+    a minute and a sensor may report less often: a value that is still the
+    one of the report before shows nothing new of an airing, and is not
+    counted as another reading of it. None takes every step for one.
     """
     state = normalise_room_state(state)
     events: list[dict[str, Any]] = []
@@ -496,6 +545,7 @@ def step_room(
         {
             "minute": minute,
             "co2": co2,
+            "co2_reported": co2_reported,
             "absolute_humidity": (
                 absolute_humidity(measured_temperature, measured_humidity)
                 if measured_temperature is not None and measured_humidity is not None
@@ -913,14 +963,13 @@ def step_room(
             volume=volume,
             fresh_by=earliest,
             fresh_late=late,
-            # The CO2 readings of this airing that the room still has.
-            readings=[
-                (sample["minute"] - opened, sample["co2"])
-                for sample in samples
-                if late and sample["co2"] is not None and sample["minute"] >= opened
-            ],
+            # The CO2 readings of this airing that the room still has,
+            # each report of the sensor once.
+            readings=_co2_readings(samples, opened),
             since=since,
             settled=late and counted.get("settles") is True,
+            # It said so before, on what the sensors read.
+            ended=bool(session.get("enough_sent")),
         )
         if progress["fresh_by"] is not None or progress["fresh_late"]:
             ends = [
@@ -951,6 +1000,12 @@ def step_room(
             # Somebody came in or left: what was counted before is about
             # another room than this one is now.
             session.pop("fresh_by", None)
+        # Since when the card says, without a break, that too little fresh
+        # air comes in through the window.
+        if progress["open_wider"]:
+            session.setdefault("wider_since", round(elapsed, 2))
+        else:
+            session.pop("wider_since", None)
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
         session["close_reason"] = close_reason
@@ -1020,6 +1075,10 @@ def step_room(
             "closes_first": progress["closes_first"],
             # Too little fresh air comes in, whatever the minutes are.
             "open_wider": progress["open_wider"],
+            # The card has said so for `WIDER_MESSAGE_MINUTES` on end: the
+            # phones may hear it too, once for this airing.
+            "tell_wider": progress["open_wider"]
+            and elapsed - session["wider_since"] >= WIDER_MESSAGE_MINUTES,
             # No minutes, and the airing ends once nearly all of the air
             # is replaced: the share replaced tells how far along it is.
             "settles": progress["settles"],

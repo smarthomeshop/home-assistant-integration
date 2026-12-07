@@ -1530,9 +1530,12 @@ export const airPickerOpen = (path: readonly unknown[]): boolean => {
 
 /**
  * The line under the progress bar of an airing. `settles` is for a card
- * without minutes whose airing ends once nearly all of the air is
- * replaced: the line then says where the bar ends, as nothing else on
- * the card does.
+ * without minutes whose airing is expected to end once nearly all of the
+ * air is replaced: the line then says where the bar ends if the window
+ * and who is in the room stay as they are, as nothing else on the card
+ * does. It is what the readings predict, and says so: more people or a
+ * window that is closed part of the way leave the air less fresh, and
+ * the airing goes on. It names the state the card shows at that end.
  */
 export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null, changed = false, settles = false): AirPhrase => {
   // A sensor went quiet: the share is worked out from the time instead,
@@ -1548,7 +1551,7 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
   }
   if (percent >= 95) return ['Nearly all of the air is replaced.'];
   return settles
-    ? ['About {percent}% of the air is replaced. The airing is done at about 95%.', { percent }]
+    ? ['About {percent}% of the air is replaced. If nothing changes, expect "Aired enough" at about 95%.', { percent }]
     : ['About {percent}% of the air is replaced.', { percent }];
 };
 

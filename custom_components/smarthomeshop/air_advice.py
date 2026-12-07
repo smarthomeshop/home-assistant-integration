@@ -110,14 +110,21 @@ CO2_WOBBLE_PPM = 15.0
 # window is then measured from the latest reading that is this many minutes
 # old, and the minutes come back when that shows a window that gets there.
 RECENT_MINUTES = 5.0
-# They only come back when the readings up to this many minutes ago showed
-# the same end, to within `GROWING_MINUTES`: while the end still moves that
-# fast, part of what is looked back at is the window as it was.
+# They only come back when the reading before the latest one showed the
+# same end, to within `GROWING_MINUTES`: while the end still moves that
+# fast, part of what is looked back at is the window as it was. The
+# reading before another is the latest one that is this many minutes
+# older.
 RECENT_STEP_MINUTES = 1.0
-# And when they did at each of this many steps back. A draught makes the
-# CO2 at a sensor dip for two or three minutes at a time, as the logged
-# readings of a sensor in a home show: a dip is no window opened wider,
-# and what a card without minutes says does not change on one.
+# The room steps once a minute, a few seconds early or late: a reading
+# that is this much less than a step older is a step older.
+STEP_SLACK_MINUTES = 0.1
+# And when each of this many readings before did, every one a step before
+# the next. A draught makes the CO2 at a sensor dip for two or three
+# minutes at a time, as the logged readings of a sensor in a home show: a
+# dip is no window opened wider, and what a card says does not change on
+# one. Only readings that the sensor reported count, each of them once: a
+# value that is still the one of an earlier step shows nothing new.
 RECENT_STEPS = 3
 # The further off an end is, the more a reading that is a little off moves
 # it: half an hour ahead, 10 ppm makes several minutes. The same end is
@@ -784,6 +791,7 @@ def airing_progress(
     readings: Sequence[tuple[float, float]] = (),
     since: tuple[float, float] | None = None,
     settled: bool = False,
+    ended: bool = False,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -850,37 +858,63 @@ def airing_progress(
     that comes back is that of a reading `CO2_WOBBLE_PPM` higher, minutes
     are only given while that reading has some, and the end has moved away
     when it is past the earliest one for a reading that much lower as well.
+    `readings` are the CO2 readings the room still has of this airing,
+    oldest first, each the minute of the airing and the CO2: every report
+    of the sensor once, of which the one of now may be the last. In a
+    draught the CO2 at a sensor dips for a few minutes, and what is said
+    of an airing does not change on a dip. The minute that comes back is
+    therefore the latest of those of this reading and of each of the
+    `RECENT_STEPS` readings before it, every one `RECENT_STEP_MINUTES`
+    before the next: the end that is kept is not brought forward by a
+    reading that dips, and the minutes are still there after it.
     `fresh_late` says that the last step gave no minutes, and comes back as
     it is after this step. The readings since the window opened then say
     little of the window as it is now, which may have been opened wider:
-    it is measured from the last minutes instead. `readings` are those the
-    room still has of this airing, oldest first, each the minute of the
-    airing and the CO2. The minutes come back when the readings of the
-    last `RECENT_MINUTES` show a window that gets there, also when the
-    earlier one read `CO2_WOBBLE_PPM` high and the one of now that much
-    low, and showed the same end at each of the `RECENT_STEPS` steps of
-    `RECENT_STEP_MINUTES` before, to within `GROWING_MINUTES` or within
-    `RECENT_END_SHARE` of the minutes still to go when that is more: in a
-    draught the CO2 at a sensor dips for a few minutes, which is no window
-    opened wider. The reading they came back with is `fresh_since`:
+    it is measured from the last minutes instead. The minutes come back
+    when the readings of the last `RECENT_MINUTES` show a window that gets
+    there, also when the earlier one read `CO2_WOBBLE_PPM` high and the
+    one of now that much low, and showed the same end at each of the
+    `RECENT_STEPS` readings before, to within `GROWING_MINUTES` or within
+    `RECENT_END_SHARE` of the minutes still to go when that is more: a dip
+    is no window opened wider. The reading they came back with is
+    `fresh_since`:
     the caller hands it back as `since` for as long as there are minutes,
     and the window is measured from there. The end of that step is the
     first of the window as it is now, for the caller to keep in place of
     the earliest one before.
 
-    `settles` says of an airing without minutes that it is done once
-    nearly all of the air is replaced: the window as the airing shows it
-    has the CO2 in the range where the air is fine by then, also for a
-    reading `CO2_WOBBLE_PPM` higher, and the share that is replaced tells
-    how far along it is. Not for a window that gets the CO2 into that
-    range later or not at all. The `readings` of `RECENT_MINUTES` before
+    `settles` says of an airing without minutes that it is expected to be
+    done once nearly all of the air is replaced: the window as the airing
+    shows it has the CO2 in the range where the air is fine by then, also
+    for a reading `CO2_WOBBLE_PPM` higher, and the share that is replaced
+    tells how far along it is. It is what the readings so far predict for
+    the window and the people as they are, not an end: more people than
+    the one the count is for, or a window that is closed part of the way,
+    leave the CO2 higher, and `settles` goes off once the readings show
+    that. The airing is done when its reading says so. Not for a window
+    that gets the CO2 into that range later or not at all, and not while
+    another reading of the room is still to be reached, which the share
+    of the air says nothing of. The `readings` of `RECENT_MINUTES` before
     and longer have to go along with it: where they show a slower window
     than the whole airing does, as after it was closed most of the way,
-    `settles` is off. It is first said when the reading of each of the
-    `RECENT_STEPS` steps before showed all of that as well, as it was
-    then: a dip does not bring it. `settled` is what the last step said,
-    and holds it while a reading `CO2_WOBBLE_PPM` lower still shows such
-    a window.
+    `settles` is off. One of them that dipped is taken as what it dipped
+    from. It is first said when each of the `RECENT_STEPS` readings before
+    showed all of that as well, as it was then: a dip does not bring it.
+    `settled` is what the last step said, and holds it while a reading
+    `CO2_WOBBLE_PPM` lower still shows such a window.
+
+    No airing ends on a reading the CO2 did not fall to. One that lies
+    further under a reading of the last `RECENT_MINUTES` than the fall up
+    to that one would have brought it is a dip in a draught, or a window
+    that was opened wider a moment ago: the airing goes on, and is done
+    at the fourth such reading in a row, or at the first reading after
+    them that says so. A card with minutes goes on with those of the
+    readings before it meanwhile, and what is kept of their end stays as
+    it is. `ended` says that this airing was done at an earlier step, on
+    what the sensors read. It stays done while the CO2 is in the range
+    where the air is fine: a dip, or a reading that comes back up a
+    little, does not take the card back to its minutes. Above that range
+    the room is aired again.
 
     In the heating season an airing past its time is closed once it has
     been open twice as long as planned, fresh or not. Minutes still to go
@@ -988,7 +1022,6 @@ def airing_progress(
         # Also when the sensor missed the start: its reading now still says
         # whether the air is fresh, only the share replaced is then guessed.
         done_at = co2_target + 50
-        reached = now.co2 <= done_at
         to_go = None
         # In the range where the air is fine, also for a reading that lies
         # as far above what the air holds as a reading can.
@@ -1044,7 +1077,7 @@ def airing_progress(
             # may be open wider than the plan took it for, or less wide.
             shown = (
                 measured_time_constant(
-                    start.co2, co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
+                    start.co2, co2, OUTDOOR_CO2_PPM, minute, breathed
                 )
                 if start.co2 is not None
                 else None
@@ -1060,7 +1093,7 @@ def airing_progress(
                 and shown is None
                 and start.co2 is not None
                 and replaced_with_source(
-                    start.co2, co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
+                    start.co2, co2, OUTDOOR_CO2_PPM, minute, breathed
                 )
                 >= NEARLY_ALL_REPLACED
             ):
@@ -1080,14 +1113,29 @@ def airing_progress(
                 under, above = _minutes_with_source(co2, fine, breathing, shown)
                 if not above:
                     replaced_in = (
-                        minutes_to_replace(NEARLY_ALL_REPLACED, shown) - elapsed_minutes
+                        minutes_to_replace(NEARLY_ALL_REPLACED, shown) - minute
                     )
                     settled = max(0.0, replaced_in, under or 0.0)
                     minutes = settled if minutes is None else min(minutes, settled)
             return minutes, stuck
 
+        # The readings of the steps before the latest one, newest first:
+        # what the card says only changes on what these showed as well.
+        before = _readings_before(readings, elapsed_minutes, RECENT_STEPS + 1)
+        lately = before[:RECENT_STEPS]
+        # The CO2 did not fall to this reading: it lies further under one
+        # of those before than the room got there. A dip in a draught, or
+        # a window that was opened wider a moment ago. No airing ends on
+        # it: one that is done still is at the readings after it.
+        dipped = _fell_faster((elapsed_minutes, now.co2), before)
+        # An airing that was done at an earlier step stays done while the
+        # CO2 is in the range where the air is fine: a reading that comes
+        # back up a little does not take the card back to its minutes,
+        # and neither does a dip.
+        reached = (now.co2 <= done_at and not dipped) or (ended and now.co2 < fine)
         if (
             not reached
+            and not dipped
             and breathing
             and time_done
             and replaced_from == "co2"
@@ -1118,9 +1166,27 @@ def airing_progress(
                 to_go, stuck = None, True
             else:
                 to_go, stuck = counted(now.co2, measured_from)
+            # The CO2 did not fall to this reading, and the card had
+            # minutes that an end is kept of: it goes on with those of the
+            # readings before, to the latest of their ends. A dip would
+            # show fewer for as long as it lasts, or none where it reads
+            # as low as outdoor air.
+            holds = dipped and fresh_by is not None and not fresh_late
+            held = [
+                reading[0] + minutes
+                for reading in (lately if holds else ())
+                if reading is not None
+                for minutes in (counted(reading[1], measured_from, 0.0, reading[0])[0],)
+                if minutes is not None
+            ]
+            if held:
+                to_go, stuck = max(0.0, max(held) - elapsed_minutes), False
             # Without minutes of any kind the window does not get it down.
             unreachable = stuck and to_go is None
-            if breathing and time_done and to_go is not None:
+            if held:
+                # Nothing is counted from a dip: the end that is kept stays.
+                counted_to = fresh_by
+            elif breathing and time_done and to_go is not None:
                 # The end to keep the earliest of is that of a reading at
                 # the upper end of what the sensor may have read of this
                 # air: the airing is over by then, wobble or not.
@@ -1142,20 +1208,24 @@ def airing_progress(
                     # little off moves it by, which is more for an end
                     # that is further off.
                     earlier = [
-                        _end_before(
-                            readings,
-                            elapsed_minutes,
-                            counted,
-                            allowed,
-                            RECENT_STEP_MINUTES * (step + 1),
-                        )
-                        for step in range(RECENT_STEPS)
+                        _end_at(readings, reading, counted, allowed)
+                        for reading in lately
                     ]
-                    late = slow or any(
-                        before is None
-                        or abs(end - before)
+                    # And when the CO2 still falls that way: the readings
+                    # since the earliest of those show a window that gets
+                    # there by themselves, as they were read. A window
+                    # that was open wide for two minutes leaves the same
+                    # fall in each of the five minutes looked back at,
+                    # and none in the minutes since.
+                    still = (
+                        lately[-1] is not None
+                        and counted(now.co2, lately[-1])[0] is not None
+                    )
+                    late = slow or not still or any(
+                        then is None
+                        or abs(end - then)
                         > max(GROWING_MINUTES, RECENT_END_SHARE * higher)
-                        for before in earlier
+                        for then in earlier
                     )
                     if not late:
                         counted_to = end
@@ -1164,7 +1234,28 @@ def airing_progress(
                     # left to run out.
                     late = to_go > GROWING_MINUTES
                 else:
-                    counted_to = end
+                    # The end of this step is the latest of those of this
+                    # reading and of each reading before it, counted the
+                    # same way: a reading that dips for a few minutes then
+                    # does not bring forward the end that is kept the
+                    # earliest of, and the minutes stay once it is over.
+                    # Where a reading before is gone, as after a restart
+                    # of Home Assistant, or has no end to count, the end
+                    # that is kept stands in for it.
+                    ends = [end]
+                    for reading in lately if readings else ():
+                        then = (
+                            None
+                            if reading is None
+                            else counted(
+                                reading[1] + CO2_WOBBLE_PPM, measured_from, allowed, reading[0]
+                            )[0]
+                        )
+                        if then is not None:
+                            ends.append(reading[0] + then)
+                        elif fresh_by is not None:
+                            ends.append(fresh_by)
+                    counted_to = max(ends)
                     # It has only moved away when it also has for a reading
                     # at the lower end, should that one be over sooner.
                     lower = counted(now.co2 - CO2_WOBBLE_PPM, measured_from)[0]
@@ -1193,11 +1284,13 @@ def airing_progress(
                     # way. The readings of `RECENT_MINUTES` before it and
                     # longer have to go along with it, each taken to its
                     # good side: the earlier one as high and the later one
-                    # as low as the sensor may have read.
+                    # as low as the sensor may have read. An earlier one
+                    # that dipped is taken as what it dipped from: a dip
+                    # is no window that was open wider for a while.
                     return all(
                         _falls_as_under(
                             fine,
-                            reading[1] + CO2_WOBBLE_PPM,
+                            _without_dip(readings, reading) + CO2_WOBBLE_PPM,
                             co2 - CO2_WOBBLE_PPM,
                             minute - reading[0],
                             breathing,
@@ -1209,10 +1302,6 @@ def airing_progress(
                 # It is first said when the readings of the minutes before
                 # showed it as well, each as it was then: a dip of a few
                 # minutes shows a faster window than there is.
-                lately = [
-                    _reading_before(readings, elapsed_minutes, RECENT_STEP_MINUTES * (step + 1))
-                    for step in range(RECENT_STEPS)
-                ]
                 settles = all(
                     reading is not None
                     and _settles_under(
@@ -1435,7 +1524,10 @@ def airing_progress(
         # No minutes, and the window leaves the CO2 in the range where the
         # air is fine: the share of the air that is replaced tells how far
         # along the airing is, and ends it.
-        "settles": settles and not close_reason and not closes_first,
+        "settles": settles
+        and not close_reason
+        and not closes_first
+        and sum(1 for reached, _ in checks if not reached) == 1,
         # The minutes are those until the window closes to keep the warmth
         # in, which comes before the air is fresh.
         "closes_first": closes_first,
@@ -1526,33 +1618,99 @@ def _falls_as_under(
     return co2 < level + (earlier - level) * math.exp(-minutes / slowest)
 
 
-def _reading_before(
-    readings: Sequence[tuple[float, float]], elapsed_minutes: float, ago: float
-) -> tuple[float, float] | None:
-    """Return the latest reading that is `ago` minutes old or older, if there is one."""
-    then = [reading for reading in readings if elapsed_minutes - reading[0] >= ago]
-    return then[-1] if then else None
+def _readings_before(
+    readings: Sequence[tuple[float, float]], elapsed_minutes: float, steps: int
+) -> list[tuple[float, float] | None]:
+    """Return the reading of each of the `steps` steps before the one of now, newest first.
+
+    Each is the latest reading that is `RECENT_STEP_MINUTES` older than
+    the one after it, to within `STEP_SLACK_MINUTES`, the first of them
+    than the reading of now: readings that are closer together than a step
+    are not taken for two. None where the room has no such reading.
+    """
+    after: float | None = elapsed_minutes
+    found: list[tuple[float, float] | None] = []
+    for _ in range(steps):
+        older = [
+            reading
+            for reading in readings
+            if after is not None
+            and after - reading[0] >= RECENT_STEP_MINUTES - STEP_SLACK_MINUTES
+        ]
+        found.append(older[-1] if older else None)
+        after = older[-1][0] if older else None
+    return found
 
 
-def _end_before(
+def _fell_faster(
+    now: tuple[float, float], before: Sequence[tuple[float, float] | None]
+) -> bool:
+    """Tell whether the CO2 got to the reading of `now` faster than it fell before.
+
+    `before` are the readings of the steps before it, newest first. Behind
+    a window that stays as it is, the CO2 of a room falls slower with every
+    minute. A reading that lies further under one of those before than the
+    fall up to that one would have brought it, with what two readings may
+    be off by between them, is no reading of that fall. Four readings in a
+    row are: by then each of those before is one of them. A dip lasts a
+    few minutes, so only the readings of the last `RECENT_MINUTES` are
+    asked: what happened since an older one, as of a sensor that reports
+    now and then, cannot be told from a window that was opened wider.
+    """
+    minute, co2 = now
+    for reading, earlier in zip(before, before[1:]):
+        if (
+            reading is None
+            or earlier is None
+            or reading[0] <= earlier[0]
+            or minute - reading[0] >= RECENT_MINUTES
+        ):
+            continue
+        fall = max(0.0, (earlier[1] - reading[1]) / (reading[0] - earlier[0]))
+        if reading[1] - co2 > fall * (minute - reading[0]) + 2 * CO2_WOBBLE_PPM:
+            return True
+    return False
+
+
+def _without_dip(
+    readings: Sequence[tuple[float, float]], reading: tuple[float, float]
+) -> float:
+    """Return the CO2 of one of the `readings`, or what it dipped from.
+
+    A reading that lies under one of the `RECENT_STEPS` steps before it
+    and under one of the steps after it dipped, as in a draught at the
+    sensor: it is taken as the lower of the highest on either side. Four
+    low readings in a row are no dip, and a fall has nothing higher after
+    it: those stay what they are. The oldest readings the room has kept
+    do not have all of the steps before them any more: what they dipped
+    from may be gone, and they are taken as the highest after them.
+    """
+    steps = RECENT_STEPS * RECENT_STEP_MINUTES
+    span = steps + STEP_SLACK_MINUTES
+    after = max(other[1] for other in readings if 0 <= other[0] - reading[0] <= span)
+    if reading[0] - readings[0][0] < steps - STEP_SLACK_MINUTES:
+        return after
+    before = max(other[1] for other in readings if 0 <= reading[0] - other[0] <= span)
+    return min(before, after)
+
+
+def _end_at(
     readings: Sequence[tuple[float, float]],
-    elapsed_minutes: float,
+    reading: tuple[float, float] | None,
     counted: Any,
     allowed: float,
-    ago: float,
 ) -> float | None:
-    """Return the minute the CO2 was counted to be done by a little earlier.
+    """Return the minute the CO2 was counted to be done by at an earlier reading.
 
-    As `ago` minutes ago, from the readings there were then: the latest of
-    them, taken to read as high as a reading may, and the window measured
-    from the one `RECENT_MINUTES` before it. None when the room has no such
-    readings, or when they showed no end.
+    From the readings there were then: the reading itself, taken to read as
+    high as a reading may, and the window measured from the one
+    `RECENT_MINUTES` before it. None when the room has no such readings,
+    or when they showed no end.
     """
-    latest = _reading_before(readings, elapsed_minutes, ago)
-    if latest is None:
+    if reading is None:
         return None
-    minute, co2 = latest
-    aged = [reading for reading in readings if minute - reading[0] >= RECENT_MINUTES]
+    minute, co2 = reading
+    aged = [other for other in readings if minute - other[0] >= RECENT_MINUTES]
     if not aged:
         return None
     left = counted(co2 + CO2_WOBBLE_PPM, aged[-1], allowed, minute)[0]

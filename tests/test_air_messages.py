@@ -491,6 +491,116 @@ def test_an_airing_the_heating_season_ends_before_the_air_is_fresh_says_so():
     assert text.startswith("The air is not fresh yet, but close the window now")
 
 
+def test_a_window_that_lets_too_little_air_in_is_said_with_what_to_do_about_it():
+    # Still airing with somebody in, and the card has said for a while
+    # that too little fresh air comes in through the window. The phones
+    # hear what the card says: open it wider if that can be done, and go
+    # on airing if not.
+    airing = {
+        "elapsed_minutes": 40.0, "planned_minutes": 30, "remaining_minutes": None,
+        "unreachable": True, "open_wider": True, "tell_wider": True,
+    }
+    room = _room(state="airing", airing=airing)
+    assert build_message("wider", room, "en") == (
+        "Bedroom: open the window wider",
+        "With somebody in the room, too little fresh air comes in this way. Open the window wider if you can."
+        " If not, just keep airing.",
+    )
+    assert {language: build_message("wider", room, language) for language in ("nl", "de", "fr", "es")} == {
+        "nl": (
+            "Bedroom: zet het raam verder open",
+            "Met iemand in de kamer komt er zo te weinig frisse lucht binnen. Zet het raam verder open als dat kan."
+            " Lukt dat niet, blijf dan gewoon luchten.",
+        ),
+        "de": (
+            "Bedroom: das Fenster weiter öffnen",
+            "Solange jemand im Raum ist, kommt so zu wenig frische Luft herein. Öffnen Sie das Fenster weiter,"
+            " wenn das geht. Wenn nicht, lüften Sie einfach weiter.",
+        ),
+        "fr": (
+            "Bedroom : ouvrez davantage la fenêtre",
+            "Avec quelqu'un dans la pièce, trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre"
+            " si vous le pouvez. Sinon, continuez simplement d'aérer.",
+        ),
+        "es": (
+            "Bedroom: abre más la ventana",
+            "Con alguien en la habitación, así entra demasiado poco aire fresco. Abre más la ventana si puedes."
+            " Si no, sigue ventilando.",
+        ),
+    }
+    # In the heating season the window closes for the warmth before the
+    # air is fresh, and the card counts down to that. The message says
+    # when, so nobody is told to go on airing for longer than that.
+    closing = {**airing, "unreachable": False, "closes_first": True, "remaining_minutes": 16}
+    warm = _room(state="airing", airing=closing)
+    assert build_message("wider", warm, "en") == (
+        "Bedroom: open the window wider",
+        "The air is not fresh yet: too little fresh air comes in this way. Open the window wider if you can."
+        " In about 16 minutes it is time to close, to keep the warmth in.",
+    )
+    assert {language: build_message("wider", warm, language)[1] for language in ("nl", "de", "fr", "es")} == {
+        "nl": "De lucht is nog niet fris: er komt zo te weinig frisse lucht binnen. Zet het raam verder open als dat kan."
+        " Over ongeveer 16 minuten is het tijd om dicht te doen, om de warmte binnen te houden.",
+        "de": "Die Luft ist noch nicht frisch: So kommt zu wenig frische Luft herein. Öffnen Sie das Fenster weiter,"
+        " wenn das geht. In etwa 16 Minuten ist es Zeit zu schließen, damit die Wärme drin bleibt.",
+        "fr": "L'air n'est pas encore frais : trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre"
+        " si vous le pouvez. Dans environ 16 minutes, il sera temps de fermer pour garder la chaleur.",
+        "es": "El aire aún no está fresco: así entra demasiado poco aire fresco. Abre más la ventana si puedes."
+        " En aproximadamente 16 minutos será hora de cerrar para conservar el calor.",
+    }
+    # One minute is written as one.
+    last = _room(state="airing", airing={**closing, "remaining_minutes": 1})
+    assert [build_message("wider", last, language)[1].split(". ")[-1] for language in LANGUAGES] == [
+        {
+            "en": "In about 1 minute it is time to close, to keep the warmth in.",
+            "nl": "Over ongeveer 1 minuut is het tijd om dicht te doen, om de warmte binnen te houden.",
+            "de": "In etwa 1 Minute ist es Zeit zu schließen, damit die Wärme drin bleibt.",
+            "fr": "Dans environ 1 minute, il sera temps de fermer pour garder la chaleur.",
+            "es": "En aproximadamente 1 minuto será hora de cerrar para conservar el calor.",
+        }[language]
+        for language in LANGUAGES
+    ]
+    # Minutes that are not those until the window closes are not in it.
+    assert build_message("wider", _room(state="airing", airing={**airing, "remaining_minutes": 16}), "en") == (
+        build_message("wider", room, "en")
+    )
+    # Nor is a countdown that has no minutes left to say.
+    for left in (0, None):
+        over = _room(state="airing", airing={**closing, "remaining_minutes": left})
+        assert build_message("wider", over, "en") == build_message("wider", room, "en"), left
+    # A room that is aired through another one says where the window is,
+    # and one with several windows names them all.
+    through = _room(state="airing", airing=airing, via_names=["Hall"])
+    assert build_message("wider", through, "en") == (
+        "Bedroom: open the window in Hall wider",
+        "With somebody in the room, too little fresh air comes in this way. Open the window in Hall wider if you can."
+        " If not, just keep airing.",
+    )
+    assert [build_message("wider", through, language)[0] for language in ("nl", "de", "fr", "es")] == [
+        "Bedroom: zet het raam in Hall verder open",
+        "Bedroom: das Fenster in Hall weiter öffnen",
+        "Bedroom : ouvrez davantage la fenêtre dans Hall",
+        "Bedroom: abre más la ventana en Hall",
+    ]
+    several = _room(state="airing", airing=airing, route_windows=2)
+    assert [build_message("wider", several, language)[0] for language in LANGUAGES] == [
+        {
+            "en": "Bedroom: open the windows wider",
+            "nl": "Bedroom: zet de ramen verder open",
+            "de": "Bedroom: die Fenster weiter öffnen",
+            "fr": "Bedroom : ouvrez davantage les fenêtres",
+            "es": "Bedroom: abre más las ventanas",
+        }[language]
+        for language in LANGUAGES
+    ]
+    assert "Open the windows wider if you can." in build_message("wider", several, "en")[1]
+    # An airing that no window contact saw says how it was noticed, as
+    # its other messages do.
+    noticed = _room(state="airing", airing={**airing, "source": "detected"})
+    plain, text = build_message("wider", room, "en")[1], build_message("wider", noticed, "en")[1]
+    assert text == f"{plain} {messages._TEXT['en']['detected']}"
+
+
 def test_a_fresh_room_says_which_room_at_its_window_is_not_fresh_yet():
     # Bathroom is aired through the window of Bedroom. The air of the
     # bedroom is fresh; that of the bathroom is not when the heating season

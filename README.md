@@ -278,7 +278,12 @@ The details:
   the outdoor temperature decides.
 - **Done when the air is fresh.** With a CO2 or humidity sensor the room says
   it is aired enough once the measurements show it, not just when the time is
-  up.
+  up. For the CO2 that is at 700 ppm with the standard limits. Once the room
+  has said so on what its sensors read, it goes on saying so while the CO2
+  stays in the range the room counts as fine (under 785 ppm with those
+  limits). A window that stays open with somebody in the room then does not
+  make the card go back and forth between **Airing** and **Aired enough**.
+  Above that range the room is aired again.
   - **Still stale.** The room asks you to keep the window open a little
     longer, within the limits under **How long an airing lasts**, and says
     about how many more minutes when the readings tell. They count to the
@@ -323,12 +328,17 @@ The details:
       card when the readings show that the airing ends once the window has
       replaced nearly all of the air (95%, see the next point), and have
       shown that at four readings in a row, a minute apart. The bar then
-      shows how far along the airing is, and the line under it says that
-      the airing is done at about 95%. It is left out when the
-      readings do not show that: the window leaves the CO2 above the range
-      the room counts as fine, or only just in it, so that the airing goes
-      on after the bar is nearly full. A bar that fills up would promise
-      an end that does not come then. It is also taken away again when the
+      shows how far along the airing is, and the line under it says what
+      to expect if nothing changes: **Aired enough** at about 95%. That is
+      for the window and the people in the room as they are. It is no
+      promise: a window that is closed further, or more people in the
+      room, change it. The bar is left out when the readings do not show
+      that: the window leaves the CO2 above the range the room counts as
+      fine, or only just in it, so that the airing goes on after the bar
+      is nearly full. A bar that fills up would promise an end that does
+      not come then. It is also left out while the airing waits for
+      something besides the CO2, such as the humidity: the airing then
+      goes on after the bar is full. And it is taken away again when the
       readings of the last minutes show a slower window than the airing as
       a whole does, as after the window was closed most of the way. That
       takes about ten minutes to tell.
@@ -337,24 +347,55 @@ The details:
       and the CO2 is clearly in the range the room counts as fine (under
       785 ppm with the standard limits), the window has done what it can
       with who is in the room. The room then says it is aired enough, with
-      the CO2 it came down to. A window that leaves the CO2 higher than
-      that keeps asking to be opened wider.
+      the CO2 it came down to, and goes on saying so while the CO2 stays
+      under that level (see **Done when the air is fresh**). A window that
+      leaves the CO2 higher than that keeps asking to be opened wider.
     - **You open it wider.** The CO2 then comes down faster. A card without
       minutes measures the window over the last five minutes, not over the
       whole airing, so the minutes it gives are those of the window as it
       is now. They come back about seven minutes after you opened it wider:
       once those five minutes show a window that gets the CO2 down to where
-      the airing is done, and have shown the same end at four readings in
-      a row, a minute apart. A window that only just gets there gets no
-      minutes back, as a reading can be 15 ppm off; its airing ends as in
+      the airing is done, have shown the same end at four readings in a
+      row, a minute apart, and the CO2 still falls that way. A window that
+      was opened wider for a few minutes and then put back brings no
+      minutes back. A window that only just gets there gets no minutes
+      back either, as a reading can be 15 ppm off; its airing ends as in
       the point above. After a restart of Home Assistant it takes about
       eight minutes of new readings.
+    - **What counts as a reading.** The room looks at its sensors once a
+      minute, and a sensor may report less often than that. A value the
+      sensor has not reported again is no new reading: each report counts
+      once. With a sensor that reports every two minutes, the minutes
+      therefore come back about eleven minutes after you opened the window
+      wider instead of seven. With one that reports every five minutes or
+      less often they do not come back: the airing ends when a report
+      shows the CO2 at the level at which it is done.
     - **A draught at the sensor.** Close to an open window the CO2 at the
       sensor can drop by a hundred ppm or more for two or three minutes
       and then come back. For as long as it lasts, that looks like a
-      window that was opened wider. It is why the minutes and the bar wait
-      for four readings in a row: through a dip the card goes on saying
-      what it said.
+      window that was opened wider. The room therefore does not go by a
+      reading that lies further under the ones before it than the CO2 was
+      falling, by more than the 30 ppm that two readings can differ.
+      Through such a dip the card goes on as it was: a card with minutes
+      counts on with the minutes of the readings before the dip, a card
+      without minutes gets none, the bar stays or stays away, and no
+      airing ends on it. The fourth such reading in a row is taken as
+      where the room is, as that is what a window that was really opened
+      wider looks like. So when you open a window wider, a card with
+      minutes goes on with the old ones for three readings and counts
+      from the new ones at the fourth.
+    - **What a dip can still do.** A dip of less than those 30 ppm counts
+      as a reading like any other: close to the end of an airing it can
+      end it a few minutes early. Telling a dip from a fall also takes a
+      sensor that reports every minute or two. With one that reports
+      every five minutes or less often, the CO2 of a room falls so far
+      between two reports that a dip cannot be told from it, and one low
+      report can end an airing a few minutes early. The same goes for the
+      first two readings after a restart of Home Assistant, as the
+      readings of the last minutes are not kept through one: the card
+      counts from a dip there while it lasts. An airing that ends on such
+      a reading stays ended: the room goes on saying it is aired enough
+      (see **Done when the air is fresh**).
   - **More than one person in the room.** A presence sensor tells whether
     somebody is in the room, not how many, so the minutes are those of one
     person. With more people in, the end of the airing keeps moving away.
@@ -806,6 +847,17 @@ panel at the card of that room. The messages:
   last two are taken off the phones when it is clearly cooler outside again
   and the airing goes on, and sent again should the room say to close once
   more.
+- **Open the window wider**, when the card has said for ten minutes on end
+  that too little fresh air comes in through the window with somebody in the
+  room (see **Too little fresh air**). It asks you to open the window wider
+  if you can, or else to just keep airing, and while you heat it says in how
+  many minutes it is time to close. It comes once per airing: ten minutes is
+  longer than the minutes take to come back, so whoever read the card and
+  opened the window wider gets no message about it. It is taken off the
+  phones as soon as the card no longer asks for it, also when what the card
+  says next is a message you switched off or one that waits for the end of
+  the quiet hours. When the room is aired through the window of another
+  room, the message names that window.
 
 Who gets them, and when:
 
@@ -814,9 +866,9 @@ Who gets them, and when:
   home" needs a phone linked to a person in Home Assistant (Settings, People);
   until one is, every phone gets the messages, and the settings say so.
 - **Which messages.** Under **Send a message for**, **Aired enough** also
-  covers the **Cool enough**, **Airing time is over** and **Check the window**
-  messages, and **Close the window** also covers **Time to close the window**;
-  the settings say so too. A room does not ask again within the time you set,
+  covers the **Cool enough**, **Airing time is over**, **Check the window**
+  and **Open the window wider** messages, and **Close the window** also
+  covers **Time to close the window**; the settings say so too. A room does not ask again within the time you set,
   unless another room starts to need the same window: the message is then
   updated at once to name it. A room without a way to air it gets no message
   to open a window.
@@ -824,7 +876,9 @@ Who gets them, and when:
   messages at any hour): an **Aired enough**, **Time to close the window** or
   **Close the window** message that falls in them is sent when they end, if it
   still applies. It comes right away only when the window was opened less than
-  an hour ago, so a window you just opened is not forgotten.
+  an hour ago, so a window you just opened is not forgotten. **Open the window
+  wider** always waits for the end of the quiet hours: whoever sleeps beside a
+  window on the tilt is not woken for that.
 - **A phone that missed a message.** A message counts as sent to a phone once
   Home Assistant has handed it to that phone's notify service; whether the
   phone shows it is up to the phone and the app. A phone whose service did not
@@ -1013,11 +1067,13 @@ still takes. What it says past the planned time:
   you to open the window wider on.
 - `settles`: on with `unreachable` when the readings show a window that
   has the CO2 in the range the room counts as fine by the time `replaced`
-  reaches 95%, and have at four readings in a row. The airing ends there,
-  and the card shows the bar of replaced air under its sentence. It is
-  off for a window that gets the CO2 into that range later than that or
-  not at all, and it goes off when the readings of the last minutes no
-  longer show such a window.
+  reaches 95%, and have at four readings in a row, while the CO2 is all
+  the airing still waits for. It says what to expect with the window and
+  the people in the room as they are, and is no promise: the airing then
+  ends there, and the card shows the bar of replaced air under its
+  sentence. It is off for a window that gets the CO2 into that range
+  later than that or not at all, and it goes off when the readings of the
+  last minutes no longer show such a window.
 - `unfinished_for`: the other rooms at the same window whose air is not
   fresh when the heating season ends the airing, while the air of this
   room itself is. A room whose own air is not fresh says so with

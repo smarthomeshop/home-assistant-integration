@@ -16,6 +16,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "check_title": "{room}: check {the_window}",
         "close_title": "{room}: close {the_window}",
         "routine_title": "{room}: time to close {the_window}",
+        "wider_title": "{room}: open {the_window} wider",
+        "wider": "With somebody in the room, too little fresh air comes in this way. Open {the_window} wider if you can. If not, just keep airing.",
+        "wider_closes": "The air is not fresh yet: too little fresh air comes in this way. Open {the_window} wider if you can. In about {duration} it is time to close, to keep the warmth in.",
         "co2": "CO2 is {co2} ppm.",
         "co2_held": "CO2 was {co2} ppm at the last reading.",
         "stale": "The air is getting stale.",
@@ -92,6 +95,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "check_title": "{room}: controleer {the_window}",
         "close_title": "{room}: doe {the_window} dicht",
         "routine_title": "{room}: tijd om {the_window} dicht te doen",
+        "wider_title": "{room}: zet {the_window} verder open",
+        "wider": "Met iemand in de kamer komt er zo te weinig frisse lucht binnen. Zet {the_window} verder open als dat kan. Lukt dat niet, blijf dan gewoon luchten.",
+        "wider_closes": "De lucht is nog niet fris: er komt zo te weinig frisse lucht binnen. Zet {the_window} verder open als dat kan. Over ongeveer {duration} is het tijd om dicht te doen, om de warmte binnen te houden.",
         "co2": "CO2 is {co2} ppm.",
         "co2_held": "CO2 was {co2} ppm bij de laatste meting.",
         "stale": "De lucht wordt muf.",
@@ -168,6 +174,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "check_title": "{room}: {the_window} prüfen",
         "close_title": "{room}: {the_window} schließen",
         "routine_title": "{room}: Zeit, {the_window} zu schließen",
+        "wider_title": "{room}: {the_window} weiter öffnen",
+        "wider": "Solange jemand im Raum ist, kommt so zu wenig frische Luft herein. Öffnen Sie {the_window} weiter, wenn das geht. Wenn nicht, lüften Sie einfach weiter.",
+        "wider_closes": "Die Luft ist noch nicht frisch: So kommt zu wenig frische Luft herein. Öffnen Sie {the_window} weiter, wenn das geht. In etwa {duration} ist es Zeit zu schließen, damit die Wärme drin bleibt.",
         "co2": "CO2 liegt bei {co2} ppm.",
         "co2_held": "CO2 lag bei der letzten Messung bei {co2} ppm.",
         "stale": "Die Luft wird stickig.",
@@ -244,6 +253,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "check_title": "{room} : vérifiez {the_window}",
         "close_title": "{room} : fermez {the_window}",
         "routine_title": "{room} : il est temps de fermer {the_window}",
+        "wider_title": "{room} : ouvrez davantage {the_window}",
+        "wider": "Avec quelqu'un dans la pièce, trop peu d'air frais entre ainsi. Ouvrez davantage {the_window} si vous le pouvez. Sinon, continuez simplement d'aérer.",
+        "wider_closes": "L'air n'est pas encore frais : trop peu d'air frais entre ainsi. Ouvrez davantage {the_window} si vous le pouvez. Dans environ {duration}, il sera temps de fermer pour garder la chaleur.",
         "co2": "Le CO2 est à {co2} ppm.",
         "co2_held": "Le CO2 était à {co2} ppm à la dernière mesure.",
         "stale": "L'air devient vicié.",
@@ -320,6 +332,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "check_title": "{room}: revisa {the_window}",
         "close_title": "{room}: cierra {the_window}",
         "routine_title": "{room}: hora de cerrar {the_window}",
+        "wider_title": "{room}: abre más {the_window}",
+        "wider": "Con alguien en la habitación, así entra demasiado poco aire fresco. Abre más {the_window} si puedes. Si no, sigue ventilando.",
+        "wider_closes": "El aire aún no está fresco: así entra demasiado poco aire fresco. Abre más {the_window} si puedes. En aproximadamente {duration} será hora de cerrar para conservar el calor.",
         "co2": "El CO2 es de {co2} ppm.",
         "co2_held": "El CO2 era de {co2} ppm en la última medición.",
         "stale": "El aire se está cargando.",
@@ -453,11 +468,11 @@ def build_message(
 ) -> tuple[str, str]:
     """Return the title and the text of one notification.
 
-    `kind` is "recommend", "enough" or "close"; `room` the advice of the room
-    as the air runtime publishes it.
+    `kind` is "recommend", "enough", "close" or "wider"; `room` the advice
+    of the room as the air runtime publishes it.
     """
     title, message = _message(kind, room, language)
-    if kind in ("enough", "close") and (room.get("airing") or {}).get("source") == "detected":
+    if kind in ("enough", "close", "wider") and (room.get("airing") or {}).get("source") == "detected":
         # No window contact saw this airing: an open door between two rooms
         # can look the same, so the message says how it was noticed and how
         # to take it back, as the card does. A tap on the message opens that
@@ -481,6 +496,21 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
     if via:
         the_window = text["in_room"].format(what=the_window, via=via)
     title = text[f"{kind}_title"].format(room=name, the_window=the_window)
+
+    if kind == "wider":
+        # Still airing, and with who is in the room too little fresh air
+        # comes in through the window, as the card has said for a while.
+        # In the heating season the window closes for the warmth before
+        # the air is fresh: the message says when, as the card does.
+        left = airing.get("remaining_minutes")
+        if airing.get("closes_first") and left:
+            duration = (
+                text["duration_one"]
+                if round(left) == 1
+                else text["duration_many"].format(minutes=_number(left))
+            )
+            return title, text["wider_closes"].format(the_window=the_window, duration=duration)
+        return title, text["wider"].format(the_window=the_window)
 
     if kind == "enough":
         if airing.get("cool_unknown"):
