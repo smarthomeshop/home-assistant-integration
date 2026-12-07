@@ -863,7 +863,7 @@ def test_a_recommendation_is_sent_once_per_cooldown(monkeypatch):
     ]
     payload = calls[0][2]
     assert payload["title"] == "Bedroom: time to air"
-    assert payload["message"].startswith("CO2 is at 1500 ppm. Open a window for")
+    assert payload["message"].startswith("CO2 is 1500 ppm. Open a window for")
     assert payload["data"]["tag"] == "shs-air-bedroom"
     # A tap on the message opens the panel at the card of the room: `url`
     # for the iOS app, `clickAction` for the Android app.
@@ -1694,6 +1694,46 @@ def test_a_room_keeps_the_window_open_while_a_room_aired_through_it_needs_it():
     assert data["study"]["state"] == "aired_enough"
     # The window is mentioned once, by the room it belongs to.
     assert silent == {"bathroom": ["bedroom"]}
+
+
+def test_the_room_at_the_window_knows_which_room_behind_it_the_window_does_not_get_fresh():
+    """Two rooms are aired through the bedroom; in one of them somebody keeps the CO2 up."""
+    data, runtime = _shared("aired_enough", "airing")
+    # The bathroom is past its time and its card says that the window does
+    # not get its air fresh with somebody in: it has no minutes to count.
+    data["bathroom"]["airing"] = {
+        **data["bathroom"]["airing"], "remaining_minutes": None, "extended": True, "unreachable": True,
+    }
+    # The landing behind the bedroom needs six more minutes.
+    data["landing"] = {
+        "room_id": "landing", "room_name": "Landing", "has_window": False, "via": ["bedroom"],
+        "state": "airing", "close_reason": None,
+        "airing": {"started": "2026-01-10T12:00:00+00:00", "remaining_minutes": 6, "extended": True, "unreachable": False},
+    }
+    runtime["landing"] = {}
+    air_runtime._share_windows(data, runtime)
+    held = data["bedroom"]["airing"]
+    # The bedroom keeps its window open for both, and knows for which of
+    # them that is not "a little longer": its card says so.
+    assert data["bedroom"]["state"] == "airing"
+    assert held["waiting_for"] == ["Bathroom", "Landing"]
+    assert held["waiting_unreachable"] == ["Bathroom"]
+    assert held["remaining_minutes"] == 6
+    # The rooms behind it say what they said.
+    assert (data["bathroom"]["state"], data["bathroom"]["airing"]["unreachable"]) == ("airing", True)
+    assert "waiting_unreachable" not in data["bathroom"]["airing"]
+    # The bathroom gets there after all, with minutes again.
+    data, runtime = _shared("aired_enough", "airing")
+    data["bathroom"]["airing"] = {**data["bathroom"]["airing"], "extended": True, "unreachable": False}
+    air_runtime._share_windows(data, runtime)
+    assert data["bedroom"]["airing"]["waiting_for"] == ["Bathroom"]
+    assert data["bedroom"]["airing"]["waiting_unreachable"] == []
+    # A bedroom that still airs for itself waits for nobody.
+    data, runtime = _shared("airing", "airing")
+    data["bathroom"]["airing"] = {**data["bathroom"]["airing"], "remaining_minutes": None, "unreachable": True}
+    air_runtime._share_windows(data, runtime)
+    assert "waiting_for" not in data["bedroom"]["airing"]
+    assert "waiting_unreachable" not in data["bedroom"]["airing"]
 
 
 def test_a_room_without_readings_does_not_hold_a_shared_window_open():
@@ -3540,7 +3580,7 @@ def test_a_stuffy_room_that_is_warm_as_well_is_told_both_ends_of_its_airing(monk
     # How warm it is goes next to the CO2, with the outdoor air: that is
     # what the airing ends on.
     assert coordinator.hass.calls[0][2]["message"] == (
-        "CO2 is at 1700 ppm. It is 28.0 °C inside and 6.0 °C outside. "
+        "CO2 is 1700 ppm. It is 28.0 °C inside and 6.0 °C outside. "
         "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
     )
 
@@ -3567,7 +3607,7 @@ def test_cooling_a_room_behind_the_window_lasts_while_it_is_cooler_outside(monke
     # from the bedroom, which asks for its CO2. It is not the bedroom that
     # is warm, so its own temperature is not in it.
     assert "for as long as it stays cooler outside, until it is down to 24 °C in Bathroom. " in message
-    assert message.startswith("CO2 is at 1500 ppm. Open a window ")
+    assert message.startswith("CO2 is 1500 ppm. Open a window ")
     assert "inside" not in message
     assert message.endswith("Keep the door to Bathroom open too, so it cools down as well.")
     # The cards say the same: no time, for as long as it is cooler outside.

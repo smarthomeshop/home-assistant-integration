@@ -87,18 +87,39 @@ def test_the_buttons_are_translated():
 def test_a_measured_co2_value_is_named():
     title, text = build_message("recommend", _room(), "en")
     assert title == "Bedroom: time to air"
-    assert text == "CO2 is at 1420 ppm. Open a window for about 7 minutes."
+    assert text == "CO2 is 1420 ppm. Open a window for about 7 minutes."
 
 
 def test_a_held_co2_value_is_said_as_the_last_reading():
     # The sensor is quiet for a few minutes: its last reading still counts,
     # and the message says it is the last one, like the card.
     _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "en")
-    assert text == "CO2 was at 1420 ppm at the last reading. Open a window for about 7 minutes."
+    assert text == "CO2 was 1420 ppm at the last reading. Open a window for about 7 minutes."
     _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "nl")
-    assert text.startswith("CO2 stond op 1420 ppm bij de laatste meting.")
+    assert text.startswith("CO2 was 1420 ppm bij de laatste meting.")
     _title, text = build_message("recommend", _room(co2_estimated=True, co2_held=True), "de")
     assert text.startswith("CO2 lag bei der letzten Messung bei 1420 ppm.")
+
+
+def test_the_co2_reason_reads_as_it_does_on_the_card():
+    # A request reads the same on the phone and on the card: these are the
+    # sentences of the card, in its five languages, for a reading and for
+    # the last reading of a sensor that is quiet.
+    card = {
+        "en": ("CO2 is 1420 ppm.", "CO2 was 1420 ppm at the last reading."),
+        "nl": ("CO2 is 1420 ppm.", "CO2 was 1420 ppm bij de laatste meting."),
+        "de": ("CO2 liegt bei 1420 ppm.", "CO2 lag bei der letzten Messung bei 1420 ppm."),
+        "fr": ("Le CO2 est à 1420 ppm.", "Le CO2 était à 1420 ppm à la dernière mesure."),
+        "es": ("El CO2 es de 1420 ppm.", "El CO2 era de 1420 ppm en la última medición."),
+    }
+    assert set(card) == set(LANGUAGES)
+    for language, (reading, last) in card.items():
+        _title, text = build_message("recommend", _room(), language)
+        assert text.startswith(reading + " "), (language, text)
+        _title, text = build_message(
+            "recommend", _room(co2_estimated=True, co2_held=True), language
+        )
+        assert text.startswith(last + " "), (language, text)
 
 
 def test_a_message_about_an_airing_without_a_contact_says_how_it_was_noticed():
@@ -223,7 +244,7 @@ def test_cooling_says_both_ends_of_the_airing():
         "en",
     )
     assert other == (
-        "CO2 is at 1420 ppm. Open a window for as long as it stays cooler outside, "
+        "CO2 is 1420 ppm. Open a window for as long as it stays cooler outside, "
         "until it is down to 24 °C in Bathroom. "
         "Keep the door to Bathroom open too, so it cools down as well."
     )
@@ -242,7 +263,7 @@ def test_cooling_says_both_ends_of_the_airing():
     warm = {"minutes": None, "cool_to": 24.0, "temperature": 27.5, "outdoor_temperature": 17.6}
     _title, stuffy = build_message("recommend", _room(**warm), "en")
     assert stuffy == (
-        "CO2 is at 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. "
+        "CO2 is 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. "
         "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
     )
     both_known = {
@@ -294,10 +315,10 @@ def test_cooling_says_both_ends_of_the_airing():
     _title, other = build_message(
         "recommend", _room(**warm, cool_rooms=["Bathroom"], also_for=["Bathroom"], also_cooling=True), "en"
     )
-    assert other.startswith("CO2 is at 1420 ppm. Open a window ")
+    assert other.startswith("CO2 is 1420 ppm. Open a window ")
     # Among the rooms that cool down at a shared window, it is.
     _title, both = build_message("recommend", _room(**warm, cool_rooms=["Bedroom", "Bathroom"]), "en")
-    assert both.startswith("CO2 is at 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. Open a window ")
+    assert both.startswith("CO2 is 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. Open a window ")
     assert both.endswith("until it is down to 24 °C in Bedroom and Bathroom.")
     # Only this room cools down at its own window: it is "the room".
     _title, alone = build_message("recommend", _room(**cooling, cool_rooms=["Bedroom"]), "en")
@@ -361,7 +382,7 @@ def test_a_short_airing_says_why_it_is_short(overrides, why):
     _title, text = build_message(
         "recommend", _room(state="air_briefly", minutes=3, **overrides), "en"
     )
-    assert text == f"CO2 is at 1420 ppm. Open a window for only 3 minutes: {why}"
+    assert text == f"CO2 is 1420 ppm. Open a window for only 3 minutes: {why}"
 
 
 def test_a_short_airing_through_another_room():

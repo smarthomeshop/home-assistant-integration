@@ -864,6 +864,15 @@ def step_room(
             # down counts on it from here on.
             session["outdoor_seen"] = True
         _note_outdoor(session, outdoor_temperature, outdoor_absolute)
+        # The earliest minute this airing was counted to be done by, for as
+        # long as the same number of people is known to be in the room.
+        counted = session.get("fresh_by")
+        if (
+            not isinstance(counted, dict)
+            or counted.get("people") != people
+            or not _is_number(counted.get("minute"))
+        ):
+            counted = None
         progress = airing_progress(
             elapsed,
             session.get("planned_minutes"),
@@ -892,7 +901,26 @@ def step_room(
             people=people,
             present=_people(session.get("presence")),
             volume=volume,
+            fresh_by=counted["minute"] if counted else None,
+            fresh_late=bool(counted) and counted.get("late") is True,
         )
+        if progress["fresh_by"] is not None:
+            session["fresh_by"] = {
+                "minute": round(
+                    min(progress["fresh_by"], counted["minute"])
+                    if counted
+                    else progress["fresh_by"],
+                    2,
+                ),
+                "people": people,
+            }
+            if progress["fresh_late"]:
+                # The end moved away: no minutes until it is back.
+                session["fresh_by"]["late"] = True
+        elif not counted:
+            # Somebody came in or left: what was counted before is about
+            # another room than this one is now.
+            session.pop("fresh_by", None)
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
         session["close_reason"] = close_reason
@@ -949,6 +977,8 @@ def step_room(
             "extended": progress["extended"],
             # With who is in the room the window does not get the air fresh.
             "unreachable": progress["unreachable"],
+            # The minutes are those until the window closes for the warmth.
+            "closes_first": progress["closes_first"],
             "replaced": progress["replaced"],
             "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],

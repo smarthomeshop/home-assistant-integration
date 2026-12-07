@@ -128,11 +128,35 @@ test('an airing past its time and a planned stop read differently', () => {
     const notes = airRoomNotes(overview({
         longer: advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 7, extended: true } }),
         planned: advice({ state: 'close_window', close_reason: 'limit' }),
+        // With who is in the room the window does not get the air fresh:
+        // the plan says what helps, as the card does, not only to wait.
+        stuck: advice({ state: 'airing', airing: { elapsed_minutes: 34, planned_minutes: 30, extended: true, unreachable: true } }),
+        // Only past its time: until then the airing counts as any other.
+        early: advice({ state: 'airing', airing: { elapsed_minutes: 12, planned_minutes: 30, extended: false, unreachable: true } }),
+        // The heating closes it before the air is fresh: still to keep open.
+        warmth: advice({ state: 'airing', airing: { elapsed_minutes: 15, planned_minutes: 11, extended: true, closes_first: true, remaining_minutes: 7 } }),
     }), 'en', NOW);
     assert.deepEqual(notes, {
         longer: { text: 'Not fresh yet, keep it open', tone: 'active' },
         planned: { text: 'Time to close', tone: 'warn' },
+        stuck: { text: 'Not fresh this way, open it wider', tone: 'active' },
+        early: { text: 'Airing, 12 of 30 min', tone: 'active' },
+        warmth: { text: 'Not fresh yet, keep it open', tone: 'active' },
     });
+    const stuck = { stuck: advice({ state: 'airing', airing: { elapsed_minutes: 34, planned_minutes: 30, extended: true, unreachable: true } }) };
+    const said = {
+        nl: ['Zo niet fris, raam verder openzetten', 'Raam verder openzetten'],
+        de: ['So nicht frisch, weiter öffnen', 'Weiter öffnen'],
+        fr: ['Pas frais ainsi, ouvrez davantage', 'Ouvrez davantage'],
+        es: ['Así no llega a estar fresco, ábrela más', 'Ábrela más'],
+        en: ['Not fresh this way, open it wider', 'Open it wider'],
+    };
+    for (const [language, [text, short]] of Object.entries(said)) {
+        const note = roomNotesWithShort(overview(stuck), language, NOW).stuck;
+        assert.deepEqual([note.text, note.short, note.tiny, note.tone], [text, short, undefined, 'active'], language);
+        // In a small room the line is what the long one ends with: what to do.
+        assert.ok(note.text.toLowerCase().endsWith(`, ${short.toLowerCase()}`), language);
+    }
 });
 
 test('advice that could not be updated stays off the plan', () => {
@@ -487,6 +511,7 @@ test('a long line has a short form that keeps what to do', () => {
         air: [advice({ state: 'air', recommended: true, minutes: 6 }), own],
         brief: [advice({ state: 'air_briefly', recommended: true, minutes: 3 }), own],
         more: [advice({ state: 'airing', airing: { elapsed_minutes: 9, planned_minutes: 6, extended: true } }), own],
+        wider: [advice({ state: 'airing', airing: { elapsed_minutes: 34, planned_minutes: 30, extended: true, unreachable: true } }), own],
         held: [advice({ state: 'airing', airing: { elapsed_minutes: 9, humid: true, waiting_for: ['Bathroom'] } }), own],
         heldWarm: [advice({ state: 'airing', airing: { elapsed_minutes: 9, cooling: true, not_cooler: true, waiting_for: ['Bathroom'] } }), own],
         heldHeat: [advice({ state: 'airing', airing: { elapsed_minutes: 9, warmer_outside: true, waiting_for: ['Bathroom'] } }), rooms],
@@ -511,8 +536,8 @@ test('a long line has a short form that keeps what to do', () => {
         checkVia: [advice({ state: 'aired_enough', airing: { elapsed_minutes: 40, cooling: true, unmeasured: true, cool_unknown: true } }), rooms],
     };
     const actions = {
-        en: /^(Air|Keep|Close|Leave|Time to close|Check)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen|Controleer|Dicht als)/, de: /([Ll]üften|lassen|schließen|Schließen|Zeit zum Schließen|prüfen)/,
-        fr: /^(Aérez|Laissez|N'ouvrez|Fermez|Il est temps de fermer|Vérifiez)/, es: /^(Ventila|Déjala|Deja|No abras|Cierra|Hora de cerrar|Revisa)/,
+        en: /^(Air|Keep|Close|Leave|Time to close|Check|Open)/, nl: /([Ll]uchten|laten|dichtdoen|Tijd om dicht te doen|Controleer|Dicht als|openzetten)/, de: /([Ll]üften|lassen|schließen|Schließen|Zeit zum Schließen|prüfen|öffnen)/,
+        fr: /^(Aérez|Laissez|N'ouvrez|Fermez|Il est temps de fermer|Vérifiez|Ouvrez)/, es: /^(Ventila|Déjala|Deja|No abras|Cierra|Hora de cerrar|Revisa|Ábrela)/,
     };
     for (const language of Object.keys(actions)) {
         const shown = roomNotesWithShort(planned(Object.fromEntries(Object.entries(states).map(([key, [room]]) => [key, room])),

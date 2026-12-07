@@ -2467,6 +2467,13 @@ def _share_windows(
                 # open; another room behind it can wait for it as well.
                 "still_cools": [data[other]["room_name"] for other in still_cools],
                 "waiting_for": [data[other]["room_name"] for other in waiting],
+                # Those of them whose air this window does not get fresh
+                # while somebody is in: no "a little longer" for them.
+                "waiting_unreachable": [
+                    data[other]["room_name"]
+                    for other in waiting
+                    if data[other]["airing"].get("unreachable")
+                ],
                 "remaining_minutes": max(
                     (
                         data[other]["airing"].get("remaining_minutes")

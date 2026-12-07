@@ -9,6 +9,7 @@ from custom_components.smarthomeshop import air_entities
 from custom_components.smarthomeshop.air_entities import (
     ADVICE_OPTIONS,
     AIR_SENSORS,
+    SmartHomeShopAiringBinarySensor,
     SmartHomeShopAirSensor,
     SmartHomeShopMarkAiredButton,
 )
@@ -203,6 +204,45 @@ def test_the_mark_as_aired_button_counts_for_the_whole_request():
     asyncio.run(button.async_press())
     # As Mark as aired on the card: for every room the request asks to air.
     assert calls == [["bedroom", "bathroom"]]
+
+
+def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
+    # An automation sees why there are no minutes: the window does not get
+    # the air fresh with who is in the room. And whose minutes they are:
+    # until the air is fresh, or until the window closes for the warmth.
+    airing = {
+        "source": "window",
+        "started": "2026-01-10T12:00:00+00:00",
+        "elapsed_minutes": 34.0,
+        "planned_minutes": 30,
+        "remaining_minutes": None,
+        "replaced": 0.39,
+        "cooled": 0.4,
+        "extended": True,
+        "closes_first": False,
+        "unreachable": True,
+    }
+    entity = object.__new__(SmartHomeShopAiringBinarySensor)
+    entity._room_id = "bedroom"
+    entity.coordinator = SimpleNamespace(
+        data={"bedroom": {"airing": airing, "window_entities": ["binary_sensor.window"]}}
+    )
+    assert entity.is_on is True
+    assert entity.extra_state_attributes == {
+        "window_entities": ["binary_sensor.window"],
+        **airing,
+    }
+    airing.update(remaining_minutes=7, closes_first=True, unreachable=False)
+    attributes = entity.extra_state_attributes
+    assert (attributes["remaining_minutes"], attributes["closes_first"]) == (7, True)
+    assert attributes["unreachable"] is False
+    # No airing: off, and every attribute is there without a value.
+    entity.coordinator = SimpleNamespace(data={"bedroom": {"airing": None}})
+    assert entity.is_on is False
+    assert entity.extra_state_attributes == {
+        "window_entities": None,
+        **dict.fromkeys(airing),
+    }
 
 
 def test_switching_the_advice_off_keeps_the_entities_in_the_registry(monkeypatch):

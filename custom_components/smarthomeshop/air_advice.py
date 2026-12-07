@@ -84,6 +84,14 @@ COOLER_HOLD_DEGREES = 0.5
 # counts as just as warm: an outdoor reading and a room's do not agree to the
 # tenth of a degree, and that little is no heat to close a shared window for.
 AS_WARM_DEGREES = 0.5
+# The minutes still to go of an airing with somebody in the room count one
+# person. When they end this many minutes later than the earliest end they
+# were counted to, more is added to the air than that, or the window lets
+# less through than it did: no count to go on promising, and the advice is
+# that of a window that does not get the air fresh. It stays that until the
+# end is back where it was at its earliest, so readings that go up and down
+# a little do not make the card change its mind at every step.
+GROWING_MINUTES = 5.0
 
 STATES = (
     "ok",
@@ -711,6 +719,8 @@ def airing_progress(
     people: float | None = None,
     present: float | None = None,
     volume: float | None = None,
+    fresh_by: float | None = None,
+    fresh_late: bool = False,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -762,7 +772,19 @@ def airing_progress(
     between them, not towards the outdoor air. The share of the air that is
     replaced and the minutes still to go count that in, and an airing that
     cannot get the CO2 down to where it is done while they are in says so
-    (`unreachable`).
+    (`unreachable`). Presence says that somebody is in, not how many: the
+    count is that of one person. `fresh_by` is the earliest minute of the
+    airing at which those minutes were counted to be over before (None:
+    not counted yet). An end that keeps moving away from it says that more
+    is added than one person does, and that is `unreachable` as well. The
+    minute this step counts to comes back as `fresh_by`, for the caller to
+    keep the earliest of. `fresh_late` says that the end had moved away at
+    the last step: it then has to be back at that earliest minute before
+    minutes are given again, and comes back as it is after this step.
+
+    In the heating season an airing past its time is closed once it has
+    been open twice as long as planned, fresh or not. Minutes still to go
+    that would run past that are the minutes until then (`closes_first`).
     """
     settings = settings or AirSettings()
     targets = targets or {}
@@ -832,6 +854,11 @@ def airing_progress(
     # With who is in the room now, this window does not get the CO2 down to
     # where the airing is done.
     unreachable = False
+    # The minute of the airing at which the minutes still to go of a reading
+    # with somebody in the room are over, as this step counts them.
+    counted_to = None
+    # That end has moved away from the earliest one, and is not back at it.
+    late = False
     # The minutes until an estimate that still asks is under the level down
     # to which it keeps the window open.
     held_for = None
@@ -851,13 +878,13 @@ def airing_progress(
         # Also when the sensor missed the start: its reading now still says
         # whether the air is fresh, only the share replaced is then guessed.
         reached = now.co2 <= co2_target + 50
-        to_go = _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)
-        if breathing and not reached:
-            # Somebody is in the room: the minutes are counted to where the
-            # airing is done, which the CO2 may only creep up to. What the
-            # readings of this airing showed of the window counts before
-            # the plan, when they showed enough: the window may be open
-            # wider than the plan took it for.
+        to_go = None
+        if not reached:
+            # The minutes are counted to where the airing is done, for an
+            # empty room as for one in use, which the CO2 may only creep up
+            # to. What the readings of this airing showed of the window
+            # counts before the plan, when they showed enough: the window
+            # may be open wider than the plan took it for, or less wide.
             shown = (
                 measured_time_constant(
                     start.co2, now.co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
@@ -868,11 +895,20 @@ def airing_progress(
             to_go, unreachable = _minutes_with_source(
                 now.co2, co2_target + 50, breathing, shown or time_constant
             )
-            if start.co2 is not None and now.co2 >= start.co2:
-                # No lower than as the window opened. A rise is not read as
-                # an exchange, and the plan would promise minutes that these
-                # readings contradict: this window does not get it down.
+            if breathing and start.co2 is not None and now.co2 >= start.co2:
+                # Somebody in, and no lower than as the window opened. A
+                # rise is not read as an exchange, and the plan would
+                # promise minutes that these readings contradict: this
+                # window does not get it down.
                 to_go, unreachable = None, True
+            if breathing and time_done and to_go is not None:
+                counted_to = elapsed_minutes + to_go
+                # An end that had moved away has to come all the way back.
+                allowed = 0.0 if fresh_late else GROWING_MINUTES
+                if fresh_by is not None and counted_to > fresh_by + allowed:
+                    # The end keeps moving away: more is added to the air
+                    # than by the one person the count is for.
+                    to_go, unreachable, late = None, True, True
         checks.append((reached, to_go))
         sensed = True
     elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
@@ -908,8 +944,17 @@ def airing_progress(
             if not humid:
                 checks.append((False, _minutes_to_go(current, floor, outdoor_absolute, time_constant)))
         else:
+            # To where the airing is done, as the check just above.
             checks.append(
-                (False, _minutes_to_go(current, humidity_target, outdoor_absolute, time_constant))
+                (
+                    False,
+                    _minutes_to_go(
+                        current,
+                        humidity_target + HUMIDITY_MARGIN_G_M3,
+                        outdoor_absolute,
+                        time_constant,
+                    ),
+                )
             )
     elif humidity_target is not None:
         unmeasured = True
@@ -959,8 +1004,9 @@ def airing_progress(
     cooled = None
     if start.temperature is not None and now.temperature is not None:
         cooled = start.temperature - now.temperature
+    # In the heating season no airing stays open longer than this.
+    longest = max(10.0, 2 * (planned_minutes or settings.max_minutes / 2))
     if now.heating:
-        longest = max(10.0, 2 * (planned_minutes or settings.max_minutes / 2))
         if cooled is not None and cooled >= settings.max_temperature_drop:
             close_reason = "cooled"
         elif extended and limited_by in ("temperature", "maximum"):
@@ -1034,6 +1080,14 @@ def airing_progress(
         remaining = max(1, math.ceil(max(to_go) - 1e-6)) if to_go else None
     elif planned_minutes is not None:
         remaining = 0
+    # The heating is on and the window closes for the warmth before the air
+    # is fresh, or before anything says when it will be: the minutes are
+    # those until then, and the room airs again later.
+    closes_first = False
+    if now.heating and extended and close_reason is None:
+        allowed = max(1, math.ceil(longest - elapsed_minutes - 1e-6))
+        if remaining is None or remaining > allowed:
+            remaining, closes_first = allowed, True
     return {
         "state": (
             "close_window" if close_reason else "aired_enough" if enough else "airing"
@@ -1046,7 +1100,16 @@ def airing_progress(
         "extended": extended and not close_reason,
         # Past its time, and with who is in the room this window does not
         # get the CO2 down to where the airing is done.
-        "unreachable": unreachable and extended and not close_reason,
+        "unreachable": unreachable and extended and not close_reason and not closes_first,
+        # The minutes are those until the window closes to keep the warmth
+        # in, which comes before the air is fresh.
+        "closes_first": closes_first,
+        # The minute of the airing this step counts the CO2 to be done by,
+        # past the planned time with somebody in the room.
+        "fresh_by": counted_to,
+        # That end is later than the earliest one by more than the count
+        # allows, or was at the last step and is not back at it.
+        "fresh_late": late,
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
         "timed": timed and enough and not close_reason,

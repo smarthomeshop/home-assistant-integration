@@ -281,7 +281,10 @@ The details:
   up.
   - **Still stale.** The room asks you to keep the window open a little
     longer, within the limits under **How long an airing lasts**, and says
-    about how many more minutes when the readings tell.
+    about how many more minutes when the readings tell. Those minutes
+    follow how fast the readings of this airing came down, which a window
+    that is open wider or less wide than the floor plan has it changes, and
+    they count to the level at which the airing is done.
   - **Somebody in the room.** Who is known to be in the room goes on
     breathing while it is aired. The share of the air that the card shows as
     replaced is what the window itself did, with that breath taken out, so
@@ -289,7 +292,18 @@ The details:
     card gives past the planned time count that breath too. A window that is
     too slow to get the air fresh with somebody in gets no minutes that
     would never run out: the card says that the air does not get fresh this
-    way and asks you to open the window wider if you can.
+    way and asks you to open the window wider if you can, or else to keep
+    it open. Live Home says it in short (**Not fresh this way, open it
+    wider**), and a room whose window stays open for that room says to keep
+    it open while somebody is in there, not a little longer. The bar of
+    replaced air is left out from then on. A presence sensor tells whether
+    somebody is in the room, not how many, so the minutes are those of one
+    person. With more people in they would keep ending later than they
+    said: once they end more than five minutes later than the earliest end
+    the card gave, it says the same as for a window that is too slow, and
+    goes on saying it until they end where they did at their earliest
+    again. A reading that goes up and down a little does not make the card
+    change its mind every minute.
   - **A sensor goes quiet.** When a sensor stops reporting during an airing,
     or the outdoor humidity is unknown so nothing shows the room got drier,
     the room says the planned time is over instead of calling the air fresh.
@@ -390,7 +404,10 @@ The details:
     asks you to air again a little later.
   - While you heat, any other airing may go on for up to twice its planned
     time, and at least 10 minutes in all. It ends earlier when the room has
-    cooled down by the most you allow.
+    cooled down by the most you allow. When the air would not be fresh by
+    then, the minutes on the card are those until then, and the card says
+    that the window closes after them to keep the warmth in and that the
+    room is aired again a little later.
   - Without heating, the room asks you to keep the window open until the air
     is fresh.
   - An airing advised only briefly ends at its planned time, as above.
@@ -538,18 +555,21 @@ The details:
   going on lasts while it is cooler outside at all, and asks to close the
   windows once it is not. Without an outdoor temperature it shows **Air when
   cooler outside** as a hint: it is no request to air, so it sends no message.
-- **Presence counts.** A room in use fills up faster. For a room without a CO2
-  sensor the advice estimates the stale air from how long somebody has been in
-  the room. No reading can then tell when that air is fresh again, so the
-  advised time ends the airing: the room says **Airing time is over**, not
-  **Aired enough** (see **Still asking when the time is up** below for the
-  one exception). When the presence sensor stops reporting, what it last
-  said stands for ten minutes, like any missed reading. After that nobody
-  knows whether the room is in use, and that is not an empty room: the
-  estimate stands where it was, the card calls it the **last estimate** and
-  says why it is kept and which sensors to check, and a room that asked for
-  fresh air goes on asking until it is aired or the sensor reports again. An
-  airing still lowers the estimate.
+- **Presence counts.** A room in use fills up faster. A presence sensor tells
+  whether somebody is in the room, not how many: the estimate, the share of
+  the air and the minutes count one person. With more people in, the room gets
+  stale sooner and an airing takes longer than the card says. For a room
+  without a CO2 sensor the advice estimates the stale air from how long
+  somebody has been in the room. No reading can then tell when that air is
+  fresh again, so the advised time ends the airing: the room says **Airing
+  time is over**, not **Aired enough** (see **Still asking when the time is
+  up** below for the one exception). When the presence sensor stops reporting,
+  what it last said stands for ten minutes, like any missed reading. After
+  that nobody knows whether the room is in use, and that is not an empty room:
+  the estimate stands where it was, the card calls it the **last estimate**
+  and says why it is kept and which sensors to check, and a room that asked
+  for fresh air goes on asking until it is aired or the sensor reports again.
+  An airing still lowers the estimate.
   - **While the window is open.** An estimate falls by what the open window
     replaces. Somebody who is known to be in the room goes on breathing
     meanwhile, so a slow airing of a room in use (a window on the tilt on a
@@ -569,7 +589,7 @@ The details:
     that. A window that is too slow for the room in use does not get the
     estimate that low: for as long as the room is used, the card says that
     the air does not get fresh this way and asks you to open the window
-    wider if you can.
+    wider if you can, or else to keep it open.
   - **A CO2 sensor that stops reporting.** A CO2 sensor that goes quiet in a
     room nobody is known to be in is treated like a presence sensor that
     does: after its ten minutes the last reading stands, so a stuffy room
@@ -880,6 +900,14 @@ airing** (`warming_up`). These states have a word of their own:
   `close_reason` attribute says which.
 - **Paused** (`paused`): paused reminders hold back a request. The
   `snoozed_until` attribute says until when.
+
+**Airing** has the airing as its attributes: when it started, the minutes it
+is open and was planned for, the share of the air replaced and the
+`remaining_minutes`. Past the planned time `extended` is on. Then
+`closes_first` says that those minutes are the ones until the window closes
+to keep the warmth in, not until the air is fresh, and `unreachable` that
+the window does not get the air fresh with who is in the room: there are no
+minutes then.
 
 **Air advice** stays available as **Window needed** and during an airing, also
 in a room without readings of its own. When the room shares a window with

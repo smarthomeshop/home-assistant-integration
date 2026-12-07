@@ -403,6 +403,11 @@ class SmartHomeShopAiringBinarySensor(_AirEntity, BinarySensorEntity):
                 for key in (
                     "source", "started", "elapsed_minutes", "planned_minutes",
                     "remaining_minutes", "replaced", "cooled",
+                    # Past its planned time; then also whether the minutes
+                    # are those until the window closes for the warmth, and
+                    # whether the window does not get the air fresh with
+                    # who is in the room (no minutes then).
+                    "extended", "closes_first", "unreachable",
                 )
             },
         }
