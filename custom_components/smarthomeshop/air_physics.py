@@ -29,6 +29,8 @@ DISCHARGE_COEFFICIENT = 0.6
 OUTDOOR_CO2_PPM = 420.0
 # CO2 a resting adult breathes out, in cubic metres per hour.
 CO2_PER_PERSON_M3_H = 0.019
+# Water vapour a person at rest gives off, breathing and through the skin.
+MOISTURE_PER_PERSON_G_H = 45.0
 
 
 def saturation_vapour_pressure(temperature: float) -> float:
@@ -216,40 +218,98 @@ def measured_time_constant(
     """Return the time constant an airing showed, from its start and end value.
 
     `source_per_hour` is what the room itself added meanwhile, in the unit of
-    the values: the CO2 of who was in it. The value then fell slower than the
-    air was replaced, and the time constant is the one whose balance ends
-    where the airing did: `co2_after_presence`, read the other way round.
+    the values: the CO2 or the moisture of who was in it. The value then
+    fell slower than the air was replaced, and the time constant is the one
+    whose balance ends where the airing did: `co2_after_presence`, read the
+    other way round. A value that did not fall teaches nothing then: how
+    much it rose says more about how many were in the room, which nothing
+    counts, than about the window.
     """
     span = start - outdoor
     remaining = end - outdoor
     if minutes <= 0 or abs(span) < 1e-9:
         return None
     if source_per_hour > 0 and span > 0:
+        if end >= start:
+            return None
         hours = minutes / 60
-
-        def left(rate: float) -> float:
-            """What `rate` air changes per hour leave of the start value."""
-            balance = outdoor + source_per_hour / rate
-            return balance + (start - balance) * math.exp(-rate * hours)
-
         # The same bounds as without a source: an airing that replaced nearly
         # nothing or nearly everything of the air says too little.
-        slow, fast = -math.log(0.98) / hours, -math.log(0.02) / hours
-        if not left(fast) < end < left(slow):
-            return None
-        # More exchange always leaves less, so halving the range finds it.
-        for _ in range(60):
-            rate = (slow + fast) / 2
-            if left(rate) > end:
-                slow = rate
-            else:
-                fast = rate
-        return 60 / ((slow + fast) / 2)
+        rate = _exchange_rate(
+            start, end, outdoor, hours, source_per_hour,
+            -math.log(0.98) / hours, -math.log(0.02) / hours,
+        )
+        return None if rate is None else 60 / rate
     ratio = remaining / span
     if ratio <= 0.02 or ratio >= 0.98:
         # Nearly everything or nearly nothing changed: too little to learn from.
         return None
     return -minutes / math.log(ratio)
+
+
+def replaced_with_source(
+    start: float, end: float, outdoor: float, minutes: float, source_per_hour: float
+) -> float:
+    """Return the share of the air an airing has replaced so far, from 0 to 1.
+
+    For the bar of an airing that is going on. Without a source it is the
+    share of the way to the outdoor value that the value went. With what the
+    room itself added meanwhile (`source_per_hour`, as for
+    `measured_time_constant`) the value went less far than the air did: the
+    share is that of the exchange whose balance ends where the value is.
+    """
+    span = start - outdoor
+    if span <= 0:
+        return 0.0
+    if source_per_hour <= 0 or minutes <= 0:
+        return min(1.0, max(0.0, (start - end) / span))
+    hours = minutes / 60
+    # From next to nothing replaced to all but a thousandth of the air.
+    slow, fast = 1e-6, -math.log(0.001) / hours
+    if end >= _left_after(start, outdoor, hours, source_per_hour, slow):
+        return 0.0
+    if end <= _left_after(start, outdoor, hours, source_per_hour, fast):
+        return 1.0
+    rate = _exchange_rate(start, end, outdoor, hours, source_per_hour, slow, fast)
+    return 1.0 - math.exp(-rate * hours)
+
+
+def _left_after(
+    start: float, outdoor: float, hours: float, source_per_hour: float, rate: float
+) -> float:
+    """What `rate` air changes per hour leave of the start value after `hours`."""
+    balance = outdoor + source_per_hour / rate
+    return balance + (start - balance) * math.exp(-rate * hours)
+
+
+def _exchange_rate(
+    start: float,
+    end: float,
+    outdoor: float,
+    hours: float,
+    source_per_hour: float,
+    slow: float,
+    fast: float,
+) -> float | None:
+    """Return the air changes per hour whose balance ends at `end`.
+
+    Looked for between `slow` and `fast`; None when `end` is not between
+    what those two leave.
+    """
+    if not (
+        _left_after(start, outdoor, hours, source_per_hour, fast)
+        < end
+        < _left_after(start, outdoor, hours, source_per_hour, slow)
+    ):
+        return None
+    # More exchange always leaves less, so halving the range finds it.
+    for _ in range(60):
+        rate = (slow + fast) / 2
+        if _left_after(start, outdoor, hours, source_per_hour, rate) > end:
+            slow = rate
+        else:
+            fast = rate
+    return (slow + fast) / 2
 
 
 def co2_after_presence(

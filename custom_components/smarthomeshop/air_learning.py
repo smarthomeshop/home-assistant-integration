@@ -17,6 +17,7 @@ from typing import Any
 
 from .air_physics import (
     CO2_PER_PERSON_M3_H,
+    MOISTURE_PER_PERSON_G_H,
     OUTDOOR_CO2_PPM,
     absolute_humidity_at,
     measured_time_constant,
@@ -123,28 +124,35 @@ def learn_from_airing(
     # the balance an estimate runs on adds who is in the room again, and
     # would count them twice on a time that already had them in it.
     occupied = bool(people and people > 0)
-    breathed = 0.0
+    breathed = moisture = 0.0
     if occupied and volume and volume > 0:
         breathed = people * CO2_PER_PERSON_M3_H / volume * 1_000_000
+        # In grams per m3 an hour, as the humidity is compared.
+        moisture = people * MOISTURE_PER_PERSON_G_H / volume
+    # Without the size of the room nothing says what its people added: such
+    # an airing is not learned from, rather than read as a slower window.
+    sized = bool(breathed) or not occupied
     # CO2 is the cleanest tracer: nothing in the room stores or releases it.
-    # Without the size of the room nothing says what its people added.
     co2_time = None
-    if breathed or not occupied:
+    if sized:
         co2_time = _decay(start, end, {"co2": outdoor.get("co2") or OUTDOOR_CO2_PPM},
                           "co2", minutes, MIN_CO2_SPAN, breathed)
     # Moisture mixes by its vapour pressure: every reading is taken at the
     # room's temperature as the window opened before the drop is measured.
-    # People add moisture as well, and nothing says how much: the moisture
-    # of an airing with somebody in the room is not learned from.
+    # Who was in the room added moisture as well, which is taken out as
+    # their CO2 is: a room that is aired while it is in use goes on learning.
     room_temperature = start.get("temperature")
-    humidity_time = None if occupied else _decay(
-        _moisture_at(start, room_temperature),
-        _moisture_at(end, room_temperature),
-        _moisture_at(outdoor, room_temperature),
-        "absolute_humidity",
-        minutes,
-        MIN_HUMIDITY_SPAN,
-    )
+    humidity_time = None
+    if sized:
+        humidity_time = _decay(
+            _moisture_at(start, room_temperature),
+            _moisture_at(end, room_temperature),
+            _moisture_at(outdoor, room_temperature),
+            "absolute_humidity",
+            minutes,
+            MIN_HUMIDITY_SPAN,
+            moisture,
+        )
     if co2_time is not None:
         air_time, seen["tracer"] = co2_time, "co2"
     elif humidity_time is not None:

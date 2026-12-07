@@ -124,12 +124,15 @@ def test_measured_time_constant_takes_out_what_the_room_itself_added():
         assert physics.measured_time_constant(1500, end, 420, minutes, breathed) == pytest.approx(
             constant, rel=1e-6
         ), (constant, minutes)
-    # Also where the room got stuffier with the window open: a low start
-    # behind a slow window, which a plain drop cannot make anything of.
+    # A room that got stuffier with the window open teaches nothing, as it
+    # did before: one person behind this slow window makes that rise, and so
+    # do two behind a faster one, and nothing counts who was in.
     rose = physics.co2_after_presence(600, 1, 40, 30, 60 / 110)
     assert rose > 700
     assert physics.measured_time_constant(600, rose, 420, 30) is None
-    assert physics.measured_time_constant(600, rose, 420, 30, breathed) == pytest.approx(110, rel=1e-6)
+    assert physics.measured_time_constant(600, rose, 420, 30, breathed) is None
+    assert physics.measured_time_constant(600, 600, 420, 30, breathed) is None
+    assert physics.measured_time_constant(600, 599, 420, 30, breathed) is not None
     # Nothing added is the plain drop.
     plain = 420 + (1400 - 420) * math.exp(-6 / 4)
     assert physics.measured_time_constant(1400, plain, 420, 6, 0.0) == pytest.approx(4)
@@ -139,11 +142,47 @@ def test_measured_time_constant_takes_out_what_the_room_itself_added():
     assert physics.measured_time_constant(1500, 1500 + breathed / 2, 420, 30, breathed) is None
     assert physics.measured_time_constant(1500, 1800, 420, 30, breathed) is None
     assert physics.measured_time_constant(1500, 425, 420, 30, breathed) is None
+    # (With a fiftieth of a person, so that the CO2 still falls behind the
+    # slowest of these windows.)
     for share, taught in ((0.985, False), (0.97, True), (0.03, True), (0.015, False)):
         rate = -math.log(share) / 0.5
-        end = physics.co2_after_presence(1500, 1, 40, 30, rate)
-        assert (physics.measured_time_constant(1500, end, 420, 30, breathed) is not None) is taught, share
+        end = physics.co2_after_presence(1500, 0.02, 40, 30, rate)
+        assert end < 1500
+        assert (physics.measured_time_constant(1500, end, 420, 30, breathed / 50) is not None) is taught, share
         assert (physics.measured_time_constant(1500, 420 + 1080 * share, 420, 30) is not None) is taught, share
+
+
+def test_the_share_of_the_air_replaced_counts_what_the_room_itself_added():
+    breathed = physics.CO2_PER_PERSON_M3_H / 40 * 1_000_000
+    # The example again: half an hour behind a window that takes an hour has
+    # replaced 39% of the air. The CO2 went only 22% of its way down.
+    end = physics.co2_after_presence(1500, 1, 40, 30, 1.0)
+    assert physics.replaced_with_source(1500, end, 420, 30, 0.0) == pytest.approx(0.22, abs=0.005)
+    assert physics.replaced_with_source(1500, end, 420, 30, breathed) == pytest.approx(1 - math.exp(-0.5), abs=1e-6)
+    # For any window and any minute it is the share that window replaced.
+    for constant, minutes in ((4, 3), (15, 30), (60, 10), (110, 45), (110, 1)):
+        end = physics.co2_after_presence(1500, 1, 40, minutes, 60 / constant)
+        assert physics.replaced_with_source(1500, end, 420, minutes, breathed) == pytest.approx(
+            1 - math.exp(-minutes / constant), abs=1e-6
+        ), (constant, minutes)
+    # Also where the CO2 rose meanwhile: air was replaced all the same.
+    rose = physics.co2_after_presence(600, 1, 40, 30, 60 / 110)
+    assert rose > 700
+    assert physics.replaced_with_source(600, rose, 420, 30, breathed) == pytest.approx(1 - math.exp(-30 / 110), abs=1e-6)
+    assert physics.replaced_with_source(600, rose, 420, 30, 0.0) == 0.0
+    # Where no exchange at all would leave it, or higher: nothing replaced.
+    assert physics.replaced_with_source(1500, 1500 + breathed / 2, 420, 30, breathed) == 0.0
+    assert physics.replaced_with_source(1500, 1900, 420, 30, breathed) == 0.0
+    # At the outdoor air, or under it: everything.
+    assert physics.replaced_with_source(1500, 420, 420, 30, breathed) == 1.0
+    assert physics.replaced_with_source(1500, 400, 420, 30, breathed) == 1.0
+    # Without a source it is the way the value went, also before any time
+    # has passed, and nothing for a start at or under the outdoor value.
+    assert physics.replaced_with_source(1500, 960, 420, 10, 0.0) == pytest.approx(0.5)
+    assert physics.replaced_with_source(1500, 960, 420, 0, breathed) == pytest.approx(0.5)
+    assert physics.replaced_with_source(1500, 1600, 420, 10, 0.0) == 0.0
+    assert physics.replaced_with_source(1500, 300, 420, 10, 0.0) == 1.0
+    assert physics.replaced_with_source(420, 400, 420, 10, breathed) == 0.0
 
 
 def test_co2_builds_up_while_people_are_in_a_closed_room():

@@ -238,40 +238,66 @@ def test_cooling_says_both_ends_of_the_airing():
     # A room that is stuffy and warm at once asks for its CO2 and cools down
     # as well: its message has no time either, and says the same two ends.
     # How warm it is goes next to the CO2, as that is what the airing ends on.
-    warm = {"minutes": None, "cool_to": 24.0, "temperature": 27.5}
+    # With the outdoor air next to it, in the sentence its card has.
+    warm = {"minutes": None, "cool_to": 24.0, "temperature": 27.5, "outdoor_temperature": 17.6}
     _title, stuffy = build_message("recommend", _room(**warm), "en")
     assert stuffy == (
-        "CO2 is at 1420 ppm. It is 27.5 °C inside. "
+        "CO2 is at 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. "
         "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
     )
-    for language, sentence in {
+    both_known = {
+        "en": "It is 27.5 °C inside and 17.6 °C outside.",
+        "nl": "Het is binnen 27,5 °C en buiten 17,6 °C.",
+        "de": "Es sind innen 27,5 °C und außen 17,6 °C.",
+        "fr": "Il fait 27,5 °C dedans et 17,6 °C dehors.",
+        "es": "Hay 27,5 °C dentro y 17,6 °C fuera.",
+    }
+    inside_only = {
         "en": "It is 27.5 °C inside.",
         "nl": "Binnen is het 27,5 °C.",
         "de": "Drinnen sind es 27,5 °C.",
         "fr": "Il fait 27,5 °C à l'intérieur.",
         "es": "Dentro hay 27,5 °C.",
-    }.items():
+    }
+    for language in both_known:
         # The same message as without it, with that one sentence after the reason.
         _title, plain = build_message("recommend", _room(minutes=None, cool_to=24.0), language)
         _title, message = build_message("recommend", _room(**warm), language)
-        assert sentence not in plain, language
-        assert message == plain.replace(". ", f". {sentence} ", 1), (language, message)
+        assert both_known[language] not in plain and inside_only[language] not in plain, language
+        assert message == plain.replace(". ", f". {both_known[language]} ", 1), (language, message)
+        # Nothing known about outside: how warm the room is, on its own.
+        _title, message = build_message("recommend", _room(**{**warm, "outdoor_temperature": None}), language)
+        assert message == plain.replace(". ", f". {inside_only[language]} ", 1), (language, message)
     # Whatever the reason it names: an estimate, or its humidity.
     _title, stale = build_message("recommend", _room(**warm, co2_estimated=True), "en")
-    assert stale.startswith("The air is getting stale. It is 27.5 °C inside. Open a window ")
+    assert stale.startswith("The air is getting stale. It is 27.5 °C inside and 17.6 °C outside. Open a window ")
     _title, damp = build_message("recommend", _room(**warm, reason="humidity"), "en")
-    assert damp.startswith("Humidity is 58%. It is 27.5 °C inside. Open a window ")
-    # A room that asks to cool down says the outdoor air instead, and a room
-    # that only shares its window with one that cools down is not the warm one.
-    _title, cool = build_message("recommend", _room(**cooling, temperature=27.5), "en")
-    assert cool == expected["en"]
+    assert damp.startswith("Humidity is 58%. It is 27.5 °C inside and 17.6 °C outside. Open a window ")
+    # A room that asks to cool down says that sentence as its reason, once,
+    # in place of "It is cooler outside", which the next sentence says
+    # anyway. Without its own temperature it names the outdoor air (above).
+    for language, sentence in both_known.items():
+        _title, cool = build_message("recommend", _room(**cooling, temperature=27.5), language)
+        assert cool.startswith(f"{sentence} "), (language, cool)
+        assert cool.count("°C") == 3, (language, cool)
+        assert cool[len(sentence) + 1:] == expected[language].split(". ", 1)[1], (language, cool)
+    # The day Sol named: 28 inside and 25 outside. The room cannot get down
+    # to 24 on that air, and the message says both ends, so it does not
+    # promise that it will.
+    _title, mild = build_message("recommend", _room(**{**cooling, "temperature": 28.0, "outdoor_temperature": 25.0}), "en")
+    assert mild == (
+        "It is 28.0 °C inside and 25.0 °C outside. "
+        "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
+    )
+    # A room that only shares its window with one that cools down is not
+    # the warm one.
     _title, other = build_message(
         "recommend", _room(**warm, cool_rooms=["Bathroom"], also_for=["Bathroom"], also_cooling=True), "en"
     )
     assert other.startswith("CO2 is at 1420 ppm. Open a window ")
     # Among the rooms that cool down at a shared window, it is.
     _title, both = build_message("recommend", _room(**warm, cool_rooms=["Bedroom", "Bathroom"]), "en")
-    assert both.startswith("CO2 is at 1420 ppm. It is 27.5 °C inside. Open a window ")
+    assert both.startswith("CO2 is at 1420 ppm. It is 27.5 °C inside and 17.6 °C outside. Open a window ")
     assert both.endswith("until it is down to 24 °C in Bedroom and Bathroom.")
     # Only this room cools down at its own window: it is "the room".
     _title, alone = build_message("recommend", _room(**cooling, cool_rooms=["Bedroom"]), "en")

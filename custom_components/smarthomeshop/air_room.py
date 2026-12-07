@@ -888,6 +888,10 @@ def step_room(
             closing=session.get("close_reason"),
             outdoor_seen=bool(session.get("outdoor_seen"))
             or (session.get("outdoor") or {}).get("temperature") is not None,
+            # Who is in the room goes on breathing while it is aired.
+            people=people,
+            present=_people(session.get("presence")),
+            volume=volume,
         )
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
@@ -943,6 +947,8 @@ def step_room(
             "borrowed": bool(session.get("borrowed")),
             "remaining_minutes": progress["remaining_minutes"],
             "extended": progress["extended"],
+            # With who is in the room the window does not get the air fresh.
+            "unreachable": progress["unreachable"],
             "replaced": progress["replaced"],
             "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],

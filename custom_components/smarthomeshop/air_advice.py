@@ -14,6 +14,7 @@ import math
 from typing import Any
 
 from .air_physics import (
+    CO2_PER_PERSON_M3_H,
     OUTDOOR_CO2_PPM,
     absolute_humidity,
     absolute_humidity_at,
@@ -22,10 +23,12 @@ from .air_physics import (
     fraction_replaced,
     fraction_to_reach,
     humidity_after_full_exchange,
+    measured_time_constant,
     minutes_to_replace,
     minutes_until_co2,
     minutes_until_drop,
     relative_humidity_from_absolute,
+    replaced_with_source,
     saturation_vapour_pressure,
     surface_relative_humidity,
     surface_temperature,
@@ -705,6 +708,9 @@ def airing_progress(
     co2_measured: bool = False,
     closing: str | None = None,
     outdoor_seen: bool = False,
+    people: float | None = None,
+    present: float | None = None,
+    volume: float | None = None,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -748,12 +754,28 @@ def airing_progress(
 
     `co2_measured`: the CO2 target was judged by a reading during this
     airing, also when the sensor missed its start.
+
+    Who is in the room goes on breathing while it is aired: `people` is how
+    many are in it now, `present` how many were on average since the window
+    opened (None for either: nobody knows) and `volume` the room they are
+    in, in m3. Its CO2 then falls towards what they and the window leave
+    between them, not towards the outdoor air. The share of the air that is
+    replaced and the minutes still to go count that in, and an airing that
+    cannot get the CO2 down to where it is done while they are in says so
+    (`unreachable`).
     """
     settings = settings or AirSettings()
     targets = targets or {}
     replaced = (
         fraction_replaced(elapsed_minutes, time_constant) if time_constant else None
     )
+    # What who is in the room adds to its CO2, in ppm an hour: on average
+    # since the window opened, and now.
+    breathed = _breathed(present, volume)
+    breathing = _breathed(people, volume)
+    # Somebody was in and nothing says what they added: the size of the room
+    # is not known.
+    unsized = bool(present and present > 0) and not breathed
     # A held reading is the sensor's last one: it still judges the airing, so
     # one missed reading does not hand the decision to the clock.
     measured_co2 = now.co2 is not None and (not now.co2_estimated or now.co2_held)
@@ -761,10 +783,16 @@ def airing_progress(
         measured_co2
         and start.co2 is not None
         and start.co2 - OUTDOOR_CO2_PPM > 150
+        and not unsized
     ):
-        # The CO2 sensor shows directly how much of the old air is gone.
-        measured = (start.co2 - now.co2) / (start.co2 - OUTDOOR_CO2_PPM)
-        replaced = min(1.0, max(0.0, measured))
+        # The CO2 sensor shows directly how much of the old air is gone. With
+        # somebody in the room it fell less than the air was replaced: the
+        # share is then that of the exchange whose balance ends at the
+        # reading, as the room learns it. Without the size of the room the
+        # fall says too little, and the time is what there is.
+        replaced = replaced_with_source(
+            start.co2, now.co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
+        )
         replaced_from = "co2"
     else:
         replaced_from = "time" if replaced is not None else None
@@ -801,11 +829,51 @@ def airing_progress(
         and need_score(now.co2, settings.co2_good, settings.co2_action, settings.co2_urgent)
         >= hold_levels(settings)["co2"]
     )
+    # With who is in the room now, this window does not get the CO2 down to
+    # where the airing is done.
+    unreachable = False
+    # The minutes until an estimate that still asks is under the level down
+    # to which it keeps the window open.
+    held_for = None
+    if asks and not measured_co2:
+        held_for, unreachable = _minutes_with_source(
+            now.co2,
+            _value_at_need(
+                hold_levels(settings)["co2"],
+                settings.co2_good,
+                settings.co2_action,
+                settings.co2_urgent,
+            ),
+            breathing,
+            time_constant,
+        )
     if measured_co2 and co2_target is not None:
         # Also when the sensor missed the start: its reading now still says
         # whether the air is fresh, only the share replaced is then guessed.
         reached = now.co2 <= co2_target + 50
-        checks.append((reached, _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)))
+        to_go = _minutes_to_go(now.co2, co2_target, OUTDOOR_CO2_PPM, time_constant)
+        if breathing and not reached:
+            # Somebody is in the room: the minutes are counted to where the
+            # airing is done, which the CO2 may only creep up to. What the
+            # readings of this airing showed of the window counts before
+            # the plan, when they showed enough: the window may be open
+            # wider than the plan took it for.
+            shown = (
+                measured_time_constant(
+                    start.co2, now.co2, OUTDOOR_CO2_PPM, elapsed_minutes, breathed
+                )
+                if start.co2 is not None
+                else None
+            )
+            to_go, unreachable = _minutes_with_source(
+                now.co2, co2_target + 50, breathing, shown or time_constant
+            )
+            if start.co2 is not None and now.co2 >= start.co2:
+                # No lower than as the window opened. A rise is not read as
+                # an exchange, and the plan would promise minutes that these
+                # readings contradict: this window does not get it down.
+                to_go, unreachable = None, True
+        checks.append((reached, to_go))
         sensed = True
     elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
         # The sensor measured the start or the airing, and went quiet since.
@@ -814,7 +882,7 @@ def airing_progress(
         # Never measured, only estimated from presence: the time decides, as
         # planned, and no sensor stopped reporting.
         clocked = True
-        checks.append((time_done and not asks, None))
+        checks.append((time_done and not asks, held_for))
     humidity_target = targets.get("absolute_humidity")
     # The room is about as humid as the outdoor air: airing longer does not
     # dry it any more.
@@ -873,7 +941,7 @@ def airing_progress(
     if unmeasured:
         # Without its reading a target can only be judged by the planned time,
         # and never before it: no airing ends early on a sensor that went away.
-        checks.append(((time_done and not asks) or cool_unknown, None))
+        checks.append(((time_done and not asks) or cool_unknown, held_for))
     if not checks and not humid:
         # No target to reach: a routine airing, or a room that follows the
         # time of its request. A CO2 reading in the good range says the air
@@ -976,6 +1044,9 @@ def airing_progress(
         "replaced_from": replaced_from,
         "remaining_minutes": remaining,
         "extended": extended and not close_reason,
+        # Past its time, and with who is in the room this window does not
+        # get the CO2 down to where the airing is done.
+        "unreachable": unreachable and extended and not close_reason,
         "cooled": _rounded(cooled, 1),
         "unmeasured": unmeasured,
         "timed": timed and enough and not close_reason,
@@ -991,6 +1062,42 @@ def airing_progress(
         # A reading of the room itself judges the airing, not only the clock.
         "judged": sensed,
     }
+
+
+def _breathed(people: float | None, volume: float | None) -> float:
+    """Return what `people` add to the CO2 of a room of `volume` m3, in ppm an hour."""
+    if not people or people <= 0 or not volume or volume <= 0:
+        return 0.0
+    return people * CO2_PER_PERSON_M3_H / volume * 1_000_000
+
+
+def _value_at_need(need: int, comfortable: float, action: float, urgent: float) -> float:
+    """Return the lowest measurement that `need_score` gives `need` for."""
+    edge = need - 0.5
+    if edge <= ACTION_NEED:
+        return comfortable + (action - comfortable) * edge / ACTION_NEED
+    return action + (urgent - action) * (edge - ACTION_NEED) / (100 - ACTION_NEED)
+
+
+def _minutes_with_source(
+    current: float, level: float, source_per_hour: float, time_constant: float | None
+) -> tuple[float | None, bool]:
+    """Return the minutes until the CO2 is down to `level`, and whether it gets there.
+
+    With `source_per_hour` added in the room, the CO2 falls towards the
+    balance of that and what the open window takes away, which lies above
+    the outdoor air. A balance at or above the level is never under it: no
+    minutes, and the second value says so. Without a time constant nothing
+    is known of either.
+    """
+    if not time_constant:
+        return None, False
+    balance = OUTDOOR_CO2_PPM + source_per_hour * time_constant / 60
+    if level <= balance:
+        return None, True
+    if current <= level:
+        return 0.0, False
+    return time_constant * math.log((current - balance) / (level - balance)), False
 
 
 def _minutes_to_go(

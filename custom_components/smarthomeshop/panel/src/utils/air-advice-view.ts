@@ -13,6 +13,8 @@ export interface AirAiring {
   remaining_minutes: number | null;
   /** Past the planned time, because the air is not fresh yet. */
   extended?: boolean;
+  /** Past its time, and with who is in the room the window does not get the air fresh. */
+  unreachable?: boolean;
   replaced: number | null;
   /** Measured by the CO2 sensor, or worked out from the time. */
   replaced_from?: 'co2' | 'time' | null;
@@ -647,18 +649,18 @@ const OPEN_VIA_ONE: Record<string, string> = {
 
 /** To cool down through another room: once it is known to help, or for when it does. */
 const COOL_VIA: Record<string, [now: string, later: string]> = {
-  'one,one': ['Open a window in {rooms} and keep the door open to let cooler air in.', 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.'],
-  'one,many': ['Open a window in {rooms} and keep the doors open to let cooler air in.', 'Open a window in {rooms} and keep the doors open once it is cooler outside than inside.'],
-  'many,one': ['Open the windows in {rooms} and keep the door open to let cooler air in.', 'Open the windows in {rooms} and keep the door open once it is cooler outside than inside.'],
-  'many,many': ['Open the windows in {rooms} and keep the doors open to let cooler air in.', 'Open the windows in {rooms} and keep the doors open once it is cooler outside than inside.'],
+  'one,one': ['Open a window in {rooms} and keep the door open for as long as it stays cooler outside.', 'Open a window in {rooms} and keep the door open once it is cooler outside than inside.'],
+  'one,many': ['Open a window in {rooms} and keep the doors open for as long as it stays cooler outside.', 'Open a window in {rooms} and keep the doors open once it is cooler outside than inside.'],
+  'many,one': ['Open the windows in {rooms} and keep the door open for as long as it stays cooler outside.', 'Open the windows in {rooms} and keep the door open once it is cooler outside than inside.'],
+  'many,many': ['Open the windows in {rooms} and keep the doors open for as long as it stays cooler outside.', 'Open the windows in {rooms} and keep the doors open once it is cooler outside than inside.'],
 };
 
 /** The same once it helps, with the temperature this room goes down to. */
 const COOL_VIA_UNTIL: Record<string, string> = {
-  'one,one': 'Open a window in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
-  'one,many': 'Open a window in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
-  'many,one': 'Open the windows in {rooms} and keep the door open to let cooler air in, until this room is down to {target}.',
-  'many,many': 'Open the windows in {rooms} and keep the doors open to let cooler air in, until this room is down to {target}.',
+  'one,one': 'Open a window in {rooms} and keep the door open for as long as it stays cooler outside, until this room is down to {target}.',
+  'one,many': 'Open a window in {rooms} and keep the doors open for as long as it stays cooler outside, until this room is down to {target}.',
+  'many,one': 'Open the windows in {rooms} and keep the door open for as long as it stays cooler outside, until this room is down to {target}.',
+  'many,many': 'Open the windows in {rooms} and keep the doors open for as long as it stays cooler outside, until this room is down to {target}.',
 };
 
 /**
@@ -785,6 +787,9 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
       : ['Window open for {elapsed} minutes. The temperature is unknown now, so the CO2 decides when it is done.', { elapsed }];
   }
   if (airing.extended) {
+    // With who is in the room this window does not get the CO2 down to
+    // where the airing is done: no number of minutes, so say what helps.
+    if (airing.unreachable) return ['Window open for {elapsed} minutes. With somebody in the room, the air does not get fresh this way. Open the window wider if you can.', { elapsed }];
     const remaining = airing.remaining_minutes;
     if (!remaining) return ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open a little longer.', { elapsed }];
     return remaining === 1
@@ -934,7 +939,10 @@ export const airHeadline = (
         // Rooms that share a window say the time of its one request.
         const minutes = airPlannedMinutes(advice);
         if (minutes == null) {
-          // To cool the room. Without an outdoor temperature, say when it helps.
+          // To cool the room. The sentence has both ends of that airing,
+          // as its message has: it lasts while it is cooler outside, which
+          // on a mild day ends it before the room is down to its
+          // temperature. Without an outdoor temperature, say when it helps.
           const known = advice.outdoor_temperature != null;
           const many = windows === 'many';
           // Where this room goes down to, when it is this room that cools:
@@ -945,8 +953,8 @@ export const airHeadline = (
             : null;
           if (via.length && target) return [COOL_VIA_UNTIL[`${windows},${doors}`], { rooms: via, target }];
           if (via.length) return [COOL_VIA[`${windows},${doors}`][known ? 0 : 1], { rooms: via }];
-          if (target) return [many ? 'Open the windows to let cooler air in, until the room is down to {target}.' : 'Open a window to let cooler air in, until the room is down to {target}.', { target }];
-          if (known) return [many ? 'Open the windows to let cooler air in.' : 'Open a window to let cooler air in.'];
+          if (target) return [many ? 'Open the windows for as long as it stays cooler outside, until the room is down to {target}.' : 'Open a window for as long as it stays cooler outside, until the room is down to {target}.', { target }];
+          if (known) return [many ? 'Open the windows for as long as it stays cooler outside.' : 'Open a window for as long as it stays cooler outside.'];
           return [many ? 'Open the windows once it is cooler outside than inside.' : 'Open a window once it is cooler outside than inside.'];
         }
         if (minutes === 1) {

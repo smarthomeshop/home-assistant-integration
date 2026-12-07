@@ -24,6 +24,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "mould": "Over the past day the estimated humidity near the coldest wall was about {surface}%. If it stays that high, mould can grow.",
         "cooling": "It is cooler outside ({outdoor} °C).",
         "warm": "It is {temperature} °C inside.",
+        "temperatures": "It is {indoor} °C inside and {outdoor} °C outside.",
         "duration_one": "1 minute",
         "duration_many": "{minutes} minutes",
         "open": "Open {window} for about {duration}.",
@@ -97,6 +98,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "mould": "Het afgelopen etmaal was de geschatte luchtvochtigheid bij de koudste muur ongeveer {surface}%. Blijft dat zo, dan kan er schimmel groeien.",
         "cooling": "Buiten is het koeler ({outdoor} °C).",
         "warm": "Binnen is het {temperature} °C.",
+        "temperatures": "Het is binnen {indoor} °C en buiten {outdoor} °C.",
         "duration_one": "1 minuut",
         "duration_many": "{minutes} minuten",
         "open": "Zet {window} ongeveer {duration} open.",
@@ -170,6 +172,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "mould": "Am vergangenen Tag lag die geschätzte Luftfeuchtigkeit an der kältesten Wand bei etwa {surface}%. Bleibt das so, kann sich Schimmel bilden.",
         "cooling": "Draußen ist es kühler ({outdoor} °C).",
         "warm": "Drinnen sind es {temperature} °C.",
+        "temperatures": "Es sind innen {indoor} °C und außen {outdoor} °C.",
         "duration_one": "1 Minute",
         "duration_many": "{minutes} Minuten",
         "open": "Öffnen Sie {window} für etwa {duration}.",
@@ -243,6 +246,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "mould": "Ces dernières 24 heures, l'humidité estimée près du mur le plus froid était d'environ {surface}%. Si cela dure, de la moisissure peut se former.",
         "cooling": "Il fait plus frais dehors ({outdoor} °C).",
         "warm": "Il fait {temperature} °C à l'intérieur.",
+        "temperatures": "Il fait {indoor} °C dedans et {outdoor} °C dehors.",
         "duration_one": "1 minute",
         "duration_many": "{minutes} minutes",
         "open": "Ouvrez {window} pendant environ {duration}.",
@@ -316,6 +320,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "mould": "En el último día, la humedad estimada junto a la pared más fría fue de un {surface}%. Si sigue así, puede aparecer moho.",
         "cooling": "Fuera hace más fresco ({outdoor} °C).",
         "warm": "Dentro hay {temperature} °C.",
+        "temperatures": "Hay {indoor} °C dentro y {outdoor} °C fuera.",
         "duration_one": "1 minuto",
         "duration_many": "{minutes} minutos",
         "open": "Abre {window} durante aproximadamente {duration}.",
@@ -397,6 +402,16 @@ def _number(value: Any, digits: int = 0, text: dict[str, str] | None = None) -> 
     shown = f"{value:.{digits}f}"
     # Written as the language writes it: 1,5 °C in Dutch, German, French and Spanish.
     return shown.replace(".", text["decimal"]) if text else shown
+
+
+def _temperatures(room: dict[str, Any], text: dict[str, str]) -> str | None:
+    """Return how warm it is in the room and outside, when both are known."""
+    indoor, outdoor = room.get("temperature"), room.get("outdoor_temperature")
+    if indoor is None or outdoor is None:
+        return None
+    return text["temperatures"].format(
+        indoor=_number(indoor, 1, text), outdoor=_number(outdoor, 1, text)
+    )
 
 
 def _warmer_outside(room: dict[str, Any]) -> bool:
@@ -565,7 +580,11 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
             else text["mould"].format(surface=_number(surface))
         )
     elif reason == "cooling":
-        why = text["cooling"].format(outdoor=_number(room.get("outdoor_temperature"), 1, text))
+        # Both temperatures in the sentence of the card. A room that did not
+        # say its own names the outdoor air.
+        why = _temperatures(room, text) or text["cooling"].format(
+            outdoor=_number(room.get("outdoor_temperature"), 1, text)
+        )
     else:
         why = text["stale"]
 
@@ -607,8 +626,12 @@ def _message(kind: str, room: dict[str, Any], language: str | None) -> tuple[str
         if reason != "cooling" and name in cooling and room.get("temperature") is not None:
             # This room names another reason and cools down as well: how
             # warm it is goes next to that reason, as that is what its
-            # airing ends on.
-            why = f"{why} {text['warm'].format(temperature=_number(room.get('temperature'), 1, text))}"
+            # airing ends on. With the outdoor air next to it when that is
+            # known, as on its card.
+            warm = _temperatures(room, text) or text["warm"].format(
+                temperature=_number(room.get("temperature"), 1, text)
+            )
+            why = f"{why} {warm}"
         until = text["cool_until_in" if via or cooling != [name] else "cool_until_room"].format(
             rooms=_names(cooling, text),
             target=_number(target, 0 if float(target).is_integer() else 1, text),

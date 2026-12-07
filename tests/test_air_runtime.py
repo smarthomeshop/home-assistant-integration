@@ -3537,9 +3537,10 @@ def test_a_stuffy_room_that_is_warm_as_well_is_told_both_ends_of_its_airing(monk
     # The CO2 is what the room asks for, and it cools down as well: no time.
     room = data["bedroom"]
     assert (room["reason"], room["minutes"], room["cool_to"]) == ("co2", None, 24.0)
-    # How warm it is goes next to the CO2: that is what the airing ends on.
+    # How warm it is goes next to the CO2, with the outdoor air: that is
+    # what the airing ends on.
     assert coordinator.hass.calls[0][2]["message"] == (
-        "CO2 is at 1700 ppm. It is 28.0 °C inside. "
+        "CO2 is at 1700 ppm. It is 28.0 °C inside and 6.0 °C outside. "
         "Open a window for as long as it stays cooler outside, until the room is down to 24 °C."
     )
 
