@@ -1880,7 +1880,7 @@ export class AirAdviceSection extends LitElement {
       : null;
     const samples = Number(advice?.model?.exchange_samples) || 0;
     const through = !room.plan.has_window && room.plan.via_names.length ? this._list(room.plan.via_names) : '';
-    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null, Boolean(airing?.sensors_changed?.length)));
+    const progressLabel = percent == null ? '' : this._p(airReplacedLabel(percent, Boolean(airing?.unmeasured), airing?.replaced_from ?? null, Boolean(airing?.sensors_changed?.length), Boolean(airing?.settles)));
     // No window in the floor plan and no way to one: the advice guesses one.
     const assumed = room.plan.route_source === 'assumed' && !airing;
     const said = this._notices[room.room_id];

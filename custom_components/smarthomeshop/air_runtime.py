@@ -97,6 +97,17 @@ _CLOSE_PRIORITY = ("heat", "cooled", "limit", "brief", "long", "not_cooler", "hu
 # The heat of a room behind the window is about that room alone as well,
 # while the room at the window still loses warmth through it.
 _WINDOW_LIMITS = ("heat", "cooled", "limit", "brief", "long")
+# What an airing says once its window is to close, as `airing_progress`
+# says of a room that closes by itself: none of its minutes are left, and
+# nothing that is only said of an airing that goes on.
+_CLOSED = {
+    "remaining_minutes": 0,
+    "extended": False,
+    "closes_first": False,
+    "unreachable": False,
+    "open_wider": False,
+    "settles": False,
+}
 # The advice takes these back once it is clearly cooler outside again: their
 # message then comes off the phones, and may be sent again.
 _TAKEN_BACK = ("heat", "not_cooler")
@@ -2407,6 +2418,8 @@ def _share_windows(
             for member in windows[room_id]
         )
 
+    # The rooms whose window is to close, for themselves or for another.
+    closed: list[str] = []
     for room_id in airing:
         room = data[room_id]
         nearby = [room_id, *sorted(linked[room_id] - {room_id})]
@@ -2432,6 +2445,7 @@ def _share_windows(
                 source = owner
             room["state"] = "close_window"
             room["close_reason"] = reason
+            closed.append(room_id)
             if source != room_id:
                 room["close_from"] = {
                     "room_name": data[source]["room_name"],
@@ -2525,6 +2539,14 @@ def _share_windows(
                 # warmth in, as the card of a room it stays open for says.
                 "closes_first": bool(closing),
             }
+
+    for room_id in closed:
+        # The window closes for every room at it, also for one that had
+        # minutes left or was still told to open it wider: what its airing
+        # says is that of a room that closes by itself. Whether its own
+        # air was fresh (`unfinished`) stays. After every room is looked
+        # at, as a room that waits reads what the others said themselves.
+        data[room_id]["airing"] = {**data[room_id]["airing"], **_CLOSED}
 
     speakers: dict[str, list[str]] = {}
     for room_id in airing:

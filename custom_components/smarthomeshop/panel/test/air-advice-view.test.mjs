@@ -623,12 +623,29 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.39, extended: true, unreachable: true } })), null);
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.39, extended: true, unreachable: false } })), 39);
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.6, extended: true, closes_first: true } })), 60);
-  // Unless the window leaves the CO2 where the air is fine: the airing is
-  // then done once nearly all of the air is replaced, and the bar is the
-  // one thing on the card that says how far along that is.
+  // Unless the airing ends once nearly all of the air is replaced: the
+  // bar is then the one thing on the card that says how far along it is,
+  // and its line says where it ends.
   const settling = { replaced: 0.78, replaced_from: 'co2', extended: true, unreachable: true, open_wider: true, settles: true };
   assert.equal(airReplacedPercent(advice({ state: 'airing', airing: settling })), 78);
-  assert.deepEqual(airReplacedLabel(78, false, 'co2'), ['About {percent}% of the air is replaced.', { percent: 78 }]);
+  const ends = 'About {percent}% of the air is replaced. The airing is done at about 95%.';
+  assert.deepEqual(airReplacedLabel(78, false, 'co2', false, true), [ends, { percent: 78 }]);
+  assert.deepEqual(airReplacedLabel(94, false, 'co2', false, true), [ends, { percent: 94 }]);
+  // At the 95% the airing is done or about to be: nothing to add.
+  assert.deepEqual(airReplacedLabel(95, false, 'co2', false, true), ['Nearly all of the air is replaced.']);
+  // Any other bar says what it said.
+  for (const settles of [false, undefined]) {
+    assert.deepEqual(airReplacedLabel(78, false, 'co2', false, settles), ['About {percent}% of the air is replaced.', { percent: 78 }]);
+  }
+  // A share worked out from the time ends no airing, and says so.
+  assert.equal(airReplacedLabel(78, false, 'time', false, true)[0], 'About {percent}% of the air is replaced, estimated from how long the window has been open.');
+  assert.equal(airReplacedLabel(78, true, null, false, true)[0], 'About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.');
+  const worded = (language, source, values) => panelText({ language }, source, values);
+  assert.equal(worded('en', ends, { percent: 78 }), 'About 78% of the air is replaced. The airing is done at about 95%.');
+  assert.equal(worded('nl', ends, { percent: 78 }), 'Ongeveer 78% van de lucht is ververst. Bij ongeveer 95% is de luchtbeurt klaar.');
+  assert.equal(worded('de', ends, { percent: 78 }), 'Etwa 78% der Luft sind ausgetauscht. Bei etwa 95% ist die Lüftung fertig.');
+  assert.equal(worded('fr', ends, { percent: 78 }), "Environ 78% de l'air est renouvelé. L'aération est terminée à environ 95%.");
+  assert.equal(worded('es', ends, { percent: 78 }), 'Se ha renovado cerca del 78% del aire. La ventilación termina cerca del 95%.');
   for (const settles of [false, undefined, null]) {
     assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, settles } })), null, String(settles));
   }
@@ -647,6 +664,34 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedPercent(advice({ state: 'close_window', close_reason: 'long', airing: { ...ended, unfinished_for: [] } })), 97);
   // While the window is open the list is not there, and would hide nothing.
   assert.equal(airReplacedPercent(advice({ state: 'airing', airing: ended })), 97);
+  // The window stays open for a room behind it, and the card counts down
+  // to where it closes for the warmth. That sentence names the other
+  // room and says nothing of this one: no bar under it.
+  const held = { elapsed_minutes: 20, planned_minutes: 12, replaced: 0.88, replaced_from: 'co2', waiting_for: ['Bathroom'], closes_first: true, remaining_minutes: 4 };
+  const counts = [
+    'Keep the window open about {remaining} more minutes for {rooms}, then close it to keep the warmth in.',
+    'Keep the window open about 1 more minute for {rooms}, then close it to keep the warmth in.',
+    'Open the window wider for {rooms} if you can, and close it in about {remaining} minutes to keep the warmth in.',
+    'Open the window wider for {rooms} if you can, and close it in about 1 minute to keep the warmth in.',
+  ];
+  for (const more of [{}, { remaining_minutes: 1 }, { waiting_unreachable: ['Bathroom'] }, { waiting_unreachable: ['Bathroom'], remaining_minutes: 1 }, { waiting_for: ['Bathroom', 'Landing'] }]) {
+    const card = advice({ state: 'airing', airing: { ...held, ...more } });
+    assert.ok(counts.includes(airHeadline(card, window, false)[0]), JSON.stringify(more));
+    assert.equal(airReplacedPercent(card), null, JSON.stringify(more));
+  }
+  // Any other sentence of a window that stays open for another room
+  // starts with how this room is, and the bar is this room's.
+  for (const more of [{ closes_first: false }, { closes_first: undefined }, { remaining_minutes: null }, { remaining_minutes: 0 }]) {
+    const card = advice({ state: 'airing', airing: { ...held, ...more } });
+    assert.equal(airHeadline(card, window, false)[0], 'The air here is fresh. Keep the window open a little longer for {rooms}.', JSON.stringify(more));
+    assert.equal(airReplacedPercent(card), 88, JSON.stringify(more));
+  }
+  // A room that counts down for itself says so of its own air.
+  for (const waiting_for of [[], undefined, null]) {
+    const card = advice({ state: 'airing', airing: { ...held, extended: true, waiting_for } });
+    assert.match(airHeadline(card, window, false)[0], /^Window open for \{elapsed\} minutes\. The air is not fresh yet/, String(waiting_for));
+    assert.equal(airReplacedPercent(card), 88, String(waiting_for));
+  }
   assert.deepEqual(airReplacedLabel(41), ['About {percent}% of the air is replaced.', { percent: 41 }]);
   assert.deepEqual(airReplacedLabel(97), ['Nearly all of the air is replaced.']);
   // Without a CO2 reading to show it, the line says the time is the basis.
@@ -782,6 +827,7 @@ test('every sentence is translated in every language', () => {
   }
   assert.equal(helps.size, 8);
   for (const percent of [40, 98]) collect(airReplacedLabel(percent));
+  collect(airReplacedLabel(40, false, 'co2', false, true));
   collect(airReplacedLabel(40, true));
   for (const percent of [40, 98]) collect(airReplacedLabel(percent, false, 'time'));
   sources.add(airBadge(advice({ snoozed_until: '2026-01-10T13:00:00Z' }), NOW).label);

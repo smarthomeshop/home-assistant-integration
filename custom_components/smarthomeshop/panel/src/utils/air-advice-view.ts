@@ -26,8 +26,8 @@ export interface AirAiring {
    */
   closes_first?: boolean;
   /**
-   * No minutes, and the window leaves the CO2 in the range where the air
-   * is fine: the share that is replaced says how far along the airing is.
+   * No minutes, and the airing ends once nearly all of the air is
+   * replaced: the share that is replaced says how far along it is.
    */
   settles?: boolean;
   /** Past its time and the air is not fresh yet, also once the window is to close. */
@@ -1528,8 +1528,13 @@ export const airPickerOpen = (path: readonly unknown[]): boolean => {
     || item.opened === true));
 };
 
-/** The line under the progress bar of an airing. */
-export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null, changed = false): AirPhrase => {
+/**
+ * The line under the progress bar of an airing. `settles` is for a card
+ * without minutes whose airing ends once nearly all of the air is
+ * replaced: the line then says where the bar ends, as nothing else on
+ * the card does.
+ */
+export const airReplacedLabel = (percent: number, unmeasured = false, from: string | null = null, changed = false, settles = false): AirPhrase => {
   // A sensor went quiet: the share is worked out from the time instead,
   // unless the CO2 sensor still measures it. A sensor that stopped or came
   // back during the airing (`changed`) is not compared with the start, but
@@ -1541,7 +1546,10 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
       ? ['Nearly all of the air is replaced, estimated from how long the window has been open.']
       : ['About {percent}% of the air is replaced, estimated from how long the window has been open.', { percent }];
   }
-  return percent >= 95 ? ['Nearly all of the air is replaced.'] : ['About {percent}% of the air is replaced.', { percent }];
+  if (percent >= 95) return ['Nearly all of the air is replaced.'];
+  return settles
+    ? ['About {percent}% of the air is replaced. The airing is done at about 95%.', { percent }]
+    : ['About {percent}% of the air is replaced.', { percent }];
 };
 
 /**
@@ -1550,9 +1558,10 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
  * a bar of replaced air would read as nearly done. It is shown again when
  * that temperature stopped reporting and the CO2 decides instead. None as
  * well once the card says that too little fresh air comes in, unless the
- * window leaves the CO2 where the air is fine: the airing then ends on the
- * share the bar shows. And none on a card that says to close for the air
- * of other rooms: the bar is that of this room.
+ * airing ends once nearly all of the air is replaced (`settles`): it then
+ * ends on the share the bar shows. And none on a card whose sentence is
+ * about other rooms, one that says to close for their air or counts down
+ * to where the window closes for them: the bar is that of this room.
  */
 export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
   const airing = advice?.airing;
@@ -1567,5 +1576,9 @@ export const airReplacedPercent = (advice: AirAdvice | null): number | null => {
   // The air here is fresh and the card says that of other rooms is not:
   // a full bar under their names would read as theirs.
   if (advice?.state === 'close_window' && airing?.unfinished_for?.length) return null;
+  // The window stays open for other rooms and the card counts down to
+  // where it closes for the warmth: that sentence names them and says
+  // nothing of this room, so a bar under it would read as theirs too.
+  if (airing?.waiting_for?.length && airing.closes_first && airing.remaining_minutes) return null;
   return Math.max(0, Math.min(100, Math.round(replaced * 100)));
 };

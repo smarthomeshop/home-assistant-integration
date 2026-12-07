@@ -1020,8 +1020,8 @@ def step_room(
             "closes_first": progress["closes_first"],
             # Too little fresh air comes in, whatever the minutes are.
             "open_wider": progress["open_wider"],
-            # No minutes, and the window leaves the CO2 in the range where
-            # the air is fine: the share replaced tells how far along it is.
+            # No minutes, and the airing ends once nearly all of the air
+            # is replaced: the share replaced tells how far along it is.
             "settles": progress["settles"],
             # Past its time and not done, also once the window is to close.
             "unfinished": progress["unfinished"],

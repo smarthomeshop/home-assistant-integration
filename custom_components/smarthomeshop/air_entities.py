@@ -411,9 +411,9 @@ class SmartHomeShopAiringBinarySensor(_AirEntity, BinarySensorEntity):
                     # the room (no minutes then), and whether opening the
                     # window wider would help, whatever the minutes are.
                     "extended", "closes_first", "unreachable", "open_wider",
-                    # No minutes, and the window leaves the CO2 in the range
-                    # where the air is fine: `replaced` then tells how far
-                    # along the airing is, and ends it at 95%.
+                    # No minutes, and the readings show a window that ends
+                    # the airing once nearly all of the air is replaced
+                    # (95%): `replaced` then tells how far along it is.
                     "settles",
                     # Past the planned time and not fresh. It stays on once
                     # the window is to close: the heating season ended this

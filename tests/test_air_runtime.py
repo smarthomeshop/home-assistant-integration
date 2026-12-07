@@ -14,6 +14,7 @@ from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.smarthomeshop import air_entities, air_runtime
+from custom_components.smarthomeshop.air_advice import Conditions, airing_progress
 from custom_components.smarthomeshop.air_messages import build_message
 from custom_components.smarthomeshop.air_physics import co2_after_presence
 from custom_components.smarthomeshop.air_runtime import (
@@ -1812,6 +1813,83 @@ def test_a_limit_in_one_room_closes_the_shared_window_for_all():
     assert "notified" not in runtime["bathroom"]
 
 
+def test_a_window_that_closes_for_another_room_says_of_the_airing_what_a_room_that_closes_itself_says():
+    # What a room says of its airing once its window is to close: none of
+    # its minutes are left, and nothing that is only said of an airing
+    # that goes on. In the heating season for a time that was kept short
+    # and for an airing at twice its time, and on a warm day for outdoor
+    # air that got warmer than the room.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17, heating=True)
+    stuffy = Conditions(temperature=20, humidity=54, co2=1400, outdoor_temperature=17, heating=True)
+    someone = {"people": 1.0, "present": 1.0, "volume": 40.0}
+    summer = Conditions(temperature=25, humidity=55, co2=1500, outdoor_temperature=22)
+    warmer = Conditions(temperature=25, humidity=55, co2=1300, outdoor_temperature=27)
+    closes = [
+        airing_progress(30, 30, start, stuffy, time_constant=60, targets={"co2": 650}, limited_by="maximum", **someone),
+        airing_progress(60, 30, start, stuffy, time_constant=20, targets={"co2": 650}, **someone),
+        airing_progress(2, None, summer, warmer, time_constant=4),
+    ]
+    assert [(step["state"], step["close_reason"]) for step in closes] == [
+        ("close_window", "limit"), ("close_window", "long"), ("close_window", "heat"),
+    ]
+    assert air_runtime._CLOSED == {
+        "remaining_minutes": 0, "extended": False, "closes_first": False,
+        "unreachable": False, "open_wider": False, "settles": False,
+    }
+    for step in closes:
+        assert {key: step[key] for key in air_runtime._CLOSED} == air_runtime._CLOSED, step["close_reason"]
+    # The same airing a minute before the window closes for the warmth
+    # says all of it the other way: that is what a room at the window of
+    # another room may still be saying when that one closes.
+    counting = airing_progress(59, 30, start, stuffy, time_constant=20, targets={"co2": 650}, **someone)
+    assert {key: counting[key] for key in air_runtime._CLOSED} == {
+        "remaining_minutes": 1, "extended": True, "closes_first": True,
+        "unreachable": False, "open_wider": True, "settles": False,
+    }
+    # The bathroom is aired through the bedroom, and the bedroom reaches
+    # the limit of its time. The airing of the bathroom was going on: it
+    # counted down to where the window closes for the warmth, it had no
+    # minutes and the bar, or it was still within its planned time.
+    kept = {
+        "started": "2026-01-10T12:00:00+00:00", "source": "contact", "planned_minutes": 12,
+        "elapsed_minutes": 20.0, "replaced": 0.61, "replaced_from": "co2", "cooled": 0.4, "unfinished": True,
+    }
+    going = (
+        {"remaining_minutes": 4, "extended": True, "closes_first": True,
+         "unreachable": False, "open_wider": True, "settles": False},
+        {"remaining_minutes": None, "extended": True, "closes_first": False,
+         "unreachable": True, "open_wider": True, "settles": True},
+        {"remaining_minutes": 7, "extended": False, "closes_first": False,
+         "unreachable": False, "open_wider": False, "settles": False},
+    )
+    for said in going:
+        data, runtime = _shared("close_window", "airing", close_reason="limit")
+        data["bathroom"]["airing"] = {**kept, **said}
+        air_runtime._share_windows(data, runtime)
+        assert (data["bathroom"]["state"], data["bathroom"]["close_reason"]) == ("close_window", "limit")
+        # As if it closed by itself, and what it knows of its own airing
+        # stays, also whether its air was fresh.
+        assert data["bathroom"]["airing"] == {**kept, **air_runtime._CLOSED}, said
+        # The Airing sensor passes that on.
+        entity = object.__new__(air_entities.SmartHomeShopAiringBinarySensor)
+        entity._room_id = "bathroom"
+        entity.coordinator = SimpleNamespace(data=data)
+        attributes = entity.extra_state_attributes
+        assert {key: attributes[key] for key in air_runtime._CLOSED} == air_runtime._CLOSED, said
+        assert (attributes["unfinished"], attributes["planned_minutes"], attributes["replaced"]) == (True, 12, 0.61)
+        # The room that closes for itself says the same.
+        assert data["bedroom"]["airing"] == {"started": kept["started"], **air_runtime._CLOSED}
+        # Another window is not involved.
+        assert data["study"]["airing"] == {"started": kept["started"], "remaining_minutes": 0}
+    # A window that stays open for a room behind it leaves what that room
+    # says as it is, and takes its minutes from it.
+    data, runtime = _shared("aired_enough", "airing")
+    data["bathroom"]["airing"] = {**kept, **going[0]}
+    air_runtime._share_windows(data, runtime)
+    assert data["bathroom"]["airing"] == {**kept, **going[0]}
+    assert (data["bedroom"]["airing"]["remaining_minutes"], data["bedroom"]["airing"]["closes_first"]) == (4, True)
+
+
 def test_a_time_kept_short_for_the_window_room_closes_for_that_room():
     # The bedroom set the end of the one request and is fresh already; the
     # bathroom reaches that end first. The message is about the bedroom.
@@ -2451,6 +2529,11 @@ def test_a_hallway_aired_through_two_rooms_closes_both_windows_together():
     assert data["hallway"]["state"] == "close_window"
     assert data["study"]["state"] == "close_window"
     assert data["study"]["close_from"] == {"room_name": "Bedroom", "cooled": 2.1, "limited_by": None, "brief": None}
+    # Neither has minutes left, one window further as well.
+    for room_id in ("bedroom", "study", "hallway"):
+        assert data[room_id]["close_reason"] == "cooled"
+        assert {key: data[room_id]["airing"][key] for key in air_runtime._CLOSED} == air_runtime._CLOSED, room_id
+    assert data["bedroom"]["airing"]["cooled"] == 2.1
 
 
 def _landing(

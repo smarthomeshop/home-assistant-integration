@@ -252,8 +252,8 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
         "window_entities": ["binary_sensor.window"],
         **airing,
     }
-    # No minutes, and `settles` is on: the window leaves the CO2 where the
-    # air is fine, and `replaced` says how far along the airing is.
+    # No minutes, and `settles` is on: the airing ends once nearly all of
+    # the air is replaced, and `replaced` says how far along it is.
     assert (entity.extra_state_attributes["settles"], entity.extra_state_attributes["replaced"]) == (True, 0.39)
     airing.update(remaining_minutes=7, closes_first=True, unreachable=False, settles=False)
     attributes = entity.extra_state_attributes
@@ -265,9 +265,9 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
     # Once the heating season closes the window before the air is fresh,
     # the airing no longer goes on past its time. That it was not done is
     # still there, for an automation to tell it from a forgotten window.
-    airing.update(remaining_minutes=None, extended=False, closes_first=False, open_wider=False)
+    airing.update(remaining_minutes=0, extended=False, closes_first=False, open_wider=False)
     attributes = entity.extra_state_attributes
-    assert (attributes["extended"], attributes["unfinished"]) == (False, True)
+    assert (attributes["remaining_minutes"], attributes["extended"], attributes["unfinished"]) == (0, False, True)
     assert (attributes["open_wider"], attributes["unfinished_for"]) == (False, None)
     # A room that is fresh itself names the rooms at its window that are
     # not: they are the ones to air again.
