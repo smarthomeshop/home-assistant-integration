@@ -408,6 +408,10 @@ class SmartHomeShopAiringBinarySensor(_AirEntity, BinarySensorEntity):
                     # whether the window does not get the air fresh with
                     # who is in the room (no minutes then).
                     "extended", "closes_first", "unreachable",
+                    # The air was not fresh when the planned time was up.
+                    # It stays on once the window is to close: the heating
+                    # season ended this airing, nobody forgot the window.
+                    "unfinished",
                 )
             },
         }

@@ -221,6 +221,7 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
         "extended": True,
         "closes_first": False,
         "unreachable": True,
+        "unfinished": True,
     }
     entity = object.__new__(SmartHomeShopAiringBinarySensor)
     entity._room_id = "bedroom"
@@ -236,6 +237,14 @@ def test_the_airing_sensor_says_what_an_airing_past_its_time_waits_for():
     attributes = entity.extra_state_attributes
     assert (attributes["remaining_minutes"], attributes["closes_first"]) == (7, True)
     assert attributes["unreachable"] is False
+    # Once the heating season closes the window before the air is fresh,
+    # the airing no longer goes on past its time. That it was not done is
+    # still there, for an automation to tell it from a forgotten window.
+    airing.update(remaining_minutes=None, extended=False, closes_first=False)
+    attributes = entity.extra_state_attributes
+    assert (attributes["extended"], attributes["unfinished"]) == (False, True)
+    airing.update(unfinished=False)
+    assert entity.extra_state_attributes["unfinished"] is False
     # No airing: off, and every attribute is there without a value.
     entity.coordinator = SimpleNamespace(data={"bedroom": {"airing": None}})
     assert entity.is_on is False

@@ -979,6 +979,8 @@ def step_room(
             "unreachable": progress["unreachable"],
             # The minutes are those until the window closes for the warmth.
             "closes_first": progress["closes_first"],
+            # Past its time and not done, also once the window is to close.
+            "unfinished": progress["unfinished"],
             "replaced": progress["replaced"],
             "replaced_from": progress["replaced_from"],
             "cooled": progress["cooled"],

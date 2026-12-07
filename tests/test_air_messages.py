@@ -430,6 +430,63 @@ def test_closing_the_window_says_what_happened():
     assert heat.startswith("It is warmer outside than inside now.")
 
 
+def test_an_airing_the_heating_season_ends_before_the_air_is_fresh_says_so():
+    # The card counted down to the minute the window closes for the warmth
+    # and said that the room is aired again a little later. The message
+    # that follows says the same: this is no window that was forgotten.
+    airing = {"elapsed_minutes": 22.0, "planned_minutes": 11, "unfinished": True}
+    room = _room(state="close_window", close_reason="long", airing=airing)
+    assert build_message("close", room, "en") == (
+        "Bedroom: close the window",
+        "The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.",
+    )
+    said = {language: build_message("close", room, language)[1] for language in ("nl", "de", "fr", "es")}
+    assert said == {
+        "nl": "De lucht is nog niet fris, maar doe het raam nu dicht om de warmte binnen te houden. Lucht straks nog een keer.",
+        "de": "Die Luft ist noch nicht frisch, aber schließen Sie das Fenster jetzt, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.",
+        "fr": "L'air n'est pas encore frais, mais fermez la fenêtre maintenant pour garder la chaleur. Aérez de nouveau un peu plus tard.",
+        "es": "El aire aún no está fresco, pero cierra la ventana ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
+    }
+    # It ends as the message of an airing that reached its longest time
+    # does: the same reason to close, and the same thing to do next.
+    for language in LANGUAGES:
+        text = messages._TEXT[language]
+        tail = text["close_maximum"].split(". ", 1)[1].split("{the_window}", 1)[1]
+        assert text["close_unfinished"].endswith(tail), language
+    # A room aired through another one names where the window is, and all
+    # of its windows when it has more than one.
+    through = _room(state="close_window", close_reason="long", airing=airing, via_names=["Hall"])
+    assert build_message("close", through, "en")[1] == (
+        "The air is not fresh yet, but close the window in Hall now to keep the warmth in. Air again a little later."
+    )
+    assert build_message("close", through, "nl")[1].startswith("De lucht is nog niet fris, maar doe het raam in Hall nu dicht")
+    several = _room(state="close_window", close_reason="long", airing=airing, route_windows=2)
+    assert build_message("close", several, "en")[1].startswith("The air is not fresh yet, but close the windows now")
+    # A window left open after the air got fresh, or one whose airing had
+    # no planned time to run past: open long, as it was.
+    for plain in ({"elapsed_minutes": 22.0}, {"elapsed_minutes": 22.0, "unfinished": False}):
+        _title, text = build_message("close", _room(state="close_window", close_reason="long", airing=plain), "en")
+        assert text == "Aired for 22 minutes. Close the window to keep the warmth in."
+    # Only for a window that is open long: an airing past its time that
+    # closes for another reason says that reason.
+    for reason, starts in (
+        ("cooled", "The room has cooled by"),
+        ("heat", "It is warmer outside"),
+        ("not_cooler", "It is no longer cooler outside"),
+        ("limit", "Close the window now so"),
+        ("brief", "The planned time is over"),
+        ("humid", "The room is now about as humid"),
+    ):
+        _title, text = build_message(
+            "close", _room(state="close_window", close_reason=reason, airing={**airing, "cooled": 2.0}), "en"
+        )
+        assert text.startswith(starts), (reason, text)
+    # A reason this version does not know reads as a window open long, on
+    # the card and here.
+    _title, text = build_message("close", _room(state="close_window", close_reason="later", airing=airing), "en")
+    assert text.startswith("The air is not fresh yet, but close the window now")
+
+
 def test_a_cooling_airing_closes_as_it_is_no_longer_cooler_outside():
     # Aired to cool down: it closes once it is as warm outside as inside,
     # which is not yet warmer, so the message does not call it warmer.

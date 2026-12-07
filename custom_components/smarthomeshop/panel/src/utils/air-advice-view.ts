@@ -20,6 +20,8 @@ export interface AirAiring {
    * until the window closes to keep the warmth in, before the air is fresh.
    */
   closes_first?: boolean;
+  /** Past its time and the air is not fresh yet, also once the window is to close. */
+  unfinished?: boolean;
   replaced: number | null;
   /** Measured by the CO2 sensor, or worked out from the time. */
   replaced_from?: 'co2' | 'time' | null;
@@ -739,6 +741,10 @@ const CLOSE: Record<string, Record<'one' | 'many', [own: string, via: string]>> 
     one: ['The window has been open for a long time. Close it to keep the warmth in.', 'The window in {rooms} has been open for a long time. Close it to keep the warmth in.'],
     many: ['The windows have been open for a long time. Close them to keep the warmth in.', 'The windows in {rooms} have been open for a long time. Close them to keep the warmth in.'],
   },
+  unfinished: {
+    one: ['The air is not fresh yet, but close the window now to keep the warmth in. Air again a little later.', 'The air is not fresh yet, but close the window in {rooms} now to keep the warmth in. Air again a little later.'],
+    many: ['The air is not fresh yet, but close the windows now to keep the warmth in. Air again a little later.', 'The air is not fresh yet, but close the windows in {rooms} now to keep the warmth in. Air again a little later.'],
+  },
 };
 
 /** The longest the advice airs a room, in minutes, as the integration has it. */
@@ -764,6 +770,10 @@ const closeKey = (advice: AirAdvice): { key: string; other: string } => {
   // Closed for another room: the card names it, as the readings of this
   // room need not show what the window closes for.
   if (other && (reason === 'cooled' || reason === 'limit' || reason === 'heat')) return { key: `${reason}_from`, other };
+  // The heating season ends an airing that ran past its time before the
+  // air is fresh, as the card said it would: no window that was forgotten,
+  // and the room airs again later.
+  if (reason === 'long' && advice.airing?.unfinished) return { key: 'unfinished', other: '' };
   return { key: reason, other: '' };
 };
 
