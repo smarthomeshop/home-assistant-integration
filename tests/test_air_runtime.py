@@ -13,7 +13,7 @@ import pytest
 from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.smarthomeshop import air_entities, air_runtime
+from custom_components.smarthomeshop import air_entities, air_room, air_runtime
 from custom_components.smarthomeshop.air_advice import Conditions, airing_progress
 from custom_components.smarthomeshop.air_messages import build_message
 from custom_components.smarthomeshop.air_physics import co2_after_presence
@@ -2175,7 +2175,7 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     assert said == [
         (
             "Bathroom: open the window in Bedroom wider",
-            "The air is not fresh yet: too little fresh air comes in this way. Open the window in Bedroom wider"
+            "The air is not fresh yet, and too little comes in from outside. Open the window in Bedroom wider"
             " if you can. In about 16 minutes it is time to close, to keep the warmth in.",
         ),
         (
@@ -2197,7 +2197,7 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     assert {language: aired(language)[3] for language in ("nl", "de", "fr", "es")} == {
         "nl": [(
             "Bathroom: zet het raam in Bedroom verder open",
-            "De lucht is nog niet fris: er komt zo te weinig frisse lucht binnen. Zet het raam in Bedroom verder open"
+            "De lucht is nog niet fris en er komt te weinig lucht van buiten binnen. Zet het raam in Bedroom verder open"
             " als dat kan. Over ongeveer 16 minuten is het tijd om dicht te doen, om de warmte binnen te houden.",
         ), (
             "Bedroom: tijd om het raam dicht te doen",
@@ -2205,7 +2205,7 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
         )],
         "de": [(
             "Bathroom: das Fenster in Bedroom weiter öffnen",
-            "Die Luft ist noch nicht frisch: So kommt zu wenig frische Luft herein. Öffnen Sie das Fenster in Bedroom weiter,"
+            "Die Luft ist noch nicht frisch, und von draußen kommt zu wenig herein. Öffnen Sie das Fenster in Bedroom weiter,"
             " wenn das geht. In etwa 16 Minuten ist es Zeit zu schließen, damit die Wärme drin bleibt.",
         ), (
             "Bedroom: Zeit, das Fenster zu schließen",
@@ -2213,7 +2213,7 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
         )],
         "fr": [(
             "Bathroom : ouvrez davantage la fenêtre dans Bedroom",
-            "L'air n'est pas encore frais : trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre dans Bedroom"
+            "L'air n'est pas encore frais, et il en entre trop peu de l'extérieur. Ouvrez davantage la fenêtre dans Bedroom"
             " si vous le pouvez. Dans environ 16 minutes, il sera temps de fermer pour garder la chaleur.",
         ), (
             "Bedroom : il est temps de fermer la fenêtre",
@@ -2221,13 +2221,76 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
         )],
         "es": [(
             "Bathroom: abre más la ventana en Bedroom",
-            "El aire aún no está fresco: así entra demasiado poco aire fresco. Abre más la ventana en Bedroom"
+            "El aire aún no está fresco y entra demasiado poco del exterior. Abre más la ventana en Bedroom"
             " si puedes. En aproximadamente 16 minutos será hora de cerrar para conservar el calor.",
         ), (
             "Bedroom: hora de cerrar la ventana",
             "El aire en Bathroom aún no está fresco, pero cierra la ventana ahora para conservar el calor. Vuelve a ventilar un poco más tarde.",
         )],
     }
+
+
+def test_a_room_that_was_done_stays_done_while_its_window_stays_open_for_another_room(monkeypatch):
+    """The bedroom is fresh within minutes; its window stays open for the bathroom behind it."""
+    clock = [datetime(2026, 7, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bathroom", 0, doors=[_DOOR_RIGHT]), _room("bedroom", 4100, windows=[_WINDOW])],
+        settings={
+            "notify": _NOTIFY,
+            "heating": {"mode": "off"},
+            "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}},
+        },
+        snapshots={
+            "bathroom": _snapshot(co2=1500.0, occupied=True),
+            "bedroom": _snapshot(co2=1500.0, occupied=True),
+        },
+        states=[State("binary_sensor.window", "off")],
+        services=["mobile_app_phone"],
+    )
+    coordinator.hass.states.set(_weather(temperature=15.0, humidity=60))
+    snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+    _update(coordinator)
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(State("binary_sensor.window", "on"))
+    _update(coordinator)
+    coordinator.hass.calls.clear()
+    levels = {"bedroom": 1500.0, "bathroom": 1500.0}
+
+    def step(bedroom=None):
+        """A minute on: what the bedroom shows, whom it waits for, and whether it was done itself."""
+        clock[0] += timedelta(minutes=1)
+        # The bedroom window takes under seven minutes for its air; the
+        # bathroom behind it gets a sixth of that.
+        levels["bedroom"] = co2_after_presence(levels["bedroom"], 1.0, 40.0, 1, 9.0) if bedroom is None else bedroom
+        levels["bathroom"] = co2_after_presence(levels["bathroom"], 1.0, 40.0, 1, 1.5)
+        for room_id, co2 in levels.items():
+            snapshots[room_id] = _snapshot(co2=co2, occupied=True)
+        room = _update(coordinator)["bedroom"]
+        session = coordinator._runtime["bedroom"]["session"]
+        return room["state"], room["airing"].get("waiting_for"), session["done"], session["enough_sent"]
+
+    # After eleven minutes the bedroom is at the 700 that ends its airing.
+    # The window stays open for the bathroom, and the bedroom is shown as
+    # still airing: that it is aired enough is not sent yet, and the room
+    # does not keep that it was. That it was done itself, it keeps.
+    shown = [step() for _minute in range(11)]
+    assert shown[9] == ("airing", None, False, False)
+    assert shown[10] == ("airing", ["Bathroom"], True, False)
+    assert (round(levels["bedroom"]), round(levels["bathroom"])) == (670, 1316)
+    # Its CO2 comes back up a little, as somebody breathes near the
+    # sensor. The bedroom stays done: its card goes on saying that the
+    # window is open for the bathroom, and counts down with that room.
+    for reading in (730.0, 790.0, 850.0, 850.0, 850.0):
+        assert step(reading) == ("airing", ["Bathroom"], True, False), reading
+    # At the fourth reading in a row above the range where the air is
+    # fine, the bedroom is aired for itself again.
+    assert step(850.0) == ("airing", None, True, False)
+    # And done again at the first reading in that range.
+    assert step(760.0) == ("airing", ["Bathroom"], True, False)
+    assert [call[2].get("title") for call in coordinator.hass.calls if call[2].get("title")] == []
 
 
 def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
@@ -2237,19 +2300,25 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
     monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
     noon = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
 
-    def aired(notify=_NOTIFY, paces=((999, 1.0),), minutes=60, start=noon, language="en"):
+    def aired(
+        notify=_NOTIFY, paces=((999, 1.0),), minutes=60, start=noon, language="en", outdoor=15.0, **settings
+    ):
         """The steps of the airing: what the room shows, and what the phone gets at which minute."""
         clock[0] = start
         coordinator = _coordinator(
             monkeypatch,
             [_room("bedroom", windows=[_WINDOW])],
-            settings={"notify": notify, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+            settings={
+                "notify": notify,
+                "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}},
+                **settings,
+            },
             snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
             states=[State("binary_sensor.window", "off")],
             services=["mobile_app_phone"],
         )
         coordinator.hass.config.language = language
-        coordinator.hass.states.set(_weather(temperature=15.0, humidity=60))
+        coordinator.hass.states.set(_weather(temperature=outdoor, humidity=60))
         snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
         _update(coordinator)
         clock[0] += timedelta(minutes=1)
@@ -2286,7 +2355,7 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
     assert [call[2] for call in coordinator.hass.calls] == [
         {
             "title": "Bedroom: open the window wider",
-            "message": "With somebody in the room, too little fresh air comes in this way. Open the window wider"
+            "message": "With somebody in the room, too little fresh air is coming in. Open the window wider"
             " if you can. If not, just keep airing.",
             "data": {
                 "tag": "shs-air-bedroom", "group": "shs-air",
@@ -2302,11 +2371,11 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
         "airing_recommended", "airing_started",
     ]
     assert aired(language="nl")[2] == [(19, "Bedroom: zet het raam verder open")]
-    # It goes by the box of "Aired enough", and by the one of all messages.
-    assert air_runtime._NOTIFY_SETTING == {"wider": "enough"}
-    assert aired(notify={**_NOTIFY, "enough": False})[2] == []
+    # It has a box of its own under "Send a message for", and goes by the
+    # one of all messages.
+    assert aired(notify={**_NOTIFY, "wider": False})[2] == []
     assert aired(notify={**_NOTIFY, "enabled": False})[2] == []
-    assert aired(notify={**_NOTIFY, "close": False, "recommend": False})[2] == sent
+    assert aired(notify={**_NOTIFY, "recommend": False, "enough": False, "close": False})[2] == sent
 
     # The window is opened wide at minute 30. Seven minutes later the card
     # has minutes again and no longer says that too little air comes in:
@@ -2339,6 +2408,41 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
     night = datetime(2026, 5, 10, 23, 20, tzinfo=UTC)
     assert air_runtime._just_opened("wider", {"airing": opened}, night) is False
     assert air_runtime._just_opened("enough", {"airing": opened}, night) is True
+
+    # With the heating on, the window closes at twice the planned time to
+    # keep the warmth in. On a day of 17 degrees eleven minutes are
+    # planned. From their end the card says that too little fresh air
+    # comes in, and counts down to the close. It has said so for ten
+    # minutes when one minute is left: the phone is not told to open a
+    # window wider that it is told to close a minute later, and gets the
+    # one message.
+    assert air_room.WIDER_MESSAGE_LEFT_MINUTES == 5
+    winter = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    coordinator, steps, sent = aired(outdoor=17.0, minutes=24, start=winter, heating={"mode": "on"})
+    assert steps[0]["airing"]["planned_minutes"] == 11
+    assert said(steps, "open_wider") == list(range(11, 22))
+    assert [(room["airing"]["remaining_minutes"], room["airing"]["closes_first"]) for room in steps[19:21]] == [
+        (2, True), (1, True),
+    ]
+    assert said(steps, "tell_wider") == []
+    assert sent == [(22, "Bedroom: time to close the window")]
+    # The same with fourteen minutes planned, where four are left.
+    coordinator, steps, sent = aired(outdoor=19.0, minutes=30, start=winter, heating={"mode": "on"})
+    assert steps[0]["airing"]["planned_minutes"] == 14
+    assert steps[23]["airing"]["remaining_minutes"] == 4
+    assert said(steps, "tell_wider") == []
+    assert sent == [(28, "Bedroom: time to close the window")]
+    # With fifteen planned, five minutes are left: the phone hears it,
+    # with when the window closes. The message stays on it through those
+    # minutes, until the one to close takes its place.
+    coordinator, steps, sent = aired(outdoor=19.5, minutes=32, start=winter, heating={"mode": "on"})
+    assert steps[0]["airing"]["planned_minutes"] == 15
+    assert steps[24]["airing"]["remaining_minutes"] == 5
+    assert said(steps, "tell_wider") == [25, 26, 27, 28, 29]
+    assert sent == [(25, "Bedroom: open the window wider"), (30, "Bedroom: time to close the window")]
+    assert "In about 5 minutes it is time to close" in next(
+        call[2]["message"] for call in coordinator.hass.calls if call[2].get("title", "").endswith("wider")
+    )
 
 
 def test_the_message_to_open_the_window_wider_goes_when_the_room_says_something_else(monkeypatch):
@@ -2457,6 +2561,139 @@ def test_the_room_is_told_when_its_co2_sensor_last_reported(monkeypatch):
         snapshots["bedroom"] = room
         _update(coordinator)
         assert kept[-1]["co2_reported"] is None
+
+
+def test_an_airing_without_a_contact_is_followed_on_what_the_co2_sensor_reported(monkeypatch):
+    """A bedroom without a sensor on its window, whose CO2 sensor reports once in a few minutes."""
+
+    def aired(every):
+        clock = [datetime(2026, 1, 10, 12, 0, tzinfo=UTC)]
+        monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+        monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+        def snapshot(co2):
+            room = _snapshot(co2=co2, occupied=True)
+            room["climate"]["co2"]["source_ids"] = ["desk"]
+            room["sources"] = [
+                {"source_id": "desk", "climate": {"co2": {"entity_id": "sensor.desk_co2", "value": co2}}},
+            ]
+            return room
+
+        snapshots = {"bedroom": snapshot(1400.0)}
+        coordinator = _coordinator(
+            monkeypatch,
+            [_room("bedroom", windows=[_WINDOW])],
+            settings={"notify": _NOTIFY},
+            snapshots=snapshots,
+            services=["mobile_app_phone"],
+        )
+        # The room is at 1400 ppm with somebody in it. Its window is open
+        # from minute 6 to minute 22, which replaces the air six times an
+        # hour. Home Assistant has the state of the sensor from its last
+        # report, and the room reads that value every minute.
+        co2, held, says, events = 1400.0, None, {}, []
+        for minute in range(1, 48):
+            clock[0] += timedelta(minutes=1)
+            co2 = co2_after_presence(co2, 1.0, 40.0, 1, 6.0 if 6 < minute <= 22 else 0.3)
+            if minute % every == 0 or held is None:
+                held = float(round(co2))
+                state = State("sensor.desk_co2", str(held))
+                state.last_reported = clock[0]
+                coordinator.hass.states.set(state)
+            snapshots["bedroom"] = snapshot(held)
+            seen = len(coordinator.hass.events)
+            says[minute] = _update(coordinator)["bedroom"]["state"]
+            events += [(minute, data["type"]) for _kind, data in coordinator.hass.events[seen:]]
+        (finished,) = [data for _kind, data in coordinator.hass.events if data["type"] == "airing_finished"]
+        room = coordinator.data["bedroom"]
+        # One airing, noticed once and ended once, with nothing in between
+        # but what the card of an airing says.
+        assert [kind for _minute, kind in events] == [
+            "airing_recommended", "airing_started", "close_window", "airing_finished",
+        ], every
+        started, ended = events[1][0], events[3][0]
+        assert {says[minute] for minute in range(started, ended)} <= {"airing", "aired_enough", "close_window"}, every
+        assert (room["airings_today"], room["minutes_today"]) == (1, finished["aired_minutes"]), every
+        assert [call[2]["title"] for call in coordinator.hass.calls if call[2].get("title")] == [
+            "Bedroom: time to air", "Bedroom: time to close the window",
+        ], every
+        return started, finished["aired_minutes"], finished["counted"], bool(finished["learned"]), room["model"]
+
+    # A sensor that reports every minute: noticed at minute 8, fifteen
+    # minutes of airing, and learned from.
+    started, minutes, counted, learned, model = aired(1)
+    assert (started, minutes, counted, learned, model["exchange_samples"]) == (8, 15, True, True, 1)
+    # Every two minutes: as good as the same.
+    started, minutes, counted, learned, model = aired(2)
+    assert (started, minutes, counted, learned, model["exchange_samples"]) == (8, 14, True, True, 1)
+    # Every five minutes: noticed at the report of minute 10. The four
+    # minutes after each report, in which the room reads the same value
+    # again, end nothing. It counts, and nothing is learned from an airing
+    # that began and ended somewhere between two reports.
+    started, minutes, counted, learned, model = aired(5)
+    assert (started, minutes, counted, learned) == (10, 15, True, False)
+    assert (model["exchange_samples"], model["exchange_factor"]) == (0, 1.0)
+    # Every ten minutes: the same, with ten minutes that are sure.
+    started, minutes, counted, learned, model = aired(10)
+    assert (started, minutes, counted, learned) == (10, 10, True, False)
+    assert (model["exchange_samples"], model["exchange_factor"]) == (0, 1.0)
+
+
+def test_the_room_is_told_when_its_temperature_and_humidity_were_last_reported(monkeypatch):
+    clock = [datetime(2026, 5, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+
+    def snapshot(humidity=("desk",)):
+        room = _snapshot(occupied=True)
+        room["climate"]["temperature"]["source_ids"] = ["desk"]
+        room["climate"]["humidity"]["source_ids"] = list(humidity)
+        room["sources"] = [
+            {
+                "source_id": "desk",
+                "climate": {
+                    "temperature": {"entity_id": "sensor.desk_temperature"},
+                    "humidity": {"entity_id": "sensor.desk_humidity"},
+                },
+            },
+        ]
+        return room
+
+    def reading(entity_id, value, reported):
+        state = State(entity_id, str(value))
+        state.last_reported = reported
+        return state
+
+    coordinator = _coordinator(
+        monkeypatch,
+        [_room("bedroom", windows=[_WINDOW])],
+        snapshots={"bedroom": snapshot()},
+    )
+    snapshots = coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data
+    at = datetime(2026, 5, 10, 11, 57, 30, tzinfo=UTC)
+    coordinator.hass.states.set(reading("sensor.desk_temperature", 21.0, at + timedelta(minutes=1)))
+    coordinator.hass.states.set(reading("sensor.desk_humidity", 50.0, at))
+    _update(coordinator)
+    kept = coordinator._samples["bedroom"]
+    # One time for the two, in minutes: a sensor that reported either has
+    # read both. The later of them.
+    assert kept[-1]["climate_reported"] == (at + timedelta(minutes=1)).timestamp() / 60
+    clock[0] += timedelta(minutes=1)
+    coordinator.hass.states.set(reading("sensor.desk_humidity", 49.0, at + timedelta(minutes=2)))
+    _update(coordinator)
+    assert kept[-1]["climate_reported"] == (at + timedelta(minutes=2)).timestamp() / 60
+    # Of the temperature alone where nothing says which sensor the
+    # humidity is read from, and of neither where the room does not say.
+    clock[0] += timedelta(minutes=1)
+    snapshots["bedroom"] = snapshot(humidity=())
+    _update(coordinator)
+    assert kept[-1]["climate_reported"] == (at + timedelta(minutes=1)).timestamp() / 60
+    clock[0] += timedelta(minutes=1)
+    snapshots["bedroom"] = _snapshot(occupied=True)
+    _update(coordinator)
+    assert kept[-1]["climate_reported"] is None
+    # The time of the CO2 is kept apart from it.
+    assert kept[-1]["co2_reported"] is None
 
 
 def test_a_thermostat_between_bursts_still_counts_as_heating(monkeypatch):

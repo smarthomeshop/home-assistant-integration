@@ -119,10 +119,6 @@ _HEATING_MODES = ("heat", "auto", "heat_cool")
 HEATING_HOLD_MINUTES = 120
 # The message that belongs to each state of an airing.
 _AIRING_KIND = {"aired_enough": "enough", "close_window": "close"}
-# Which box under "Send a message for" each message goes with. "Open the
-# window wider" is about an airing that takes longer than planned, as
-# "Aired enough" is about one that is done: one box for both.
-_NOTIFY_SETTING = {"wider": "enough"}
 # After the start of an airing in `notified`: its message only guessed that
 # the room is done ("Check the window" when the temperature of a room aired to
 # cool down is unknown, "Airing time is over" when a reading is missing). The
@@ -837,6 +833,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # A value that is still the one of an earlier report is no
                 # new reading of an airing.
                 co2_reported=reported("co2"),
+                climate_reported=max(
+                    (
+                        when
+                        for when in (reported("temperature"), reported("humidity"))
+                        if when is not None
+                    ),
+                    default=None,
+                ),
             )
             self._runtime[room_id] = state
             result.update(
@@ -1436,7 +1440,7 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         nothing is sent now: switched off, quiet hours, or no phone to send to.
         """
         notify = settings["notify"]
-        if not notify["enabled"] or not notify.get(_NOTIFY_SETTING.get(kind, kind)):
+        if not notify["enabled"] or not notify.get(kind):
             return None
         local = dt_util.as_local(now)
         if in_quiet_hours(

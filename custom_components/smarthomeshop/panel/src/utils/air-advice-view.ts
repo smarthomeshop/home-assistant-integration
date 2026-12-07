@@ -1551,9 +1551,21 @@ export const airReplacedLabel = (percent: number, unmeasured = false, from: stri
   }
   if (percent >= 95) return ['Nearly all of the air is replaced.'];
   return settles
-    ? ['About {percent}% of the air is replaced. If nothing changes, expect "Aired enough" at about 95%.', { percent }]
+    ? ['About {percent}% of the air is replaced. "Aired enough" follows at about 95% if the CO2 is low enough by then.', { percent }]
     : ['About {percent}% of the air is replaced.', { percent }];
 };
+
+/**
+ * Split a sentence at the labels it quotes, so that each can be kept on
+ * one line: a name such as "Aired enough" that breaks in two reads as two
+ * things. A label is what stands between two straight quotes, with the
+ * mark that follows it.
+ */
+export const airQuoted = (text: string): { text: string; label: boolean }[] =>
+  text
+    .split(/("[^"]+"[.,;:!?]?)/)
+    .filter(Boolean)
+    .map(part => ({ text: part, label: part.startsWith('"') }));
 
 /**
  * Share of the air that an airing has replaced, as a whole percentage.

@@ -81,8 +81,13 @@ def test_notifications_are_off_until_someone_turns_them_on():
     settings = normalise_air_settings({"notify": {"enabled": "yes", "recommend": False}})
     assert settings["notify"]["enabled"] is False
     assert settings["notify"]["recommend"] is False
+    assert settings["notify"]["wider"] is True
     assert settings["notify"]["enough"] is True
     assert settings["notify"]["close"] is True
+    # Settings saved before "Open the window wider" had a box of its own
+    # have it ticked, and only a plain no unticks it.
+    assert normalise_air_settings({"notify": {"wider": False}})["notify"]["wider"] is False
+    assert normalise_air_settings({"notify": {"wider": None}})["notify"]["wider"] is True
 
 
 def test_notification_details_are_checked():

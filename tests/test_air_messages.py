@@ -503,28 +503,28 @@ def test_a_window_that_lets_too_little_air_in_is_said_with_what_to_do_about_it()
     room = _room(state="airing", airing=airing)
     assert build_message("wider", room, "en") == (
         "Bedroom: open the window wider",
-        "With somebody in the room, too little fresh air comes in this way. Open the window wider if you can."
+        "With somebody in the room, too little fresh air is coming in. Open the window wider if you can."
         " If not, just keep airing.",
     )
     assert {language: build_message("wider", room, language) for language in ("nl", "de", "fr", "es")} == {
         "nl": (
             "Bedroom: zet het raam verder open",
-            "Met iemand in de kamer komt er zo te weinig frisse lucht binnen. Zet het raam verder open als dat kan."
+            "Met iemand in de kamer komt er te weinig frisse lucht binnen. Zet het raam verder open als dat kan."
             " Lukt dat niet, blijf dan gewoon luchten.",
         ),
         "de": (
             "Bedroom: das Fenster weiter öffnen",
-            "Solange jemand im Raum ist, kommt so zu wenig frische Luft herein. Öffnen Sie das Fenster weiter,"
+            "Solange jemand im Raum ist, kommt zu wenig frische Luft herein. Öffnen Sie das Fenster weiter,"
             " wenn das geht. Wenn nicht, lüften Sie einfach weiter.",
         ),
         "fr": (
             "Bedroom : ouvrez davantage la fenêtre",
-            "Avec quelqu'un dans la pièce, trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre"
+            "Avec quelqu'un dans la pièce, trop peu d'air frais entre. Ouvrez davantage la fenêtre"
             " si vous le pouvez. Sinon, continuez simplement d'aérer.",
         ),
         "es": (
             "Bedroom: abre más la ventana",
-            "Con alguien en la habitación, así entra demasiado poco aire fresco. Abre más la ventana si puedes."
+            "Con alguien en la habitación, entra demasiado poco aire fresco. Abre más la ventana si puedes."
             " Si no, sigue ventilando.",
         ),
     }
@@ -535,17 +535,17 @@ def test_a_window_that_lets_too_little_air_in_is_said_with_what_to_do_about_it()
     warm = _room(state="airing", airing=closing)
     assert build_message("wider", warm, "en") == (
         "Bedroom: open the window wider",
-        "The air is not fresh yet: too little fresh air comes in this way. Open the window wider if you can."
+        "The air is not fresh yet, and too little comes in from outside. Open the window wider if you can."
         " In about 16 minutes it is time to close, to keep the warmth in.",
     )
     assert {language: build_message("wider", warm, language)[1] for language in ("nl", "de", "fr", "es")} == {
-        "nl": "De lucht is nog niet fris: er komt zo te weinig frisse lucht binnen. Zet het raam verder open als dat kan."
+        "nl": "De lucht is nog niet fris en er komt te weinig lucht van buiten binnen. Zet het raam verder open als dat kan."
         " Over ongeveer 16 minuten is het tijd om dicht te doen, om de warmte binnen te houden.",
-        "de": "Die Luft ist noch nicht frisch: So kommt zu wenig frische Luft herein. Öffnen Sie das Fenster weiter,"
+        "de": "Die Luft ist noch nicht frisch, und von draußen kommt zu wenig herein. Öffnen Sie das Fenster weiter,"
         " wenn das geht. In etwa 16 Minuten ist es Zeit zu schließen, damit die Wärme drin bleibt.",
-        "fr": "L'air n'est pas encore frais : trop peu d'air frais entre ainsi. Ouvrez davantage la fenêtre"
+        "fr": "L'air n'est pas encore frais, et il en entre trop peu de l'extérieur. Ouvrez davantage la fenêtre"
         " si vous le pouvez. Dans environ 16 minutes, il sera temps de fermer pour garder la chaleur.",
-        "es": "El aire aún no está fresco: así entra demasiado poco aire fresco. Abre más la ventana si puedes."
+        "es": "El aire aún no está fresco y entra demasiado poco del exterior. Abre más la ventana si puedes."
         " En aproximadamente 16 minutos será hora de cerrar para conservar el calor.",
     }
     # One minute is written as one.
@@ -573,7 +573,7 @@ def test_a_window_that_lets_too_little_air_in_is_said_with_what_to_do_about_it()
     through = _room(state="airing", airing=airing, via_names=["Hall"])
     assert build_message("wider", through, "en") == (
         "Bedroom: open the window in Hall wider",
-        "With somebody in the room, too little fresh air comes in this way. Open the window in Hall wider if you can."
+        "With somebody in the room, too little fresh air is coming in. Open the window in Hall wider if you can."
         " If not, just keep airing.",
     )
     assert [build_message("wider", through, language)[0] for language in ("nl", "de", "fr", "es")] == [

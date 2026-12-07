@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 import math
+import statistics
 from typing import Any
 
 from .air_physics import (
@@ -121,11 +122,22 @@ RECENT_STEP_MINUTES = 1.0
 STEP_SLACK_MINUTES = 0.1
 # And when each of this many readings before did, every one a step before
 # the next. A draught makes the CO2 at a sensor dip for two or three
-# minutes at a time, as the logged readings of a sensor in a home show: a
-# dip is no window opened wider, and what a card says does not change on
-# one. Only readings that the sensor reported count, each of them once: a
-# value that is still the one of an earlier step shows nothing new.
+# minutes at a time, as the logged readings of a sensor in a home show,
+# and a breath at it makes it stick out above the room for as long.
+# Neither is a window that was opened wider or put on the tilt, and what a
+# card says does not change on one: it takes this many readings before
+# the one of now that say the same, four in a row. Only readings that the
+# sensor reported count, each of them once: a value that is still the one
+# of an earlier step shows nothing new.
 RECENT_STEPS = 3
+# How fast the CO2 fell or rose before a reading is taken from this many
+# of the readings before it: the middle one of the paces between every
+# two of them, which a few readings that are a little off do not move.
+PACE_READINGS = 10
+# A fall slows down as the room gets to where the window leaves it, and so
+# does a rise, but not at once: over the minutes that are looked back at,
+# the CO2 is taken to have kept at least this share of the pace before.
+PACE_KEPT = 0.5
 # The further off an end is, the more a reading that is a little off moves
 # it: half an hour ahead, 10 ppm makes several minutes. The same end is
 # therefore one within `GROWING_MINUTES`, or within this share of the
@@ -792,6 +804,7 @@ def airing_progress(
     since: tuple[float, float] | None = None,
     settled: bool = False,
     ended: bool = False,
+    read_minute: float | None = None,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -852,7 +865,8 @@ def airing_progress(
     one person. `fresh_by` is the earliest minute of the airing by which
     those minutes were counted to be over before (None: not counted yet).
     An end that keeps moving away from it says that more is added than one
-    person does, and that is `unreachable` as well. The minute this step
+    person does, and that is `unreachable` as well, once the readings of
+    the last minutes showed no end to count to either. The minute this step
     counts to comes back as `fresh_by`, for the caller to keep the earliest
     of. Both allow for a reading that goes up and down a little: the minute
     that comes back is that of a reading `CO2_WOBBLE_PPM` higher, minutes
@@ -860,9 +874,13 @@ def airing_progress(
     when it is past the earliest one for a reading that much lower as well.
     `readings` are the CO2 readings the room still has of this airing,
     oldest first, each the minute of the airing and the CO2: every report
-    of the sensor once, of which the one of now may be the last. In a
-    draught the CO2 at a sensor dips for a few minutes, and what is said
-    of an airing does not change on a dip. The minute that comes back is
+    of the sensor once, of which the one of now may be the last.
+    `read_minute` is the minute of the airing at which the sensor gave the
+    reading of now, for a room that reads its value again between two
+    reports (None: now). In a
+    draught the CO2 at a sensor dips for a few minutes, and a breath at
+    it makes it stick out above the room for as long: what is said of an
+    airing does not change on either. The minute that comes back is
     therefore the latest of those of this reading and of each of the
     `RECENT_STEPS` readings before it, every one `RECENT_STEP_MINUTES`
     before the next: the end that is kept is not brought forward by a
@@ -899,22 +917,43 @@ def airing_progress(
     than the whole airing does, as after it was closed most of the way,
     `settles` is off. One of them that dipped is taken as what it dipped
     from. It is first said when each of the `RECENT_STEPS` readings before
-    showed all of that as well, as it was then: a dip does not bring it.
-    `settled` is what the last step said, and holds it while a reading
-    `CO2_WOBBLE_PPM` lower still shows such a window.
+    showed all of that as well, as it was then: a dip does not bring it,
+    and where the CO2 did not rise to one of them, the one before it is
+    asked in its place. `settled` is what the last step said, and holds
+    it until this reading and each of those of the last minutes show
+    another window, each taken to have read `CO2_WOBBLE_PPM` high.
 
-    No airing ends on a reading the CO2 did not fall to. One that lies
-    further under a reading of the last `RECENT_MINUTES` than the fall up
-    to that one would have brought it is a dip in a draught, or a window
-    that was opened wider a moment ago: the airing goes on, and is done
-    at the fourth such reading in a row, or at the first reading after
-    them that says so. A card with minutes goes on with those of the
-    readings before it meanwhile, and what is kept of their end stays as
-    it is. `ended` says that this airing was done at an earlier step, on
-    what the sensors read. It stays done while the CO2 is in the range
-    where the air is fine: a dip, or a reading that comes back up a
-    little, does not take the card back to its minutes. Above that range
-    the room is aired again.
+    No airing ends on a reading the CO2 did not fall to, and no card
+    stops counting on one it did not rise to. Each reading is held
+    against those before it that the CO2 got to. From one of the last
+    `RECENT_MINUTES` the CO2 has since gone on at the pace before at the
+    most and at `PACE_KEPT` of it at the least, the pace being the middle
+    one of those between every two of the last `PACE_READINGS` of them.
+    A reading that lies further outside that than two readings may be
+    off by between them, against more than half of those readings, is
+    one the CO2 did not get to: a dip in a draught or a breath at the
+    sensor, or a window that was opened wider or somebody who came in a
+    moment ago. An airing goes on through a dip, and is done at the
+    fourth such reading in a row, which are what the room reads, or at
+    the first reading after them that says so. A card with minutes goes
+    on with those of the readings before it through either, and what is
+    kept of their end stays as it is.
+
+    What the card says changes when the readings of the last minutes say
+    so as well: those of the `RECENT_STEPS` steps before this one, as far
+    back as `RECENT_MINUTES`, which makes four readings in a row of a
+    sensor that reports every minute. The minutes go when each of those
+    the CO2 got to showed no end to count to either. They come back, and
+    `settles` is first said and taken back, as told above. A sensor that
+    reports now and then has no readings of the last minutes: its report
+    before stands in for them, and what the card says changes on two
+    reports in a row. Right after a restart of Home Assistant the room
+    has no reading before at all, and the reading of now says it alone.
+    `ended` says that this airing was done at an earlier step, on what
+    the sensors read. It stays done until the CO2 lies above the range
+    where the air is fine at this reading and at each of those of the
+    last minutes: a dip, a reading that comes back up, or a few that
+    stick out above the others do not take the card back to its minutes.
 
     In the heating season an airing past its time is closed once it has
     been open twice as long as planned, fresh or not. Minutes still to go
@@ -1119,20 +1158,61 @@ def airing_progress(
                     minutes = settled if minutes is None else min(minutes, settled)
             return minutes, stuck
 
-        # The readings of the steps before the latest one, newest first:
-        # what the card says only changes on what these showed as well.
-        before = _readings_before(readings, elapsed_minutes, RECENT_STEPS + 1)
-        lately = before[:RECENT_STEPS]
-        # The CO2 did not fall to this reading: it lies further under one
-        # of those before than the room got there. A dip in a draught, or
+        # The readings of the steps before the one of now, newest first.
+        # What the card says only changes on what the last of these showed
+        # as well: `RECENT_STEPS` of them, with the one of now four
+        # readings in a row.
+        steps = _readings_before(
+            readings, elapsed_minutes, max(RECENT_STEPS, len(readings))
+        )
+        lately = steps[:RECENT_STEPS]
+        # Those of them from the last minutes. A sensor that reports now
+        # and then has none: its report before stands in for them, so
+        # that what the card says changes on two reports in a row. The
+        # first reading after a restart of Home Assistant has none before
+        # it at all.
+        recent = [
+            reading
+            for reading in lately
+            if reading is not None and elapsed_minutes - reading[0] < RECENT_MINUTES
+        ] or [reading for reading in steps[:1] if reading is not None]
+        # Which of the readings the CO2 did not get to, the one of now
+        # last. That one is held against those before it as at the minute
+        # its sensor gave it: a value the room reads again between two
+        # reports is no newer for that, and what it was at its report it
+        # still is a minute on.
+        series = [reading for reading in reversed(steps) if reading is not None]
+        series.append(
+            (
+                elapsed_minutes
+                if read_minute is None
+                else min(read_minute, elapsed_minutes),
+                now.co2,
+            )
+        )
+        off = dict(zip(series, _off_trend(series)))
+        # The CO2 did not fall to this reading: it lies further under the
+        # readings before than the room got there. A dip in a draught, or
         # a window that was opened wider a moment ago. No airing ends on
-        # it: one that is done still is at the readings after it.
-        dipped = _fell_faster((elapsed_minutes, now.co2), before)
-        # An airing that was done at an earlier step stays done while the
-        # CO2 is in the range where the air is fine: a reading that comes
-        # back up a little does not take the card back to its minutes,
-        # and neither does a dip.
-        reached = (now.co2 <= done_at and not dipped) or (ended and now.co2 < fine)
+        # it.
+        dipped = off[series[-1]] == "dip"
+        # Nor did it rise to this one: it sticks out above the readings
+        # before. A breath at the sensor, or somebody who came in a
+        # moment ago. A card with minutes goes on with those of the
+        # readings before, as through a dip.
+        rose = off[series[-1]] == "spike"
+        # An airing that was done at an earlier step stays done until the
+        # CO2 lies above the range where the air is fine at this reading
+        # and at each of those of the last minutes, four in a row: one
+        # that comes back up, or a few that stick out above the others,
+        # do not take the card back to its minutes.
+        reached = (now.co2 <= done_at and not dipped) or (
+            ended
+            and any(
+                reading[1] < settings.co2_good
+                for reading in ((elapsed_minutes, now.co2), *recent)
+            )
+        )
         if (
             not reached
             and not dipped
@@ -1166,16 +1246,73 @@ def airing_progress(
                 to_go, stuck = None, True
             else:
                 to_go, stuck = counted(now.co2, measured_from)
-            # The CO2 did not fall to this reading, and the card had
-            # minutes that an end is kept of: it goes on with those of the
-            # readings before, to the latest of their ends. A dip would
-            # show fewer for as long as it lasts, or none where it reads
-            # as low as outdoor air.
-            holds = dipped and fresh_by is not None and not fresh_late
+
+            def away(reading: tuple[float, float]) -> bool:
+                """Tell whether a reading before showed no end to count to.
+
+                It had no minutes of any kind, the window did not get the
+                CO2 down for a reading `CO2_WOBBLE_PPM` higher, or its
+                end lay past the one that is kept, also for a reading
+                that much lower.
+                """
+                minute, co2 = reading
+                left = counted(co2, measured_from, 0.0, minute)[0]
+                if left is None or not _gets_there(
+                    counted(co2 + CO2_WOBBLE_PPM, measured_from, allowed, minute)
+                ):
+                    return True
+                lower = counted(co2 - CO2_WOBBLE_PPM, measured_from, 0.0, minute)[0]
+                sooner = left if lower is None else min(left, lower)
+                return (
+                    fresh_by is not None
+                    and minute + sooner > fresh_by + GROWING_MINUTES
+                )
+
+            # The readings of the last minutes that the CO2 got to, up
+            # to `RECENT_STEPS` of them. A card stops counting when each
+            # of them showed no end to count to either: a few readings
+            # that stick out above the others are no window that lets
+            # too little air in. Where none of the last minutes is such
+            # a reading, the latest one before them stands in: the report
+            # before of a sensor that reports now and then, or the one
+            # before two that stick out of a sensor that reports every
+            # other minute.
+            on_trend = [
+                reading
+                for reading in steps
+                if reading is not None and off.get(reading) is None
+            ]
+            got_to = [
+                reading
+                for reading in on_trend
+                if elapsed_minutes - reading[0] < RECENT_MINUTES
+            ][:RECENT_STEPS] or on_trend[:1]
+            agreed = all(away(reading) for reading in got_to)
+            # The CO2 did not fall or rise to this reading: past the
+            # planned time, a card that had minutes goes on with those of
+            # the readings before that the CO2 did get to, to the latest
+            # of their ends. A dip would show fewer for as long as it
+            # lasts, or none where it reads as low as outdoor air; a
+            # reading that sticks out above the others would show a
+            # window that lets too little air in. One whose own end is
+            # no later than the end that is kept shows no such window:
+            # it is counted from as it is, as are the readings that
+            # follow a dip the room could not tell, right after a
+            # restart of Home Assistant.
+            fits = (
+                fresh_by is not None
+                and to_go is not None
+                and elapsed_minutes + to_go <= fresh_by
+            )
+            holds = (
+                (dipped or (rose and not fits))
+                and breathing
+                and time_done
+                and not fresh_late
+            )
             held = [
                 reading[0] + minutes
-                for reading in (lately if holds else ())
-                if reading is not None
+                for reading in (got_to if holds else ())
                 for minutes in (counted(reading[1], measured_from, 0.0, reading[0])[0],)
                 if minutes is not None
             ]
@@ -1184,8 +1321,13 @@ def airing_progress(
             # Without minutes of any kind the window does not get it down.
             unreachable = stuck and to_go is None
             if held:
-                # Nothing is counted from a dip: the end that is kept stays.
+                # Nothing is counted from such a reading: the end that is
+                # kept stays. At the first step past the planned time no
+                # end is kept yet, and the readings before say whether
+                # the card has minutes.
                 counted_to = fresh_by
+                late = fresh_by is None and to_go > GROWING_MINUTES and agreed
+                unreachable = late
             elif breathing and time_done and to_go is not None:
                 # The end to keep the earliest of is that of a reading at
                 # the upper end of what the sensor may have read of this
@@ -1197,7 +1339,7 @@ def airing_progress(
                 # not for any lower one it does not get there for either:
                 # these minutes only run to where it has done what it can,
                 # or hang on what a sensor cannot tell apart.
-                slow = beyond or end is None
+                slow = not _gets_there((higher, beyond))
                 if fresh_late:
                     # No minutes at the last step. They come back when the
                     # last minutes show a window that gets there, as after
@@ -1221,7 +1363,7 @@ def airing_progress(
                         lately[-1] is not None
                         and counted(now.co2, lately[-1])[0] is not None
                     )
-                    late = slow or not still or any(
+                    late = dipped or rose or slow or not still or any(
                         then is None
                         or abs(end - then)
                         > max(GROWING_MINUTES, RECENT_END_SHARE * higher)
@@ -1231,8 +1373,9 @@ def airing_progress(
                         counted_to = end
                 elif slow:
                     # No minutes, unless they are nearly over: those are
-                    # left to run out.
-                    late = to_go > GROWING_MINUTES
+                    # left to run out. And only when the readings before
+                    # showed no end to count to either.
+                    late = to_go > GROWING_MINUTES and agreed
                 else:
                     # The end of this step is the latest of those of this
                     # reading and of each reading before it, counted the
@@ -1263,14 +1406,25 @@ def airing_progress(
                     # The end keeps moving away: more is added to the air
                     # than by the one person the count is for. Minutes
                     # that are nearly over are left to run out here too.
+                    # It keeps doing so when the readings before showed
+                    # no end to count to either.
                     late = (
                         fresh_by is not None
                         and sooner > GROWING_MINUTES
                         and elapsed_minutes + sooner > fresh_by + GROWING_MINUTES
+                        and agreed
                     )
                 unreachable = late
             elif breathing and time_done:
-                late = unreachable
+                # No minutes of any kind for this reading. A card that
+                # had none stays as it is. One that had minutes stops
+                # counting when the readings before showed no end to
+                # count to either, and goes on to the end that is kept
+                # until then.
+                late = unreachable and (fresh_late or agreed)
+                if unreachable and not late and fresh_by is not None:
+                    to_go = max(0.0, fresh_by - elapsed_minutes)
+                unreachable = late
             if late and replaced_from == "co2":
                 # No minutes, but an end: where the window as this airing
                 # shows it has the CO2 in the range where the air is fine
@@ -1299,23 +1453,43 @@ def airing_progress(
                         if minute - reading[0] >= RECENT_MINUTES
                     )
 
-                # It is first said when the readings of the minutes before
+                # It is first said when the readings of the steps before
                 # showed it as well, each as it was then: a dip of a few
-                # minutes shows a faster window than there is.
+                # minutes shows a faster window than there is. One of
+                # them that the CO2 did not rise to says nothing of the
+                # window: the one before it is asked in its place.
                 settles = all(
                     reading is not None
                     and _settles_under(
                         fine, start.co2, reading[1] + CO2_WOBBLE_PPM, reading[0], breathed, breathing
                     )
                     and goes_along(*reading)
-                    for reading in ((elapsed_minutes, now.co2), *lately)
-                ) or (
-                    settled
-                    and _settles_under(
-                        fine, start.co2, now.co2 - CO2_WOBBLE_PPM, elapsed_minutes, breathed, breathing
+                    for reading in (
+                        (elapsed_minutes, now.co2),
+                        *[
+                            reading
+                            for reading in steps
+                            if reading is None or off.get(reading) != "spike"
+                        ][:RECENT_STEPS],
                     )
-                    and goes_along(elapsed_minutes, now.co2)
+                ) or (
+                    # Once said, it holds until this reading and each of
+                    # those of the last minutes show another window, each
+                    # taken to have read that much high: a few that stick
+                    # out above the others do not take it back.
+                    settled
+                    and any(
+                        _settles_under(
+                            fine, start.co2, reading[1] - CO2_WOBBLE_PPM, reading[0], breathed, breathing
+                        )
+                        and goes_along(*reading)
+                        for reading in ((elapsed_minutes, now.co2), *recent)
+                    )
                 )
+                if dipped or rose:
+                    # The reading of now is one the CO2 did not get to:
+                    # the card says of this what it said.
+                    settles = settled
         checks.append((reached, to_go))
         sensed = True
     elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
@@ -1642,34 +1816,113 @@ def _readings_before(
     return found
 
 
-def _fell_faster(
-    now: tuple[float, float], before: Sequence[tuple[float, float] | None]
-) -> bool:
-    """Tell whether the CO2 got to the reading of `now` faster than it fell before.
+def _gets_there(counted: tuple[float | None, bool]) -> bool:
+    """Tell whether minutes that were counted run to where an airing is done.
 
-    `before` are the readings of the steps before it, newest first. Behind
-    a window that stays as it is, the CO2 of a room falls slower with every
-    minute. A reading that lies further under one of those before than the
-    fall up to that one would have brought it, with what two readings may
-    be off by between them, is no reading of that fall. Four readings in a
-    row are: by then each of those before is one of them. A dip lasts a
-    few minutes, so only the readings of the last `RECENT_MINUTES` are
-    asked: what happened since an older one, as of a sensor that reports
-    now and then, cannot be told from a window that was opened wider.
+    `counted` is what a reading has to go and whether the window gets the
+    CO2 there, as counted for it. Without minutes it does not; with
+    minutes that only run to where the window has done what it can, it
+    does not either.
     """
-    minute, co2 = now
-    for reading, earlier in zip(before, before[1:]):
-        if (
-            reading is None
-            or earlier is None
-            or reading[0] <= earlier[0]
-            or minute - reading[0] >= RECENT_MINUTES
-        ):
+    minutes, stuck = counted
+    return minutes is not None and not stuck
+
+
+def _pace(readings: Sequence[tuple[float, float]]) -> float | None:
+    """Return what the CO2 changed by a minute over a few readings.
+
+    In ppm, under zero for a fall, and None for fewer than two readings.
+    It is the middle one of the paces between every two of them: a few
+    readings that are a little off do not move it, as one would the pace
+    between two readings a step apart.
+    """
+    paces = [
+        (later[1] - earlier[1]) / (later[0] - earlier[0])
+        for index, earlier in enumerate(readings)
+        for later in readings[index + 1 :]
+        if later[0] > earlier[0]
+    ]
+    return statistics.median(paces) if paces else None
+
+
+def _off_side(
+    reading: tuple[float, float], trend: Sequence[tuple[float, float]]
+) -> str | None:
+    """Tell whether the CO2 got to a reading from those before it: None, "dip" or "spike".
+
+    `trend` are the readings before it that the CO2 got to, oldest first.
+    Behind a window that stays as it is, the CO2 of a room falls slower
+    with every minute, though not all at once. From one of those
+    readings it has since gone on at the pace before at the most, and at
+    `PACE_KEPT` of that pace at the least, the pace before being the one
+    over the last `PACE_READINGS` of them. A reading that lies further
+    under that, or further above it, than two readings may be off by
+    between them is no reading of the room. It is a dip or a spike when
+    it is so against more than half of the readings of the last
+    `RECENT_MINUTES`: one of them that was a little off itself does not
+    make a dip of the reading after it. Older ones are not asked: what
+    happened since, as with a sensor that reports now and then, cannot
+    be told from a window that was opened wider. Without two readings to
+    take a pace from, and without one to hold it against, the reading is
+    taken as it is. A dip is told from two readings, as no airing ends
+    on one. A spike takes more than `RECENT_STEPS` of them: the pace
+    between a few readings of which most dipped would make one of every
+    reading after them.
+    """
+    minute, co2 = reading
+    pace = _pace(trend[-PACE_READINGS:])
+    if pace is None:
+        return None
+    asked = [
+        (minute - then, was) for then, was in trend if minute - then < RECENT_MINUTES
+    ]
+    for side, way in (("dip", -1.0), ("spike", 1.0)):
+        if side == "spike" and len(trend) <= RECENT_STEPS:
             continue
-        fall = max(0.0, (earlier[1] - reading[1]) / (reading[0] - earlier[0]))
-        if reading[1] - co2 > fall * (minute - reading[0]) + 2 * CO2_WOBBLE_PPM:
-            return True
-    return False
+        # The most the CO2 went that way in a minute: the whole pace
+        # where it was going that way, and the share it kept of it the
+        # other way where it was not.
+        most = max(way * pace, PACE_KEPT * way * pace)
+        past = sum(
+            way * (co2 - was) > most * since + 2 * CO2_WOBBLE_PPM
+            for since, was in asked
+        )
+        if 2 * past > len(asked):
+            return side
+    return None
+
+
+def _off_trend(readings: Sequence[tuple[float, float]]) -> list[str | None]:
+    """Tell of each of the `readings` whether the CO2 got to it: None, "dip" or "spike".
+
+    Oldest first, each a step after the one before. In a draught the CO2
+    at a sensor dips for two or three minutes at a time, and a breath
+    makes it stick out above the room for as long. Each reading is held
+    against those before it that the CO2 got to, as `_off_side` does: one
+    that is off is not among them for the readings after it, so the first
+    reading after a dip is no rise and the first one after a breath no
+    dip. More than `RECENT_STEPS` in a row that are off the same way are
+    where the room is, as after the window was opened wider or somebody
+    came in: from the last of them on they are readings the CO2 got to,
+    all of them, and the readings after them are held against these.
+    """
+    flags: list[str | None] = []
+    trend: list[tuple[float, float]] = []
+    # How many readings in a row were off just now, all the same way.
+    run = 0
+    for index, reading in enumerate(readings):
+        side = _off_side(reading, trend)
+        flags.append(side)
+        if side is None:
+            trend.append(reading)
+            run = 0
+            continue
+        run = run + 1 if run and flags[-2] == side else 1
+        if run > RECENT_STEPS:
+            trend = list(readings[index - RECENT_STEPS : index + 1])
+            flags[index - RECENT_STEPS :] = [None] * (RECENT_STEPS + 1)
+            run = 0
+    return flags
 
 
 def _without_dip(

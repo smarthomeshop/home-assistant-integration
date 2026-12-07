@@ -13,6 +13,7 @@ import {
   airMouldNote,
   airHeadline,
   airPickerOpen,
+  airQuoted,
   airRouteHint,
   airLimit,
   airLimitIcon,
@@ -102,6 +103,7 @@ interface AirHomeSettings {
     quiet_end: string;
     cooldown_minutes: number;
     recommend: boolean;
+    wider: boolean;
     enough: boolean;
     close: boolean;
   };
@@ -377,7 +379,10 @@ export class AirAdviceSection extends LitElement {
     .note.failed-note { flex-wrap: wrap; }
     .note.failed-note .failed-text { flex: 1 1 200px; }
     .note.failed-note .btn { margin-left: auto; }
-    .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); }
+    /* Where the browser can, the last line is not a word on its own. */
+    .progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); text-wrap: pretty; }
+    /* A label named in a sentence, such as "Aired enough", does not break in two. */
+    .quoted { white-space: nowrap; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
       display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
@@ -704,6 +709,11 @@ export class AirAdviceSection extends LitElement {
       filled[key] = Array.isArray(item) ? this._list(item) : key === 'time' ? this._time(String(item)) : item;
     }
     return this._t(source, filled);
+  }
+
+  /** A sentence with each label it quotes kept on one line. */
+  private _q(text: string): (TemplateResult | string)[] {
+    return airQuoted(text).map(part => (part.label ? html`<span class="quoted">${part.text}</span>` : part.text));
   }
 
   /** Room names joined as the language the panel is shown in does: "Kitchen and Hall". */
@@ -1939,7 +1949,7 @@ export class AirAdviceSection extends LitElement {
         ${own ? html`<p class="hint"><ha-icon icon=${advice && !advice.available && !advice.airing ? 'mdi:access-point-network-off' : OWN_ICON[advice?.state ?? ''] ?? 'mdi:help-circle-outline'}></ha-icon><span>${own}${ownPointer ? html` <span data-diagnosis>${ownPointer}</span>` : nothing}${ownPaused ? html`
           <button class="link own-on" type="button" data-own-on aria-describedby="air-room-${room.room_id}" aria-disabled=${ownBusy ? 'true' : 'false'} @click=${() => !ownBusy && this._resumeOwn(room.room_id)}>${this._t('Turn its own reminders on')}</button>` : nothing}</span></p>` : nothing}
         ${needed && !ownPointer ? diagnosisLine : nothing}
-        ${recognised ? html`<p class="hint" data-recognised><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap "I did not air".')}</span></p>` : nothing}
+        ${recognised ? html`<p class="hint" data-recognised><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._q(this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap "I did not air".'))}</span></p>` : nothing}
         ${contactSilent ? html`<p class="hint"><ha-icon icon="mdi:lan-disconnect"></ha-icon><span>${this._t('The window contact is not reporting. Say so here when the window is closed.')}</span></p>` : nothing}
         ${coolBlind ? html`<p class="hint" data-cool-blind><ha-icon icon="mdi:weather-cloudy-alert"></ha-icon><span>${this._p(coolBlind)}</span></p>` : nothing}
         ${admin && airing?.cool_unknown && !airing.outdoor_unknown ? html`<p class="hint"><ha-icon icon="mdi:thermometer-off"></ha-icon><span>${airing.sensors_changed?.includes('temperature')
@@ -1953,7 +1963,7 @@ export class AirAdviceSection extends LitElement {
           : this._t('The floor plan shows no window here, so the advice assumes one.')}</span></p>` : nothing}
         ${airing && percent != null ? html`
           <div class="progress ${badge.tone}" role="progressbar" aria-label=${this._t('Airing progress')} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent} aria-valuetext=${progressLabel}><span style="width: ${percent}%"></span></div>
-          <p class="progress-label" aria-hidden="true">${progressLabel}</p>
+          <p class="progress-label" aria-hidden="true">${this._q(progressLabel)}</p>
         ` : nothing}
         ${reason ? html`<p class="why">${reason}</p>` : nothing}
         ${standing ? html`<p class="hint" data-standing><ha-icon icon="mdi:access-point-network-off"></ha-icon><span>${standing}</span></p>` : nothing}
@@ -2175,7 +2185,7 @@ export class AirAdviceSection extends LitElement {
     const noPhone = home.notify.targets === 'services' && options.notify_services.length > 0
       && !home.notify.services.some(service => options.notify_services.includes(service));
     // No kind of message ticked: none would be sent at all.
-    const noKind = !home.notify.recommend && !home.notify.enough && !home.notify.close;
+    const noKind = !home.notify.recommend && !home.notify.wider && !home.notify.enough && !home.notify.close;
     const detected = options.weather_entities.find(entity => entity.entity_id === options.detected_weather_entity);
     // A chosen weather source that is gone: what is used until another is chosen.
     const weatherGone = Boolean(home.outdoor.weather_entity)
@@ -2391,11 +2401,12 @@ export class AirAdviceSection extends LitElement {
                   <span class="label" id="air-notify-kinds">${this._t('Send a message for')}</span>
                   <div class="checks">
                     <label class="check"><input type="checkbox" .checked=${home.notify.recommend} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, recommend: checked(event) } })}><span>${this._t('Time to air')}</span></label>
+                    <label class="check"><input type="checkbox" .checked=${home.notify.wider} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, wider: checked(event) } })}><span>${this._t('Open the window wider')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.enough} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enough: checked(event) } })}><span>${this._t('Aired enough')}</span></label>
                     <label class="check"><input type="checkbox" .checked=${home.notify.close} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, close: checked(event) } })}><span>${this._t('Close the window')}</span></label>
                   </div>
                   ${noKind ? html`<small class="phones-help" id="air-notify-kinds-none">${this._t('Tick at least one, or no messages are sent.')}</small>` : nothing}
-                  <small class="help" id="air-notify-kinds-help">${this._t('"Aired enough" also covers "Cool enough", "Airing time is over", "Check the window" and "Open the window wider". "Close the window" also covers "Time to close the window".')}</small>
+                  <small class="help" id="air-notify-kinds-help">${this._q(this._t('"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".'))}</small>
                 </div>
                 <div class="field">
                   <label for="air-quiet-start">${this._t('Quiet from')}</label>
@@ -2404,7 +2415,7 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
                   <input id="air-quiet-end" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
-                  <small class="help" id="air-quiet-help">${this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.')} ${this._t('Set both to the same time to get messages at any hour.')}</small>
+                  <small class="help" id="air-quiet-help">${this._q(this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.'))} ${this._t('Set both to the same time to get messages at any hour.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>
@@ -2588,7 +2599,7 @@ export class AirAdviceSection extends LitElement {
               <option value="none" ?selected=${settings.window_mode === 'none'}>${this._t('No window that opens')}</option>
             </select>
             <small class="help" id="air-window-${id}-help">${room.plan.fixed_only && settings.window_mode === 'auto'
-              ? this._t('Its windows are drawn as "Fixed window". If one of them does open, choose "A window that opens" here, or change its type in the floor plan.')
+              ? this._q(this._t('Its windows are drawn as "Fixed window". If one of them does open, choose "A window that opens" here, or change its type in the floor plan.'))
               : settings.window_mode === 'auto'
                 ? this._t('Windows that open in the floor plan: {count}', { count: room.plan.windows })
                 : this._t('Windows that open in the floor plan: {count}. This choice is used instead.', { count: room.plan.windows })}</small>
@@ -2621,7 +2632,7 @@ export class AirAdviceSection extends LitElement {
           ${viaField && !others.length && !goneVia.length ? html`
             <div class="field choices" data-via-empty>
               <span class="label">${this._t('Aired through')}</span>
-              <small class="phones-help">${this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.')}</small>
+              <small class="phones-help">${this._q(this._t('No other room has a window that opens yet, so there is nothing to choose. Draw one in the floor plan, or set Window to "A window that opens" for a room next to it.'))}</small>
             </div>
           ` : nothing}
           <div class="field">
@@ -2637,7 +2648,7 @@ export class AirAdviceSection extends LitElement {
                 : this._t('No window contact was found in the Home Assistant area of this room.')}</span>` : nothing}
               ${viaNames.length ? html`<span class="line">${this._t('Also used, from {rooms}', { rooms: this._list(viaWith.map(other => other.room_name)) })}${this._colon()}<span data-i18n-ignore>${this._list(viaNames)}</span></span>` : nothing}
               ${noWay
-                ? html`<span class="line">${this._t('Until this room has a window that opens or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.')}</span>`
+                ? html`<span class="line">${this._q(this._t('Until this room has a window that opens or a room to air it through, an airing only counts when you tap "Mark as aired" on its card.'))}</span>`
                 : contactMode === 'chosen' && !contacts.length
                 ? html`<span class="line">${this._t('No window or door contacts were found in Home Assistant, so the airing is recognised from the measurements.')}</span>`
                 : !ownCount && !viaNames.length

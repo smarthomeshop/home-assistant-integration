@@ -13,6 +13,7 @@ import {
   airEffect,
   airHeadline,
   airPickerOpen,
+  airQuoted,
   airRouteHint,
   airLimit, airLimitIcon,
   airList,
@@ -625,13 +626,14 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedPercent(advice({ airing: { replaced: 0.6, extended: true, closes_first: true } })), 60);
   // Unless the airing is expected to end once nearly all of the air is
   // replaced: the bar is then the one thing on the card that says how far
-  // along it is, and its line says where it ends if nothing changes. That
-  // is what the readings predict for the window and the people as they
-  // are, so the line does not promise it, and names the state the card
-  // shows there.
+  // along it is, and its line says where it ends and on what. That is
+  // what the readings predict, with one person counted for a room
+  // somebody is in. More people leave the CO2 higher by then and the
+  // airing goes on, so the line promises nothing: it says the condition,
+  // and names the state the card shows once that is met.
   const settling = { replaced: 0.78, replaced_from: 'co2', extended: true, unreachable: true, open_wider: true, settles: true };
   assert.equal(airReplacedPercent(advice({ state: 'airing', airing: settling })), 78);
-  const ends = 'About {percent}% of the air is replaced. If nothing changes, expect "Aired enough" at about 95%.';
+  const ends = 'About {percent}% of the air is replaced. "Aired enough" follows at about 95% if the CO2 is low enough by then.';
   assert.equal(airBadge(advice({ state: 'aired_enough', airing: { replaced: 0.95 } }), NOW).label, 'Aired enough');
   assert.deepEqual(airReplacedLabel(78, false, 'co2', false, true), [ends, { percent: 78 }]);
   assert.deepEqual(airReplacedLabel(94, false, 'co2', false, true), [ends, { percent: 94 }]);
@@ -645,14 +647,18 @@ test('the share of replaced air is a whole percentage', () => {
   assert.equal(airReplacedLabel(78, false, 'time', false, true)[0], 'About {percent}% of the air is replaced, estimated from how long the window has been open.');
   assert.equal(airReplacedLabel(78, true, null, false, true)[0], 'About {percent}% of the air is replaced, estimated from the time because a sensor stopped reporting.');
   const worded = (language, source, values) => panelText({ language }, source, values);
-  assert.equal(worded('en', ends, { percent: 78 }), 'About 78% of the air is replaced. If nothing changes, expect "Aired enough" at about 95%.');
-  assert.equal(worded('nl', ends, { percent: 78 }), 'Ongeveer 78% van de lucht is ververst. Verandert er niets, dan volgt "Genoeg gelucht" bij ongeveer 95%.');
-  assert.equal(worded('de', ends, { percent: 78 }), 'Etwa 78% der Luft sind ausgetauscht. Wenn sich nichts ändert, folgt "Genug gelüftet" bei etwa 95%.');
-  assert.equal(worded('fr', ends, { percent: 78 }), 'Environ 78% de l\'air est renouvelé. Si rien ne change, "Assez aéré" s\'affichera vers 95%.');
-  assert.equal(worded('es', ends, { percent: 78 }), 'Se ha renovado cerca del 78% del aire. Si nada cambia, "Ya está ventilado" aparecerá cerca del 95%.');
-  // The state it names is the badge of the card at that end, in each language.
+  assert.equal(worded('en', ends, { percent: 78 }), 'About 78% of the air is replaced. "Aired enough" follows at about 95% if the CO2 is low enough by then.');
+  assert.equal(worded('nl', ends, { percent: 78 }), 'Ongeveer 78% van de lucht is ververst. "Genoeg gelucht" volgt bij ongeveer 95% als de CO2 dan laag genoeg is.');
+  assert.equal(worded('de', ends, { percent: 78 }), 'Etwa 78% der Luft sind ausgetauscht. "Genug gelüftet" folgt bei etwa 95%, wenn das CO2 dann niedrig genug ist.');
+  assert.equal(worded('fr', ends, { percent: 78 }), 'Environ 78% de l\'air est renouvelé. "Assez aéré" s\'affichera vers 95% si le CO2 est alors assez bas.');
+  assert.equal(worded('es', ends, { percent: 78 }), 'Se ha renovado cerca del 78% del aire. "Ya está ventilado" aparecerá cerca del 95% si el CO2 es entonces lo bastante bajo.');
+  // The state it names is the badge of the card at that end, in each
+  // language, and each says that it takes a CO2 that is low enough.
+  const lowEnough = { en: 'if the CO2 is low enough by then.', nl: 'als de CO2 dan laag genoeg is.', de: 'wenn das CO2 dann niedrig genug ist.', fr: 'si le CO2 est alors assez bas.', es: 'si el CO2 es entonces lo bastante bajo.' };
   for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
     assert.ok(worded(language, ends, { percent: 78 }).includes(`"${worded(language, 'Aired enough')}"`), language);
+    assert.ok(worded(language, ends, { percent: 78 }).endsWith(` ${lowEnough[language]}`), language);
+    assert.ok(worded(language, ends, { percent: 78 }).includes('95%'), language);
   }
   for (const settles of [false, undefined, null]) {
     assert.equal(airReplacedPercent(advice({ state: 'airing', airing: { ...settling, settles } })), null, String(settles));
@@ -1954,7 +1960,7 @@ test('what keeps a window from counting as closed, or a room from being aired, i
   assert.ok(source.includes("? this._t('That airing had already ended. The card now shows a newer airing.')"));
   // An airing recognised from the readings says so, and which button corrects it.
   assert.ok(source.includes("const recognised = airing?.source === 'detected';"));
-  assert.ok(source.includes("${recognised ? html`<p class=\"hint\" data-recognised><ha-icon icon=\"mdi:chart-line\"></ha-icon><span>${this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap \"I did not air\".')}</span></p>` : nothing}"));
+  assert.ok(source.includes("${recognised ? html`<p class=\"hint\" data-recognised><ha-icon icon=\"mdi:chart-line\"></ha-icon><span>${this._q(this._t('Airing recognised from the measurements, not from a window contact. No window open? Tap \"I did not air\".'))}</span></p>` : nothing}"));
   // A correction refused because a window contact reported the airing says
   // that it goes on, not that it ended.
   assert.ok(source.includes("} else if (roomId && error?.code === 'airing_goes_on') {"));
@@ -2059,27 +2065,89 @@ test('what keeps a window from counting as closed, or a room from being aired, i
 
 test('the help lines quote the message labels they name', () => {
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
-  assert.ok(source.includes(`'"Aired enough" also covers "Cool enough", "Airing time is over", "Check the window" and "Open the window wider". "Close the window" also covers "Time to close the window".'`));
+  assert.ok(source.includes(`'"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".'`));
   assert.ok(source.includes(`'No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.'`));
   // Every language quotes them too, with straight quotes.
-  const help = '"Aired enough" also covers "Cool enough", "Airing time is over", "Check the window" and "Open the window wider". "Close the window" also covers "Time to close the window".';
+  const help = '"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".';
   for (const text of [help, ...['nl', 'de', 'fr', 'es'].map(language => PANEL_TRANSLATIONS[language][help])]) {
-    assert.equal((text.match(/"/g) || []).length, 14, text);
+    assert.equal((text.match(/"/g) || []).length, 12, text);
   }
   const quiet = 'No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.';
   for (const text of [quiet, ...['nl', 'de', 'fr', 'es'].map(language => PANEL_TRANSLATIONS[language][quiet])]) {
     assert.equal((text.match(/"/g) || []).length, 6, text);
   }
-  // Both name the message that asks to open the window wider, and the
-  // second says that it always waits, in each language.
-  const wider = { en: '"Open the window wider"', nl: '"Zet het raam verder open"', de: '"Fenster weiter öffnen"', fr: '"Ouvrez davantage la fenêtre"', es: '"Abre más la ventana"' };
+  // The message that asks to open the window wider has a box of its own,
+  // so the first line does not name it. The second says that it always
+  // waits, by the label of that box, in each language.
+  const wider = { en: 'Open the window wider', nl: 'Raam verder openzetten', de: 'Fenster weiter öffnen', fr: 'Ouvrez davantage la fenêtre', es: 'Abre más la ventana' };
   const waits = { en: 'always waits.', nl: 'wacht altijd.', de: 'wartet immer.', fr: 'attend toujours.', es: 'siempre espera.' };
   for (const language of ['en', 'nl', 'de', 'fr', 'es']) {
-    assert.ok(panelText({ language }, help).includes(` ${wider[language]}. `), language);
-    assert.ok(panelText({ language }, quiet).endsWith(`. ${wider[language]} ${waits[language]}`), language);
+    assert.equal(panelText({ language }, 'Open the window wider'), wider[language], language);
+    assert.ok(!panelText({ language }, help).includes(wider[language]), language);
+    assert.ok(panelText({ language }, quiet).endsWith(`. "${wider[language]}" ${waits[language]}`), language);
+    // The lines quote the other boxes by their labels as well.
+    for (const label of ['Aired enough', 'Close the window']) {
+      assert.ok(panelText({ language }, help).includes(`"${panelText({ language }, label)}"`), `${language}: ${label}`);
+      assert.ok(panelText({ language }, quiet).includes(`"${panelText({ language }, label)}"`), `${language}: ${label}`);
+    }
   }
   // Unticking every kind says that nothing is sent, as unticking every phone does.
   assert.ok(source.includes("this._t('Tick at least one, or no messages are sent.')"));
+});
+
+test('a label that a sentence quotes stays on one line', () => {
+  // The label with the mark after it is one part, the words around it the others.
+  assert.deepEqual(airQuoted('About 78% of the air is replaced. "Aired enough" follows at about 95% if the CO2 is low enough by then.'), [
+    { text: 'About 78% of the air is replaced. ', label: false },
+    { text: '"Aired enough"', label: true },
+    { text: ' follows at about 95% if the CO2 is low enough by then.', label: false },
+  ]);
+  assert.deepEqual(airQuoted('"Open the window wider" always waits.').map(part => part.text), ['"Open the window wider"', ' always waits.']);
+  assert.deepEqual(
+    airQuoted('Tap "I did not air". Or "Mark as aired", "Close the window"; then wait').filter(part => part.label).map(part => part.text),
+    ['"I did not air".', '"Mark as aired",', '"Close the window";'],
+  );
+  // Nothing is lost or added, and a sentence without labels is one part.
+  for (const text of ['Nearly all of the air is replaced.', '"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window".', '']) {
+    assert.equal(airQuoted(text).map(part => part.text).join(''), text);
+  }
+  assert.deepEqual(airQuoted('Nearly all of the air is replaced.'), [{ text: 'Nearly all of the air is replaced.', label: false }]);
+  // A quote that never closes is no label.
+  assert.deepEqual(airQuoted('5" wide'), [{ text: '5" wide', label: false }]);
+  // The card shows such a part in a span that does not wrap: the line
+  // under the bar, the help under the boxes and every other line that
+  // names a button or a choice. What a screen reader is told stays plain.
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('.quoted { white-space: nowrap; }'));
+  assert.ok(source.includes('airQuoted(text).map(part => (part.label ? html`<span class="quoted">${part.text}</span>` : part.text))'));
+  assert.ok(source.includes('<p class="progress-label" aria-hidden="true">${this._q(progressLabel)}</p>'));
+  assert.ok(source.includes('aria-valuetext=${progressLabel}>'));
+  // Where the browser can, the line under the bar does not end on a
+  // word of its own, now that a label no longer breaks to fill a line.
+  assert.ok(source.includes('.progress-label { margin: -4px 0 0; font-size: 12px; color: var(--secondary-text-color); text-wrap: pretty; }'));
+  // Every sentence of the card that quotes a label goes through it.
+  const quoting = [...source.matchAll(/this\._t\('((?:[^'\\]|\\.)*"[^']*)'/g)].map(match => match.index);
+  assert.equal(quoting.length, 6);
+  for (const index of quoting) {
+    assert.equal(source.slice(index - 8, index), 'this._q(', source.slice(index, index + 60));
+  }
+});
+
+test('the message to open the window wider has a box of its own', () => {
+  const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
+  // Four boxes, in the order the messages of an airing come in.
+  const boxes = [...source.matchAll(/<label class="check"><input type="checkbox" \.checked=\$\{home\.notify\.(\w+)\} @change=\$\{\(event: Event\) => this\._setHome\(\{ notify: \{ \.\.\.home\.notify, (\w+): checked\(event\) \} \}\)\}><span>\$\{this\._t\('([^']+)'\)\}<\/span><\/label>/g)];
+  assert.deepEqual(
+    boxes.map(([, shown, set, label]) => [shown, set, label]),
+    [
+      ['recommend', 'recommend', 'Time to air'],
+      ['wider', 'wider', 'Open the window wider'],
+      ['enough', 'enough', 'Aired enough'],
+      ['close', 'close', 'Close the window'],
+    ],
+  );
+  // Nothing is sent only with all four unticked.
+  assert.ok(source.includes('const noKind = !home.notify.recommend && !home.notify.wider && !home.notify.enough && !home.notify.close;'));
 });
 
 test('an airing ended by the clock never claims the room is dry', () => {

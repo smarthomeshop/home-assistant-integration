@@ -53,6 +53,7 @@ def default_air_settings() -> dict[str, Any]:
             "quiet_end": "07:00",
             "cooldown_minutes": 120,
             "recommend": True,
+            "wider": True,
             "enough": True,
             "close": True,
         },
@@ -193,6 +194,7 @@ def normalise_air_settings(raw: Any) -> dict[str, Any]:
         "quiet_end": _time(notify.get("quiet_end"), "07:00"),
         "cooldown_minutes": int(_number(notify.get("cooldown_minutes"), 15, 720, 120)),
         "recommend": notify.get("recommend") is not False,
+        "wider": notify.get("wider") is not False,
         "enough": notify.get("enough") is not False,
         "close": notify.get("close") is not False,
     }
