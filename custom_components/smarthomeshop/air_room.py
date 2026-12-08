@@ -15,6 +15,10 @@ import math
 from typing import Any
 
 from .air_advice import (
+    RECENT_MINUTES,
+    RECENT_STEP_MINUTES,
+    RECENT_STEPS,
+    STEP_SLACK_MINUTES,
     AirSettings,
     Conditions,
     RoomModel,
@@ -329,6 +333,38 @@ def _co2_readings(
     if moved and readings and last is samples[-1] and last["minute"] >= opened:
         readings[-1] = (last["minute"] - opened, readings[-1][1])
     return readings
+
+
+def _followed_from(samples: list[dict[str, Any]], opened: float) -> float | None:
+    """Return the minute of the airing from which the room has its CO2 without a break.
+
+    None where that is from the start of the airing, `opened` being the
+    minute the window opened at, or for as far back as the room keeps
+    its samples. The room has one at every step, and what a card says
+    changes on the `RECENT_STEPS` readings before the one of now, all
+    of the last `RECENT_MINUTES`. With one step missed those are still
+    there. A break is a longer while without a CO2: Home Assistant did
+    not run, or the sensor had no value. Samples that begin later than
+    the room would still have them are one too: a restart of Home
+    Assistant lost the ones before, or what it had stored of them was
+    too old to keep. A sensor that reports now and then leaves no break:
+    the room reads its last value at every step in between.
+    """
+    minutes = [sample["minute"] for sample in samples if sample["co2"] is not None]
+    if not minutes:
+        return None
+    began = minutes[0]
+    broken = minutes[-1] - began < SAMPLE_MINUTES - RECENT_MINUTES
+    # The longest two samples lie apart with the readings of the last
+    # minutes all there: one missed step.
+    apart = RECENT_MINUTES - RECENT_STEPS * RECENT_STEP_MINUTES + STEP_SLACK_MINUTES
+    for earlier, later in zip(minutes, minutes[1:]):
+        if later - earlier > apart:
+            began, broken = later, True
+    since = began - opened
+    # From the step the window opened at, the room has all there is.
+    missed = since >= RECENT_STEP_MINUTES - STEP_SLACK_MINUTES
+    return since if broken and missed else None
 
 
 def step_room(
@@ -1012,6 +1048,13 @@ def step_room(
                 (minute for minute, _co2 in _co2_readings(samples, opened, False)[-1:]),
                 None,
             ),
+            # From when it has them without a break, where that is not
+            # from the start of the airing.
+            followed_from=_followed_from(samples, opened),
+            # The minute the card counted to at the last step.
+            fresh_shown=session.get("shown_by")
+            if counted and _is_number(session.get("shown_by"))
+            else None,
             since=since,
             settled=late and counted.get("settles") is True,
             # It was done before, on what the sensors read.
@@ -1046,28 +1089,34 @@ def step_room(
             # Somebody came in or left: what was counted before is about
             # another room than this one is now.
             session.pop("fresh_by", None)
+        # The minute the card counts to at this step. A reading with
+        # nothing before it to be held against, as the first ones after
+        # a restart that lost the others, leaves the card going on to it.
+        if progress["fresh_shown"] is not None:
+            session["shown_by"] = round(progress["fresh_shown"], 2)
+        else:
+            session.pop("shown_by", None)
         # Since when the card says, without a break, that too little fresh
         # air comes in through the window.
         if progress["open_wider"]:
             session.setdefault("wider_since", round(elapsed, 2))
         else:
             session.pop("wider_since", None)
-            session.pop("wider_told", None)
         # It has for `WIDER_MESSAGE_MINUTES` on end: the phones may hear
         # it too. Unless the window closes within a few minutes for the
-        # warmth, which the phones hear instead. Once they may have
-        # heard it, it stays theirs for as long as the card says it.
+        # warmth, which the phones hear instead. That holds at every
+        # step: a message that had to wait, as in the quiet hours, is
+        # not sent in those last minutes either. A phone that has it
+        # keeps it for as long as the card says it (`_withdraw_wider`
+        # in `air_runtime.py`).
         tell_wider = (
             progress["open_wider"]
             and elapsed - session["wider_since"] >= WIDER_MESSAGE_MINUTES
             and (
-                session.get("wider_told") is True
-                or not progress["closes_first"]
+                not progress["closes_first"]
                 or (progress["remaining_minutes"] or 0) >= WIDER_MESSAGE_LEFT_MINUTES
             )
         )
-        if tell_wider:
-            session["wider_told"] = True
         shown_state = progress["state"]
         close_reason = progress["close_reason"]
         session["close_reason"] = close_reason

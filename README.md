@@ -240,599 +240,692 @@ In short, each room card shows one of these:
 
 The details:
 
-- **When a room asks.** A room asks for fresh air from 1200 ppm CO2, more
-  urgently the closer it gets to 1600 ppm, and an airing then aims for about
-  650 ppm. The humidity levels are under **Drying** and the temperatures under
-  **Cooling down in summer**, below.
-- **Does airing help?** The advice compares how much water the air holds
-  inside and outside, taking the outdoor air at the room's temperature, as it
-  is once it comes in. Cold winter air can dry a humid room even when it
-  rains, as it holds little water once it is warmed up inside. On a muggy
-  summer day the air outside holds more water than the air inside, and the
-  advice tells you that opening a window does not help. Hot outdoor air
-  shrinks as it cools down inside, so a cubic metre of it then holds more
-  water than it did outside. Air that holds a little less water than the room
-  while it is outside can hold as much once it is in, and then does not count
-  as drying.
-- **Mould risk.** From the temperature inside and outside it estimates how
-  damp the air gets against the coldest spot of an outer wall. Mould grows
-  where that stays above about 80% for a long time, so the risk, and the
-  advice to air for it, follow a running average with a memory of about a
-  day: recent hours weigh most and older ones fade out, so one hot shower
-  does not raise it. In the first day the risk waits for six hours of
-  readings and then says how many hours it is based on. Time without
-  readings does not count, and after a day without readings the average
-  starts again. A room that is dry again is not asked to air for a risk of
-  earlier that day; when the risk is still high while the room is dry, the
-  card says where it comes from. Tap the mould risk on a card to read what it
-  means and what lowers it. Tell it how well your home is insulated.
-- **How long.** A few minutes with frost, longer in summer. The time counts on
-  every window of the room that opens, so the advice asks you to open all of
-  them. While you heat, the time is kept short so the room cools down by no
-  more than two degrees (you choose that number), and the room asks you to
-  close the window once it has cooled that much. In hard frost that can be a
-  single minute. Heating counts while it is cold outside, or you link the
-  switch or thermostat that tells. A thermostat that is heating counts in
-  heat, auto or heat and cool mode. One that stays in such a mode all summer
-  only counts while it is heating or while it is cold outside, and one that
-  pauses between bursts still counts for two hours after it last heated,
-  unless you switch it off. Until you pick one, or while it is unavailable,
-  the outdoor temperature decides.
-- **Done when the air is fresh.** With a CO2 or humidity sensor the room says
-  it is aired enough once the measurements show it, not just when the time is
-  up. For the CO2 that is at 700 ppm with the standard limits. Once the room
-  has said so on what its sensors read, it goes on saying so while the CO2
-  stays in the range the room counts as fine (under 800 ppm with those
-  limits). A window that stays open with somebody in the room then does not
-  make the card go back and forth between **Airing** and **Aired enough**.
-  A reading or two above that range does not either, as when somebody
-  breathes close to the sensor: the room is aired again once four readings
-  in a row, a minute apart, lie above it (see **Fewer readings to go by**
-  for a sensor that reports less often).
-  - **Still stale.** The room asks you to keep the window open a little
-    longer, within the limits under **How long an airing lasts**, and says
-    about how many more minutes when the readings tell. They count to the
-    level at which the airing is done.
-    - For CO2 the minutes follow how fast the CO2 came down during this
-      airing. A window that is open wider than the floor plan has it gets
-      fewer minutes, and one that is open less wide gets more. When the
-      sensor missed the start of the airing, or the reading has hardly
-      moved yet, they follow the window as the airing was planned with.
-    - For humidity the minutes always follow the window as the airing was
-      planned with.
-    - When both are still too high, the card says the longer of the two.
-      When too little fresh air comes in to count the minutes for the CO2
-      (see **Somebody in the room**), it gives no minutes, also when the
-      humidity would have some. While you heat, it gives the minutes until
-      the window closes instead (see **How long an airing lasts**).
-  - **Somebody in the room.** Who is known to be in the room goes on
-    breathing while it is aired. The share of the air that the card shows as
-    replaced is what the window itself did, with that breath taken out, so
-    it is more than the drop of the CO2 alone would say. The minutes the
-    card gives past the planned time count that breath too.
-    - **Too little fresh air.** With somebody in, a window can bring in too
-      little fresh air to get the CO2 down to the level at which the airing
-      is done (700 ppm with the standard limits), or only very slowly. It
-      gets no minutes that would never run out: the card says that too
-      little fresh air comes in this way and asks you to open the window
-      wider if you can, or else to keep it open. Live Home says it in short
-      (**Too little fresh air, open it wider**). Minutes that are nearly
-      over (five or fewer) are left to run out.
-    - **The room the window is in.** When the room that gets too little
-      fresh air is aired through the window of another room, that other
-      room is where the window can be opened wider. Its card asks for it
-      and names the room it is for: open the window wider if you can, and
-      keep it open while somebody is in there, not a little longer. Live
-      Home says **Open it wider for** and the room. While you heat, both
-      cards count down the same minutes until the window closes (see
-      **How long an airing lasts**), and the card of the room with the
-      window still asks to open it wider. That card has no bar of replaced
-      air while it counts down: its sentence is about the other room, and
-      the bar is that of the room the window is in.
-    - **The bar under that sentence.** The bar of replaced air stays on the
-      card when the readings show that the airing ends once the window has
-      replaced nearly all of the air (95%, see the next point), and have
-      shown that at four readings in a row, a minute apart. The bar then
-      shows how far along the airing is, and the line under it says what
-      to expect: **Aired enough** follows at about 95% if the CO2 is low
-      enough by then. The readings so far say that it will be, for the
-      window as it is and one person in the room (a presence sensor does
-      not tell how many there are). It is no promise: a window that is
-      closed further, or more people in the room, leave the CO2 higher.
-      Where that is too high for the airing to end there, the bar is
-      taken away once the readings show it. The bar is left out when the
-      readings do not show such an end: the window leaves the CO2 above
-      the range the room counts as fine, or only just in it, so that the
-      airing goes on after the bar is nearly full. A bar that fills up
-      would promise an end that does not come then. It is also left out
-      while the airing waits for something besides the CO2, such as the
-      humidity: the airing then goes on after the bar is full. And it is
-      taken away again when the readings of the last minutes show a
-      slower window than the airing as a whole does, as after the window
-      was closed most of the way. That takes about ten minutes to tell,
-      and four readings in a row that show it: a reading or two that
-      stick out above the others do not take the bar away.
-    - **How such an airing ends.** The sentence does not say that the air
-      stays stale. Once the window has replaced nearly all of the air (95%)
-      and the CO2 is clearly in the range the room counts as fine (under
-      785 ppm with the standard limits: the range ends at 800 ppm, and a
-      reading can be 15 ppm off), the window has done what it can with who
-      is in the room. The room then says it is aired enough, with the CO2
-      it came down to, and goes on saying so while the CO2 stays in that
-      range (see **Done when the air is fresh**). A window that leaves
-      the CO2 at those 785 ppm or higher keeps asking to be opened wider.
-    - **You open it wider.** The CO2 then comes down faster. A card without
-      minutes measures the window over the last five minutes, not over the
-      whole airing, so the minutes it gives are those of the window as it
-      is now. They come back about seven minutes after you opened it wider:
-      once those five minutes show a window that gets the CO2 down to where
-      the airing is done, have shown the same end at four readings in a
-      row, a minute apart, and the CO2 still falls that way. A window that
-      was opened wider for a few minutes and then put back brings no
-      minutes back. A window that only just gets there gets no minutes
-      back either, as a reading can be 15 ppm off; its airing ends as in
-      the point above. After a restart of Home Assistant it takes about
-      eight minutes of new readings.
-    - **What counts as a reading.** The room looks at its sensors once a
-      minute, and a sensor may report less often than that. A value the
-      sensor has not reported again is no new reading: each report counts
-      once. With a sensor that reports every two minutes, the minutes
-      therefore come back about eleven minutes after you opened the window
-      wider instead of seven. With one that reports every five minutes or
-      less often they do not come back: the airing ends when a report
-      shows the CO2 at the level at which it is done.
-    - **Fewer readings to go by.** Before a card stops counting, takes
-      its bar away or goes back from **Aired enough** to **Airing**, the
-      readings of the last five minutes have to say the same as the one
-      of now: four in a row with a sensor that reports every minute,
-      three with one that reports every two minutes, and two with one
-      that reports every three or four. A sensor that reports every five
-      minutes or less often has no reading in those five minutes. Its
-      report before is asked in their place, so what the card says
-      changes on two reports in a row and not on one.
-    - **A draught or a breath at the sensor.** Close to an open window the
-      CO2 at the sensor can drop by a hundred ppm or more for two or three
-      minutes and then come back. Somebody who breathes close to the
-      sensor makes it stick out above the rest of the room for as long.
-      While it lasts, the first looks like a window that was opened wider
-      and the second like a window that lets too little air in. The room
-      therefore holds each reading against those of the last five
-      minutes, and against how fast the CO2 was falling or rising over
-      the ten readings before it. From each of them the CO2 is taken to
-      have gone on at that pace at the most, and at half of it at the
-      least, as a fall slows down. A reading that lies more than 30 ppm
-      outside that (what two readings can differ by) for more than half
-      of them is one the room does not go by. Through such a dip or spike
-      the card goes on as it was: a card with minutes counts on with the
-      minutes of the readings before it, a card without minutes gets
-      none, the bar stays or stays away, and no airing ends on a dip. The
-      fourth such reading in a row is taken as where the room is, as that
-      is what a window that was really opened wider, or somebody who
-      really came in, looks like. So when you open a window wider, a card
-      with minutes goes on with the old ones for three readings and
-      counts from the new ones at the fourth. A sensor that reports less
-      often has fewer readings in those five minutes: with one that
-      reports every two minutes the third such report in a row is taken
-      as where the room is, and with one that reports every three or four
-      minutes the second. Between two reports the room reads the last
-      one again. That is no new reading, and it stays the dip or spike
-      it was when the sensor gave it.
-    - **What a dip or a spike can still do.** One of less than those
-      30 ppm counts as a reading like any other. A card with minutes then
-      shows a few more or fewer for as long as it lasts (three more for a
-      reading that is 15 ppm high, six for one that is 30 ppm high), and
-      close to the end of an airing a low one can end it a few minutes
-      early. Readings that drift up for a few minutes without one of
-      them sticking out show a slower window for as long: in readings
-      logged in a home, the card once said 17 minutes where 7 were left.
-      Telling a dip or a spike also takes a sensor that reports at least
-      every four minutes. With one that reports every five minutes or
-      less often, the CO2 of a room changes so much between two reports
-      that neither can be told. One low report can then end an airing
-      early.
-      One high report does not change what the card says, but the
-      minutes are those of that report until the next one: 62 where 50
-      are left for a report that is 60 ppm high. The first readings after
-      a restart of Home Assistant are taken as they read as well, as the
-      readings of the last minutes are not kept through one. A dip at
-      the first or second of them can end the airing, and a high one
-      among the first four shows more minutes while it lasts. A high one
-      at the very first of them takes the minutes off the card, as for a
-      window that lets too little air in. An airing that ends on a low
-      reading goes on saying it is aired enough while the CO2 is in the
-      range the room counts as fine (see **Done when the air is
-      fresh**).
-  - **More than one person in the room.** A presence sensor tells whether
-    somebody is in the room, not how many, so the minutes are those of one
-    person. With more people in, the end of the airing keeps moving away.
-    Once it has moved more than five minutes, at four readings in a row,
-    the card says the same as for a window that brings in too little fresh
-    air. It goes on saying that until the airing is done, or until the last
-    five minutes show a window that gets the air fresh (see **You open it
-    wider**), so it does not change its mind every minute.
-    - A CO2 sensor does not read the same air the same twice, and close to
-      the end of an airing a few ppm move the minutes a lot. The card
-      therefore allows for a reading that is 15 ppm off either way before
-      it takes the end to have moved. A sensor that goes up and down a
-      little then does not make a window that does get the air fresh look
-      too slow.
-    - The price of that: with more people in, the card counts minutes a
-      little longer before it says that too little fresh air comes in.
-  - **A sensor goes quiet.** When a sensor stops reporting during an airing,
-    or the outdoor humidity is unknown so nothing shows the room got drier,
-    the room says the planned time is over instead of calling the air fresh.
-    A CO2 that is estimated from then on keeps the window open past that
-    time while the estimate still asks for fresh air (see **Presence
-    counts** below).
-  - **Nothing asked.** A window you open while the room asks for nothing
-    gets the time of a routine airing. When that time is up, a CO2 reading
-    under 800 ppm shows the air is fresh and the room says it is aired
-    enough. Without such a reading, nothing measured the airing, so the room
-    says the planned time is over.
-  - **Cooling down.** An airing to cool the room ends when the room is back at
-    24 °C or when it is no longer cooler outside, whichever comes first, not
-    on CO2, and says so. The card that asks for it names both, as its
-    message does: open a window for as long as it stays cooler outside,
-    until the room is down to 24 °C (a room that asks for another reason and
-    is warm as well says how warm it is inside and outside next to that
-    reason). While the window is open the card goes on naming both: keep it
-    open while it stays cooler outside, until the room is down to 24 °C. At
-    a window that other rooms cool down through, the card asks to keep their
-    doors open until it is down to 24 °C there. The reading on the card
-    shows how far along it is. With more than 24 °C outside, airing cannot
-    get the room that cool, and the outdoor air is what ends it:
-    - **No longer cooler outside.** The open window only cools while it is
-      cooler outside. Once it is about as warm outside as inside, the card and
-      the message say **Close the window** before the heat comes in; once it
-      is more than half a degree warmer outside, to keep the heat out. An
-      outdoor reading and a room's do not agree to the tenth of a degree, so
-      up to half a degree warmer outside counts as just as warm. The advice to
-      close holds until it is half a degree cooler outside again, so a reading
-      that wavers around the room's temperature does not take the advice back
-      and give it again. Once it is that much cooler again, the airing goes on
-      and the message is taken off the phones. Should the outdoor temperature
-      stop reporting while the room says to close, that advice stays as it is.
-    - **At a shared window.** Clearly warmer outside than in a room lets the
-      heat in, so that closes the window for every room at it; the card and
-      the message of another room name the room it is warmer outside than, as
-      their own reading need not show it. About as warm outside as in one room
-      lets no heat to speak of in: that room cools no more, but the window
-      stays open for a room that still needs air, and its card says for which
-      room.
-    - **A room behind the window.** A room without a window of its own gets
-      its air through the room at the window. While that room is warmer than
-      it is outside and still airs for itself, the open window cools it, and
-      closing it would keep no heat out of the room behind it. So when it is
-      warmer outside than in the room behind, that room is done, its card says
-      it is warmer outside than in there but that the window still cools the
-      room at it, by name, and the window stays open for that room. Once the
-      room at the window is done, cools no more, or its temperature is
-      unknown, the heat closes the window for both. It then stays closed until
-      the room at the window is half a degree warmer than it is outside, so a
-      reading that wavers does not close and open it in turns.
-    - **Rooms linked through a hallway.** A hallway aired through two rooms
-      links their windows, but the heat one of those rooms closes for is about
-      its own window: closing the other one keeps no heat out of it. A room
-      that is still warmer than it is outside goes on cooling through its own
-      window, the hallway goes on being aired through that window, and only
-      the room that is cooler than it is outside is asked to close. That also
-      holds when the warmer room is done itself and its window stays open
-      only for the hallway. A room that is not warmer than it is outside lets
-      the heat in as well and closes with it.
-    - **The room's temperature is gone.** When it is not reported for more
-      than ten minutes, nothing can tell when the room is cool enough. A room
-      that was stuffy when the window opened then waits until its CO2 is
-      fresh; after that, or right away, the card shows **Check the window**
-      and asks you to close it once the room feels cool enough, instead of
-      keeping the airing open without an end. Administrators also see a line
-      to check the room's SmartHomeShop sensors in Home Assistant.
-    - **The outdoor temperature is gone.** When it is not reported for more
-      than ten minutes, nothing can tell whether it is still cooler outside,
-      so the card shows **Check the window** and asks you to close it once the
-      air coming in no longer feels cooler. When the outdoor temperature comes
-      back, the airing goes on, or the window closes because it is not cooler
-      outside any more.
-    - **No outdoor temperature at all.** A window you open on the hint **Air
-      when cooler outside** starts an airing like any other. No reading was
-      lost during it, so the room does not ask you to check the window; its
-      card has a line that says to close the window once the air coming in no
-      longer feels cooler. An outdoor temperature that turns up during the
-      airing is used from then on.
-  - **Drying.** A drying airing aims 5 points below the highest comfortable
-    humidity you set, or lower when the coldest wall needs it against mould.
-    A room asks to be aired from about 8 points above that comfortable
-    humidity; the settings show the exact level. When the air outside is too
-    humid to get there, an airing dries the room as far as it can: once the
-    room is about as humid as the air outside, longer would not help and the
-    room asks you to close the window. A room that shares that window and
-    still needs fresh air keeps it open, and the drier room waits for it: it
-    says it cannot get any drier now, without a message to close.
-  - **Brief airings.** When the advice is to air only briefly (the air
-    outside is more humid, or warmer on a hot day), the room asks you to
-    close the window when those minutes are up and says why, even when the
-    CO2 is not down yet.
-- **How long an airing lasts.** The advice plans at most 30 minutes. When the
-  air is not fresh yet at the end of the planned time:
-  - While you heat, an airing planned at those 30 minutes, or kept short so
-    the room does not cool down too much, ends then. The message says so and
-    asks you to air again a little later.
-  - While you heat, any other airing may go on for up to twice its planned
-    time, and at least 10 minutes in all. It ends earlier when the room has
-    cooled down by the most you allow. When the air would not be fresh by
-    then, the minutes on the card are those until then, and the card says
-    that the window closes after them to keep the warmth in and that the
-    room is aired again a little later. When too little fresh air comes in
-    with somebody in the room, it also asks you to open the window wider in
-    those minutes, and Live Home says so too. Once they are up, the card
-    and the message say the same: the air is not fresh yet, close the
-    window now to keep the warmth in, and air again a little later. The
-    card counted down to that close, so it shows as **Time to close**, not
-    as a window that was left open.
-    - A room whose own air is fresh by then, at a window that closes this
-      way for a room aired through it, names that room: the air in the
-      bathroom is not fresh yet, close the window now to keep the warmth
-      in, and air again a little later. The one message of that window
-      says the same.
-    - A window that is still open that long after the air got fresh is only
-      asked to close.
-  - Without heating, the room asks you to keep the window open until the air
-    is fresh.
-  - An airing advised only briefly ends at its planned time, as above.
+<details>
+<summary><strong>When a room asks</strong></summary>
 
-  A room without its own readings follows the time of the request it is
-  aired in, and says when that time is over. When the CO2 sensor missed the
-  start of an airing, or the CO2 rises during an airing for humidity, its
-  readings still decide when the air is fresh.
-- **Warming up.** When an airing in the heating season stopped to keep the
-  warmth in (it was kept short, the room cooled down by the most you allow, or
-  the window was open for long), the room warms up first: for about 20
-  minutes, or until it is within half a degree of where it started, but at
-  least 10 minutes, so it is not asked to open the window right after it was
-  asked to close it; a room without a temperature waits the 20 minutes. Then
-  it asks again, with a shorter time as long as the room is still cooler than
-  before. Another short airing in between does not reset where it started. A
-  room without a window waits as well while a room it is aired through warms
-  up, and says which room it waits for.
-- **It learns your rooms.** After each airing it knows a little better how
-  fast a room swaps its air and how fast it cools down, and how fast CO2 and
-  moisture build up again. From that it tells you when the next airing is due,
-  from the rise of CO2 and humidity. The mould risk is not part of that
-  forecast: it follows a whole day, not the last hours. When somebody is
-  known to be in the room while it is aired, its CO2 comes down slower than
-  the air is replaced, by what that person breathes out. The room then learns
-  how fast the window itself swaps the air, with that breath taken out of the
-  drop, so an estimate that adds the person again counts them once. The
-  moisture a person gives off (about 45 grams an hour) is taken out of the
-  drop of the humidity the same way, so a room without a CO2 sensor that is
-  aired while it is in use learns its window as well. A CO2 or humidity that
-  did not fall with somebody in the room teaches nothing: more people than
-  the presence sensor can tell would make the window look slower than it is.
-  Where nobody knows who is in the room, the drop itself is what the room
-  learns. An airing during which the weather changed (more than 1.5 °C
-  outside, or clearly drier or more humid outdoor air) teaches nothing about
-  cooling down or drying, as those are worked out against the outdoor air;
-  its CO2 still counts. The same goes for a temperature or humidity that
-  stood in for a missed reading as the window opened, as the room was done
-  or as the window closed: that value is minutes old, so the room learns
-  nothing about cooling down from a held temperature and nothing about
-  drying from a held temperature or humidity, and still learns from its CO2.
-- **No window contacts needed.** A window contact in the room's area is used
-  when there is one. Without it the airing is recognised from the drop in CO2,
-  or in cold weather from the room cooling and drying at the same time. The
-  same readings tell when it ended, and a reading or two that goes missing
-  does not end it. A sensor that reports less often than about once a
-  minute is followed on its reports: a value it has not reported again is
-  no new reading, so the minutes between two reports neither start nor end
-  an airing. Such an airing is noticed at the report that shows it, timed
-  halfway between that report and the one before, and ended where the
-  reports bottomed out. It counts as one airing, and its minutes are a
-  careful estimate: 15 for a window that was open for 16 with a sensor that
-  reports every five minutes, and 10 with one that reports every ten. With
-  more than two and a half minutes between the reports it began or ended
-  between, how fast the room airs is not learned from it. An airing that is
-  shorter than the time between two reports can be missed. In the settings
-  of a room you choose the contacts of its Home Assistant area (automatic),
-  contacts you pick (up to twelve), or no contacts. A room without a window
-  follows the contacts of the rooms it is aired through. You can also tap
-  **Mark as aired**; while a window contact reports the window open right
-  now, the tap changes nothing: that airing is recorded automatically once
-  the window closes. The **Aired** button on a phone then answers with a
-  short message that says so. After **Mark as aired** or **Aired**, a room
-  without a window contact does not look for an airing in its readings for
-  20 minutes: the window may still be open, and that is the airing you just
-  recorded, not a second one. When an airing was
-  recognised from the measurements, its card and the phone messages about it
-  say so, and the room offers **Window is closed** and **I did not air** to
-  correct it. A room whose window contact stopped reporting offers **Window is
-  closed**; while its contact reports the window open again, the airing goes
-  on. Both buttons act only on the airing the card shows: when that one ended
-  and a new one began meanwhile, the new one goes on and the card says so.
-  When a window contact reported the airing since, **I did not air** leaves it
-  alone and the card says it goes on. **Window is closed** also ends the
-  airings that window was doing for other rooms: on a room with a window,
-  those of the rooms aired only through it; on a room aired through one other
-  room, that room's airing and those of the other rooms aired only through it.
-  The card names them above the buttons, and the button ends only those it
-  named. A ticked contact that Home Assistant no longer has, or that is
-  disabled there, keeps the window from counting as closed, so the room's card
-  names it (a disabled one by the name it still has) and links to the settings
-  to untick it. When no update came for 15 minutes during an airing (Home
-  Assistant was off, or the advice was switched off), the airing ends where it
-  was last seen and the room does not learn from it; a window still open
-  starts a new one. An airing in a room that loses its way to air it (the room
-  it is aired through is set to **No window that opens**, for example) ends at
-  that moment, also without learning from it.
-- **Rooms without a window.** The floor plan knows the windows and the doors
-  between rooms. A bathroom or hallway without a window is aired through the
-  room next to it, and the advice says which window to open and which doors to
-  leave open. A room the floor plan shows without any window, and without a
-  door to a room with one, is more likely a plan that is not finished than a
-  room that cannot be aired: it is advised as if it had a window, and its
-  settings say **Window assumed**. Set **Window** to **No window that opens**
-  in its settings when it really has none. A window drawn as **Fixed window**
-  does not open either, so a room with only such windows is aired through
-  another room too. Windows from an Apple RoomPlan scan are imported as
-  windows that open, also those of a scan imported before this version (see
-  [Updating](#updating)); set one that does not to **Fixed window** in the
-  floor plan.
-  - **Choosing the room.** When no room to air it through can be found, the
-    advice asks you to choose one under **Aired through** in the settings:
-    - **The list.** The rooms its doors would air it through come first, then
-      the other rooms a door leads to. **Show all rooms** adds the rest below
-      them. The boxes keep their place while you tick.
-    - **The line under it** says what a save does. With no room ticked that
-      airs it, that is how it is aired: through which rooms by its doors (the
-      nearest ones with a window that opens, at most two doors away), with a
-      window that is assumed, or not at all. With such a room ticked, it says
-      what leaving the boxes blank would give.
-    - **Before you save.** The line and the tags follow the settings as they
-      stand: set the room behind its door to **No window that opens** and the
-      next room by the doors is named. When none is left, the room is marked
-      **No way to air it**, or **Window assumed** when it follows the floor
-      plan and no window is drawn there.
-    - **How many.** Up to six rooms can be ticked. Where there are more to
-      choose from, the settings say so, and a save with more is refused
-      instead of cut short.
-    - **A room without a window that opens** cannot air another room. A ticked
-      one is marked **No window that opens**, and a save that ticks such a
-      room waits until it is unticked or given a window that opens, drawn in
-      the floor plan or set in its settings. One that was ticked before (a
-      window was removed from the floor plan, say) stays marked and in view,
-      and does not hold other changes.
-    - **A room, contact or phone that is gone** stays listed, marked **No
-      longer available**, until you untick it.
-  - **Nothing to choose.** When no other room has a window that opens yet, the
-    card offers **Open floor plan** instead of **Choose a room**, and the
-    settings say to draw a window or to set **Window** to **A window that
-    opens** for a room next to it.
-  - **Until there is a way to air it.** The card of such a room that needs
-    fresh air says it has no window, or that its windows are drawn as **Fixed
-    window**, with a line under it: leave its door open, or choose a room to
-    air it through, or draw a window. For windows drawn as **Fixed window**
-    the line says what to do if one of them does open (set **Window** to **A
-    window that opens**, or change its type in the floor plan) and otherwise
-    to choose a room to air it through, and the card opens the room settings.
-    Once **Window** is set to **No window that opens**, it is a room without a
-    window like any other. When it does not ask, administrators get a line
-    that says why the button is there. A drop in its readings (a door that was
-    opened, for example) or a contact on its door is not taken for an airing,
-    as there is no window to close afterwards: only **Mark as aired** counts,
-    also while that door is open, and its settings say so.
-  - **Sharing a window.** Rooms aired through the same window agree on it: one
-    room does not say close while the other still needs fresh air, and a
-    reason to close that is about the window itself (the room got too cold or
-    too warm, or the window has been open long enough in the heating season)
-    counts for both, naming the room it is about. A room that still cools down
-    through the window is not closed for the heat of a room behind it (see **A
-    room behind the window** above). A hallway aired through two rooms closes
-    both windows together, except for the heat of one room while the other
-    still cools down (see **Rooms linked through a hallway** above).
-- **Cooling down in summer.** From about 26 °C inside the advice is to open
-  the windows when it is at least 2 degrees cooler outside, until the room is
-  back at 24 °C, and to keep them closed while it is not. An airing that is
-  going on lasts while it is cooler outside at all, and asks to close the
-  windows once it is not. Without an outdoor temperature it shows **Air when
-  cooler outside** as a hint: it is no request to air, so it sends no message.
-- **Presence counts.** A room in use fills up faster. A presence sensor tells
-  whether somebody is in the room, not how many: the estimate, the share of
-  the air and the minutes count one person. With more people in, the room gets
-  stale sooner and an airing takes longer than the card says. For a room
-  without a CO2 sensor the advice estimates the stale air from how long
-  somebody has been in the room. No reading can then tell when that air is
-  fresh again, so the advised time ends the airing: the room says **Airing
-  time is over**, not **Aired enough** (see **Still asking when the time is
-  up** below for the one exception). When the presence sensor stops reporting,
-  what it last said stands for ten minutes, like any missed reading. After
-  that nobody knows whether the room is in use, and that is not an empty room:
-  the estimate stands where it was, the card calls it the **last estimate**
-  and says why it is kept and which sensors to check, and a room that asked
-  for fresh air goes on asking until it is aired or the sensor reports again.
-  An airing still lowers the estimate.
-  - **While the window is open.** An estimate falls by what the open window
-    replaces. Somebody who is known to be in the room goes on breathing
-    meanwhile, so a slow airing of a room in use (a window on the tilt on a
-    mild day without wind) comes down slower than the same airing of an empty
-    room. When nobody knows who is in the room, only the window counts.
-    Without a window contact an airing is noticed from the measurements a
-    little after it began and a little after it ended, so its minutes are
-    approximate.
-  - **Still asking when the time is up.** An estimate never shows that the
-    air is fresh, but it does show that the room would ask for fresh air again
-    soon after the window closes. While it is that high (from about 1130 ppm
-    with the standard limits, the level down to which a room that asks keeps
-    asking), the advised time does not end the airing: the room asks you to
-    keep the window open and says about how many more minutes that takes
-    with who is in the room, within the limits under **How long an airing
-    lasts**, and says **Airing time is over** once the estimate is under
-    that. A window that is too slow for the room in use does not get the
-    estimate that low: for as long as the room is used, the card says that
-    too little fresh air comes in this way and asks you to open the window
-    wider if you can, or else to keep it open.
-  - **A CO2 sensor that stops reporting.** A CO2 sensor that goes quiet in a
-    room nobody is known to be in is treated like a presence sensor that
-    does: after its ten minutes the last reading stands, so a stuffy room
-    does not turn fresh by losing its sensor. The card then says that the
-    sensors of the room are not reporting CO2 readings and calls the number
-    the **last reading**. Once an airing or somebody in the room has moved
-    that number, it is a last estimate. While a presence sensor still tells
-    who is in the room, the estimate goes on from that reading as in a room
-    without a CO2 sensor. The card says then, too, that the sensors are not
-    reporting CO2 readings and that the CO2 is estimated. A CO2 sensor that
-    never gave a reading is not called quiet: the room is told what a room
-    without one is told.
-  - **Aired after the last reading.** A window that is open while the CO2
-    sensor is quiet lowers that last reading by what the airing did in the
-    minutes it was open, whether the ten minutes had run out or not. A short
-    airing of a stuffy room therefore leaves a room that still asks for
-    fresh air; after a long one it no longer asks. Only **Mark as aired**
-    says that the room is fresh: the estimate then starts at fresh air
-    (about 520 ppm). When an airing that was recognised from the measurements
-    was none, **I did not air** brings the last reading back. What the
-    sensor reads next counts at once.
-  - **Never Air is fine.** A room with a number that stands still and that
-    asks for nothing shows **Humidity is fine** when its humidity and
-    temperature are measured, on its card and as the state of its **Air
-    advice** sensor. With nothing else that is judged it has no advice and
-    shows **Not enough measurements**.
-  - **A room that reports nothing at all.** The number stands on the card
-    while a temperature or humidity of the room still comes in. When nothing
-    of the room reports any more, the room shows **No measurements** and asks
-    for nothing, as any room whose sensors are offline. What was estimated or
-    last read is kept meanwhile, an airing still lowers it, and it counts
-    again as soon as a sensor reports.
-  - **A sensor taken out of the room.** When no sensor linked to the room
-    measures CO2 or presence any more, nothing can bring the estimate up to
-    date, so it is dropped and the room is judged on what it still measures.
-    CO2 sensors that are set to **Keep separate** in the room's settings give
-    the room no CO2 of its own, so they count as none here.
-- **Missed and faulty readings.** When a sensor misses a few readings, its
-  last CO2, temperature or humidity value stands for ten minutes, so a stuffy
-  room does not look fresh for a moment and an airing still ends on the
-  measurements. During an airing the CO2 is then estimated from the time the
-  window is open. A reading no room can have, such as 0 ppm CO2 or 0%
-  humidity, counts as a missed one, and so does a temperature below -30 or
-  above 60 °C, which the advice does not judge a room at (its humidity
-  formulas hold up to 60 °C). A humidity just over 100% counts as 100%. With
-  more than one sensor in a room a faulty reading is left out before their
-  readings are averaged, so one sensor saying 0 ppm does not halve the room's
-  CO2. When one of them stops or comes back, the average jumps without the air
-  changing: that jump is not taken for an airing, nor for CO2 or moisture
-  building up, and during an airing the readings are not compared with those
-  from before. The last comparable reading stands in, then the estimate, as
-  for a sensor gone quiet. An airing noticed without a window contact then
-  goes by the readings that are left; when none is left, as when the room's
-  only sensor stops or one of its two sensors that measure everything drops
-  out, it ends ten minutes after the last reading, where the readings bottomed
-  out. That part of the airing is not learned from.
-- **Steady advice.** Once a room asks for air it keeps asking for the same
-  reason until that is clearly better, so a reading that hovers around the
-  limit does not ask again and again: CO2 until it is a little below its
-  limit, humidity until it is no more than 4 points above the comfortable
-  humidity, and heat until the room is no more than 1 degree above where
-  cooling starts. Only the reasons it asked for are held this way: a request
-  for fresh air in a room that is a little warm stays an airing for fresh air,
-  with its own time. The hint to air once it is cooler outside stays put the
-  same way.
+A room asks for fresh air from 1200 ppm CO2, more urgently the closer it gets
+to 1600 ppm, and an airing then aims for about 650 ppm. The humidity levels are
+under **Drying** and the temperatures under **Cooling down in summer**, below.
+
+</details>
+
+<details>
+<summary><strong>Does airing help?</strong></summary>
+
+The advice compares how much water the air holds inside and outside, taking the
+outdoor air at the room's temperature, as it is once it comes in. Cold winter
+air can dry a humid room even when it rains, as it holds little water once it
+is warmed up inside. On a muggy summer day the air outside holds more water
+than the air inside, and the advice tells you that opening a window does not
+help. Hot outdoor air shrinks as it cools down inside, so a cubic metre of it
+then holds more water than it did outside. Air that holds a little less water
+than the room while it is outside can hold as much once it is in, and then does
+not count as drying.
+
+</details>
+
+<details>
+<summary><strong>Mould risk</strong></summary>
+
+From the temperature inside and outside it estimates how damp the air gets
+against the coldest spot of an outer wall. Mould grows where that stays above
+about 80% for a long time, so the risk, and the advice to air for it, follow a
+running average with a memory of about a day: recent hours weigh most and older
+ones fade out, so one hot shower does not raise it. In the first day the risk
+waits for six hours of readings and then says how many hours it is based on.
+Time without readings does not count, and after a day without readings the
+average starts again. A room that is dry again is not asked to air for a risk
+of earlier that day; when the risk is still high while the room is dry, the
+card says where it comes from. Tap the mould risk on a card to read what it
+means and what lowers it. Tell it how well your home is insulated.
+
+</details>
+
+<details>
+<summary><strong>How long</strong></summary>
+
+A few minutes with frost, longer in summer. The time counts on every window of
+the room that opens, so the advice asks you to open all of them. While you
+heat, the time is kept short so the room cools down by no more than two degrees
+(you choose that number), and the room asks you to close the window once it has
+cooled that much. In hard frost that can be a single minute. Heating counts
+while it is cold outside, or you link the switch or thermostat that tells. A
+thermostat that is heating counts in heat, auto or heat and cool mode. One that
+stays in such a mode all summer only counts while it is heating or while it is
+cold outside, and one that pauses between bursts still counts for two hours
+after it last heated, unless you switch it off. Until you pick one, or while it
+is unavailable, the outdoor temperature decides.
+
+</details>
+
+<details>
+<summary><strong>Done when the air is fresh</strong></summary>
+
+With a CO2 or humidity sensor the room says it is aired enough once the
+measurements show it, not just when the time is up. For the CO2 that is at 700
+ppm with the standard limits. Once the room has said so on what its sensors
+read, it goes on saying so while the CO2 stays in the range the room counts as
+fine (under 800 ppm with those limits). A window that stays open with somebody
+in the room then does not make the card go back and forth between **Airing**
+and **Aired enough**. A reading or two above that range does not either, as
+when somebody breathes close to the sensor: the room is aired again once four
+readings in a row, a minute apart, lie above it (see **Fewer readings to go
+by** for a sensor that reports less often).
+
+- **Still stale.** The room asks you to keep the window open a little
+  longer, within the limits under **How long an airing lasts**, and says
+  about how many more minutes when the readings tell. They count to the
+  level at which the airing is done.
+  - For CO2 the minutes follow how fast the CO2 came down during this
+    airing. A window that is open wider than the floor plan has it gets
+    fewer minutes, and one that is open less wide gets more. When the
+    sensor missed the start of the airing, or the reading has hardly
+    moved yet, they follow the window as the airing was planned with.
+  - For humidity the minutes always follow the window as the airing was
+    planned with.
+  - When both are still too high, the card says the longer of the two.
+    When too little fresh air comes in to count the minutes for the CO2
+    (see **Somebody in the room**), it gives no minutes, also when the
+    humidity would have some. While you heat, it gives the minutes until
+    the window closes instead (see **How long an airing lasts**).
+- **Somebody in the room.** Who is known to be in the room goes on
+  breathing while it is aired. The share of the air that the card shows as
+  replaced is what the window itself did, with that breath taken out, so
+  it is more than the drop of the CO2 alone would say. The minutes the
+  card gives past the planned time count that breath too.
+  - **Too little fresh air.** With somebody in, a window can bring in too
+    little fresh air to get the CO2 down to the level at which the airing
+    is done (700 ppm with the standard limits), or only very slowly. It
+    gets no minutes that would never run out: the card says that too
+    little fresh air is coming in and asks you to open the window wider
+    if you can, or else to keep it open. Live Home says it in short
+    (**Too little fresh air, open it wider**). Minutes that are nearly
+    over (five or fewer) are left to run out.
+  - **The room the window is in.** When the room that gets too little
+    fresh air is aired through the window of another room, that other
+    room is where the window can be opened wider. Its card asks for it
+    and names the room it is for: open the window wider if you can, and
+    keep it open while somebody is in there, not a little longer. Live
+    Home says **Open it wider for** and the room. While you heat, both
+    cards count down the same minutes until the window closes (see
+    **How long an airing lasts**), and the card of the room with the
+    window still asks to open it wider. That card has no bar of replaced
+    air while it counts down: its sentence is about the other room, and
+    the bar is that of the room the window is in.
+  - **The bar under that sentence.** The bar of replaced air stays on the
+    card when the readings show that the airing ends once the window has
+    replaced nearly all of the air (95%, see the next point), and have
+    shown that at four readings in a row, a minute apart. The bar then
+    shows how far along the airing is, and the line under it says what
+    to expect: **Aired enough** follows at about 95% if the CO2 is low
+    enough by then. The readings so far say that it will be, for the
+    window as it is and one person in the room (a presence sensor does
+    not tell how many there are). It is no promise: a window that is
+    closed further, or more people in the room, leave the CO2 higher.
+    Where that is too high for the airing to end there, the bar is
+    taken away once the readings show it. The bar is left out when the
+    readings do not show such an end: the window leaves the CO2 above
+    the range the room counts as fine, or only just in it, so that the
+    airing goes on after the bar is nearly full. A bar that fills up
+    would promise an end that does not come then. It is also left out
+    while the airing waits for something besides the CO2, such as the
+    humidity: the airing then goes on after the bar is full. And it is
+    taken away again when the readings of the last minutes show a
+    slower window than the airing as a whole does, as after the window
+    was closed most of the way. That takes about ten minutes to tell,
+    and four readings in a row that show it: a reading or two that
+    stick out above the others do not take the bar away.
+  - **How such an airing ends.** The sentence does not say that the air
+    stays stale. Once the window has replaced nearly all of the air (95%)
+    and the CO2 is clearly in the range the room counts as fine (under
+    785 ppm with the standard limits: the range ends at 800 ppm, and a
+    reading can be 15 ppm off), the window has done what it can with who
+    is in the room. The room then says it is aired enough, with the CO2
+    it came down to, and goes on saying so while the CO2 stays in that
+    range (see **Done when the air is fresh**). A window that leaves
+    the CO2 at those 785 ppm or higher keeps asking to be opened wider.
+  - **You open it wider.** The CO2 then comes down faster. A card without
+    minutes measures the window over the last five minutes, not over the
+    whole airing, so the minutes it gives are those of the window as it
+    is now. They come back about seven minutes after you opened it wider:
+    once those five minutes show a window that gets the CO2 down to where
+    the airing is done, have shown the same end at four readings in a
+    row, a minute apart, and the CO2 still falls that way. A window that
+    was opened wider for a few minutes and then put back brings no
+    minutes back. A window that only just gets there gets no minutes
+    back either, as a reading can be 15 ppm off; its airing ends as in
+    the point above. When the room lost the readings of the last
+    minutes (see **After a restart of Home Assistant**), it takes about
+    eight minutes of new ones.
+  - **What counts as a reading.** The room looks at its sensors once a
+    minute, and a sensor may report less often than that. A value the
+    sensor has not reported again is no new reading: each report counts
+    once. With a sensor that reports every two minutes, the minutes
+    therefore come back about eleven minutes after you opened the window
+    wider instead of seven. With one that reports every five minutes or
+    less often they do not come back: the airing ends when a report
+    shows the CO2 at the level at which it is done.
+  - **Fewer readings to go by.** Before a card stops counting, takes
+    its bar away or goes back from **Aired enough** to **Airing**, the
+    readings of the last five minutes have to say the same as the one
+    of now: four in a row with a sensor that reports every minute,
+    three with one that reports every two minutes, and two with one
+    that reports every three or four. A sensor that reports every five
+    minutes or less often has no reading in those five minutes. Its
+    report before is asked in their place, so what the card says
+    changes on two reports in a row and not on one.
+  - **A draught or a breath at the sensor.** Close to an open window the
+    CO2 at the sensor can drop by a hundred ppm or more for two or three
+    minutes and then come back. Somebody who breathes close to the
+    sensor makes it stick out above the rest of the room for as long.
+    While it lasts, the first looks like a window that was opened wider
+    and the second like a window that lets too little air in. The room
+    therefore holds each reading against those of the last five
+    minutes, and against how fast the CO2 was falling or rising over
+    the ten readings before it. From each of them the CO2 is taken to
+    have gone on at that pace at the most, and at half of it at the
+    least, as a fall slows down. A reading that lies more than 30 ppm
+    outside that (what two readings can differ by) for more than half
+    of them is one the room does not go by. Through such a dip or spike
+    the card goes on as it was: a card with minutes counts on with the
+    minutes of the readings before it, a card without minutes gets
+    none, the bar stays or stays away, and no airing ends on a dip. The
+    fourth such reading in a row is taken as where the room is, as that
+    is what a window that was really opened wider, or somebody who
+    really came in, looks like. So when you open a window wider, a card
+    with minutes goes on with the old ones for three readings and
+    counts from the new ones at the fourth. A sensor that reports less
+    often has fewer readings in those five minutes: with one that
+    reports every two minutes the third such report in a row is taken
+    as where the room is, and with one that reports every three or four
+    minutes the second. Between two reports the room reads the last
+    one again. That is no new reading, and it stays the dip or spike
+    it was when the sensor gave it.
+  - **What a dip or a spike can still do.** One of less than those
+    30 ppm counts as a reading like any other. A card with minutes then
+    shows a few more or fewer for as long as it lasts (three more for a
+    reading that is 15 ppm high, six for one that is 30 ppm high), and
+    close to the end of an airing a low one can end it a few minutes
+    early. Readings that drift up for a few minutes without one of
+    them sticking out show a slower window for as long: in readings
+    logged in a home, the card once said 17 minutes where 7 were left.
+    Telling a dip or a spike also takes a sensor that reports at least
+    every four minutes. With one that reports every five minutes or
+    less often, the CO2 of a room changes so much between two reports
+    that neither can be told. One low report can then end an airing
+    early.
+    One high report does not change what the card says, but the
+    minutes are those of that report until the next one: 62 where 50
+    are left for a report that is 60 ppm high. An airing that ends on
+    a low reading goes on saying it is aired enough while the CO2 is in
+    the range the room counts as fine (see **Done when the air is
+    fresh**).
+  - **After a restart of Home Assistant.** The room stores the readings
+    of the last twenty minutes with what it knows of the airing, so
+    after a restart it goes on as it would have: the same card, the same
+    minutes and the same messages. They are written when Home Assistant
+    stops, and at least every ten minutes while it runs. When Home
+    Assistant was away for more than two minutes, or stopped without
+    writing them, the room has a break in its readings, and the first
+    ones after it have too little before them to tell a dip or a spike
+    by. For five minutes the room then says nothing new on its CO2. A
+    card with minutes counts on to the end it showed, a minute less at
+    every step, and waits at 1 minute when that end comes first. A card
+    without minutes gets none. A card whose planned time ends in those
+    minutes has no end to count on to: it asks to keep the window open a
+    little longer, without minutes, until they are over. No airing ends
+    on a CO2 reading, and a room that said it is aired enough goes on
+    saying so. The limits for the warmth and for how long a window may
+    stay open count as always. For five minutes more, a reading that
+    lies away from the few since the break is not counted from either:
+    which of them stuck out, the room cannot tell yet. An airing that
+    would have ended in those first five minutes ends when they are
+    over, or a minute or two later when a reading in them stuck out.
+    Such a reading that is still there when they are over can also show
+    more minutes for a few minutes after that (62 where 50 are left for
+    one that is 60 ppm high). The same goes for a CO2 sensor that was
+    unavailable for more than two minutes during an airing.
+- **More than one person in the room.** A presence sensor tells whether
+  somebody is in the room, not how many, so the minutes are those of one
+  person. With more people in, the end of the airing keeps moving away.
+  Once it has moved more than five minutes, at four readings in a row,
+  the card says the same as for a window that brings in too little fresh
+  air. It goes on saying that until the airing is done, or until the last
+  five minutes show a window that gets the air fresh (see **You open it
+  wider**), so it does not change its mind every minute.
+  - A CO2 sensor does not read the same air the same twice, and close to
+    the end of an airing a few ppm move the minutes a lot. The card
+    therefore allows for a reading that is 15 ppm off either way before
+    it takes the end to have moved. A sensor that goes up and down a
+    little then does not make a window that does get the air fresh look
+    too slow.
+  - The price of that: with more people in, the card counts minutes a
+    little longer before it says that too little fresh air comes in.
+- **A sensor goes quiet.** When a sensor stops reporting during an airing,
+  or the outdoor humidity is unknown so nothing shows the room got drier,
+  the room says the planned time is over instead of calling the air fresh.
+  A CO2 that is estimated from then on keeps the window open past that
+  time while the estimate still asks for fresh air (see **Presence
+  counts** below).
+- **Nothing asked.** A window you open while the room asks for nothing
+  gets the time of a routine airing. When that time is up, a CO2 reading
+  under 800 ppm shows the air is fresh and the room says it is aired
+  enough. Without such a reading, nothing measured the airing, so the room
+  says the planned time is over.
+- **Cooling down.** An airing to cool the room ends when the room is back at
+  24 °C or when it is no longer cooler outside, whichever comes first, not
+  on CO2, and says so. The card that asks for it names both, as its
+  message does: open a window for as long as it stays cooler outside,
+  until the room is down to 24 °C (a room that asks for another reason and
+  is warm as well says how warm it is inside and outside next to that
+  reason). While the window is open the card goes on naming both: keep it
+  open while it stays cooler outside, until the room is down to 24 °C. At
+  a window that other rooms cool down through, the card asks to keep their
+  doors open until it is down to 24 °C there. The reading on the card
+  shows how far along it is. With more than 24 °C outside, airing cannot
+  get the room that cool, and the outdoor air is what ends it:
+  - **No longer cooler outside.** The open window only cools while it is
+    cooler outside. Once it is about as warm outside as inside, the card and
+    the message say **Close the window** before the heat comes in; once it
+    is more than half a degree warmer outside, to keep the heat out. An
+    outdoor reading and a room's do not agree to the tenth of a degree, so
+    up to half a degree warmer outside counts as just as warm. The advice to
+    close holds until it is half a degree cooler outside again, so a reading
+    that wavers around the room's temperature does not take the advice back
+    and give it again. Once it is that much cooler again, the airing goes on
+    and the message is taken off the phones. Should the outdoor temperature
+    stop reporting while the room says to close, that advice stays as it is.
+  - **At a shared window.** Clearly warmer outside than in a room lets the
+    heat in, so that closes the window for every room at it; the card and
+    the message of another room name the room it is warmer outside than, as
+    their own reading need not show it. About as warm outside as in one room
+    lets no heat to speak of in: that room cools no more, but the window
+    stays open for a room that still needs air, and its card says for which
+    room.
+  - **A room behind the window.** A room without a window of its own gets
+    its air through the room at the window. While that room is warmer than
+    it is outside and still airs for itself, the open window cools it, and
+    closing it would keep no heat out of the room behind it. So when it is
+    warmer outside than in the room behind, that room is done, its card says
+    it is warmer outside than in there but that the window still cools the
+    room at it, by name, and the window stays open for that room. Once the
+    room at the window is done, cools no more, or its temperature is
+    unknown, the heat closes the window for both. It then stays closed until
+    the room at the window is half a degree warmer than it is outside, so a
+    reading that wavers does not close and open it in turns.
+  - **Rooms linked through a hallway.** A hallway aired through two rooms
+    links their windows, but the heat one of those rooms closes for is about
+    its own window: closing the other one keeps no heat out of it. A room
+    that is still warmer than it is outside goes on cooling through its own
+    window, the hallway goes on being aired through that window, and only
+    the room that is cooler than it is outside is asked to close. That also
+    holds when the warmer room is done itself and its window stays open
+    only for the hallway. A room that is not warmer than it is outside lets
+    the heat in as well and closes with it.
+  - **The room's temperature is gone.** When it is not reported for more
+    than ten minutes, nothing can tell when the room is cool enough. A room
+    that was stuffy when the window opened then waits until its CO2 is
+    fresh; after that, or right away, the card shows **Check the window**
+    and asks you to close it once the room feels cool enough, instead of
+    keeping the airing open without an end. Administrators also see a line
+    to check the room's SmartHomeShop sensors in Home Assistant.
+  - **The outdoor temperature is gone.** When it is not reported for more
+    than ten minutes, nothing can tell whether it is still cooler outside,
+    so the card shows **Check the window** and asks you to close it once the
+    air coming in no longer feels cooler. When the outdoor temperature comes
+    back, the airing goes on, or the window closes because it is not cooler
+    outside any more.
+  - **No outdoor temperature at all.** A window you open on the hint **Air
+    when cooler outside** starts an airing like any other. No reading was
+    lost during it, so the room does not ask you to check the window; its
+    card has a line that says to close the window once the air coming in no
+    longer feels cooler. An outdoor temperature that turns up during the
+    airing is used from then on.
+- **Drying.** A drying airing aims 5 points below the highest comfortable
+  humidity you set, or lower when the coldest wall needs it against mould.
+  A room asks to be aired from about 8 points above that comfortable
+  humidity; the settings show the exact level. When the air outside is too
+  humid to get there, an airing dries the room as far as it can: once the
+  room is about as humid as the air outside, longer would not help and the
+  room asks you to close the window. A room that shares that window and
+  still needs fresh air keeps it open, and the drier room waits for it: it
+  says it cannot get any drier now, without a message to close.
+- **Brief airings.** When the advice is to air only briefly (the air
+  outside is more humid, or warmer on a hot day), the room asks you to
+  close the window when those minutes are up and says why, even when the
+  CO2 is not down yet.
+
+</details>
+
+<details>
+<summary><strong>How long an airing lasts</strong></summary>
+
+The advice plans at most 30 minutes. When the air is not fresh yet at the end
+of the planned time:
+
+- While you heat, an airing planned at those 30 minutes, or kept short so
+  the room does not cool down too much, ends then. The message says so and
+  asks you to air again a little later.
+- While you heat, any other airing may go on for up to twice its planned
+  time, and at least 10 minutes in all. It ends earlier when the room has
+  cooled down by the most you allow. When the air would not be fresh by
+  then, the minutes on the card are those until then, and the card says
+  that the window closes after them to keep the warmth in and that the
+  room is aired again a little later. When too little fresh air comes in
+  with somebody in the room, it also asks you to open the window wider in
+  those minutes, and Live Home says so too. Once they are up, the card
+  and the message say the same: the air is not fresh yet, close the
+  window now to keep the warmth in, and air again a little later. The
+  card counted down to that close, so it shows as **Time to close**, not
+  as a window that was left open.
+  - A room whose own air is fresh by then, at a window that closes this
+    way for a room aired through it, names that room: the air in the
+    bathroom is not fresh yet, close the window now to keep the warmth
+    in, and air again a little later. The one message of that window
+    says the same.
+  - A window that is still open that long after the air got fresh is only
+    asked to close.
+- Without heating, the room asks you to keep the window open until the air
+  is fresh.
+- An airing advised only briefly ends at its planned time, as above.
+
+A room without its own readings follows the time of the request it is
+aired in, and says when that time is over. When the CO2 sensor missed the
+start of an airing, or the CO2 rises during an airing for humidity, its
+readings still decide when the air is fresh.
+
+</details>
+
+<details>
+<summary><strong>Warming up</strong></summary>
+
+When an airing in the heating season stopped to keep the warmth in (it was kept
+short, the room cooled down by the most you allow, or the window was open for
+long), the room warms up first: for about 20 minutes, or until it is within
+half a degree of where it started, but at least 10 minutes, so it is not asked
+to open the window right after it was asked to close it; a room without a
+temperature waits the 20 minutes. Then it asks again, with a shorter time as
+long as the room is still cooler than before. Another short airing in between
+does not reset where it started. A room without a window waits as well while a
+room it is aired through warms up, and says which room it waits for.
+
+</details>
+
+<details>
+<summary><strong>It learns your rooms</strong></summary>
+
+After each airing it knows a little better how fast a room swaps its air and
+how fast it cools down, and how fast CO2 and moisture build up again. From that
+it tells you when the next airing is due, from the rise of CO2 and humidity.
+The mould risk is not part of that forecast: it follows a whole day, not the
+last hours. When somebody is known to be in the room while it is aired, its CO2
+comes down slower than the air is replaced, by what that person breathes out.
+The room then learns how fast the window itself swaps the air, with that breath
+taken out of the drop, so an estimate that adds the person again counts them
+once. The moisture a person gives off (about 45 grams an hour) is taken out of
+the drop of the humidity the same way, so a room without a CO2 sensor that is
+aired while it is in use learns its window as well. A CO2 or humidity that did
+not fall with somebody in the room teaches nothing: more people than the
+presence sensor can tell would make the window look slower than it is. Where
+nobody knows who is in the room, the drop itself is what the room learns. An
+airing during which the weather changed (more than 1.5 °C outside, or clearly
+drier or more humid outdoor air) teaches nothing about cooling down or drying,
+as those are worked out against the outdoor air; its CO2 still counts. The same
+goes for a temperature or humidity that stood in for a missed reading as the
+window opened, as the room was done or as the window closed: that value is
+minutes old, so the room learns nothing about cooling down from a held
+temperature and nothing about drying from a held temperature or humidity, and
+still learns from its CO2.
+
+</details>
+
+<details>
+<summary><strong>No window contacts needed</strong></summary>
+
+A window contact in the room's area is used when there is one. Without it the
+airing is recognised from the drop in CO2, or in cold weather from the room
+cooling and drying at the same time. The same readings tell when it ended, and
+a reading or two that goes missing does not end it. A sensor that reports less
+often than about once a minute is followed on its reports: a value it has not
+reported again is no new reading, so the minutes between two reports neither
+start nor end an airing. Such an airing is noticed at the report that shows it,
+timed halfway between that report and the one before, and ended where the
+reports bottomed out. It counts as one airing, and its minutes are a careful
+estimate: 15 for a window that was open for 16 with a sensor that reports every
+five minutes, and 10 with one that reports every ten. With more than two and a
+half minutes between the reports it began or ended between, how fast the room
+airs is not learned from it. An airing that is shorter than the time between
+two reports can be missed. In the settings of a room you choose the contacts of
+its Home Assistant area (automatic), contacts you pick (up to twelve), or no
+contacts. A room without a window follows the contacts of the rooms it is aired
+through. You can also tap **Mark as aired**; while a window contact reports the
+window open right now, the tap changes nothing: that airing is recorded
+automatically once the window closes. The **Aired** button on a phone then
+answers with a short message that says so. After **Mark as aired** or
+**Aired**, a room without a window contact does not look for an airing in its
+readings for 20 minutes: the window may still be open, and that is the airing
+you just recorded, not a second one. When an airing was recognised from the
+measurements, its card and the phone messages about it say so, and the room
+offers **Window is closed** and **I did not air** to correct it. A room whose
+window contact stopped reporting offers **Window is closed**; while its contact
+reports the window open again, the airing goes on. Both buttons act only on the
+airing the card shows: when that one ended and a new one began meanwhile, the
+new one goes on and the card says so. When a window contact reported the airing
+since, **I did not air** leaves it alone and the card says it goes on. **Window
+is closed** also ends the airings that window was doing for other rooms: on a
+room with a window, those of the rooms aired only through it; on a room aired
+through one other room, that room's airing and those of the other rooms aired
+only through it. The card names them above the buttons, and the button ends
+only those it named. A ticked contact that Home Assistant no longer has, or
+that is disabled there, keeps the window from counting as closed, so the room's
+card names it (a disabled one by the name it still has) and links to the
+settings to untick it. When no update came for 15 minutes during an airing
+(Home Assistant was off, or the advice was switched off), the airing ends where
+it was last seen and the room does not learn from it; a window still open
+starts a new one. An airing in a room that loses its way to air it (the room it
+is aired through is set to **No window that opens**, for example) ends at that
+moment, also without learning from it.
+
+</details>
+
+<details>
+<summary><strong>Rooms without a window</strong></summary>
+
+The floor plan knows the windows and the doors between rooms. A bathroom or
+hallway without a window is aired through the room next to it, and the advice
+says which window to open and which doors to leave open. A room the floor plan
+shows without any window, and without a door to a room with one, is more likely
+a plan that is not finished than a room that cannot be aired: it is advised as
+if it had a window, and its settings say **Window assumed**. Set **Window** to
+**No window that opens** in its settings when it really has none. A window
+drawn as **Fixed window** does not open either, so a room with only such
+windows is aired through another room too. Windows from an Apple RoomPlan scan
+are imported as windows that open, also those of a scan imported before this
+version (see [Updating](#updating)); set one that does not to **Fixed window**
+in the floor plan.
+
+- **Choosing the room.** When no room to air it through can be found, the
+  advice asks you to choose one under **Aired through** in the settings:
+  - **The list.** The rooms its doors would air it through come first, then
+    the other rooms a door leads to. **Show all rooms** adds the rest below
+    them. The boxes keep their place while you tick.
+  - **The line under it** says what a save does. With no room ticked that
+    airs it, that is how it is aired: through which rooms by its doors (the
+    nearest ones with a window that opens, at most two doors away), with a
+    window that is assumed, or not at all. With such a room ticked, it says
+    what leaving the boxes blank would give.
+  - **Before you save.** The line and the tags follow the settings as they
+    stand: set the room behind its door to **No window that opens** and the
+    next room by the doors is named. When none is left, the room is marked
+    **No way to air it**, or **Window assumed** when it follows the floor
+    plan and no window is drawn there.
+  - **How many.** Up to six rooms can be ticked. Where there are more to
+    choose from, the settings say so, and a save with more is refused
+    instead of cut short.
+  - **A room without a window that opens** cannot air another room. A ticked
+    one is marked **No window that opens**, and a save that ticks such a
+    room waits until it is unticked or given a window that opens, drawn in
+    the floor plan or set in its settings. One that was ticked before (a
+    window was removed from the floor plan, say) stays marked and in view,
+    and does not hold other changes.
+  - **A room, contact or phone that is gone** stays listed, marked **No
+    longer available**, until you untick it.
+- **Nothing to choose.** When no other room has a window that opens yet, the
+  card offers **Open floor plan** instead of **Choose a room**, and the
+  settings say to draw a window or to set **Window** to **A window that
+  opens** for a room next to it.
+- **Until there is a way to air it.** The card of such a room that needs
+  fresh air says it has no window, or that its windows are drawn as **Fixed
+  window**, with a line under it: leave its door open, or choose a room to
+  air it through, or draw a window. For windows drawn as **Fixed window**
+  the line says what to do if one of them does open (set **Window** to **A
+  window that opens**, or change its type in the floor plan) and otherwise
+  to choose a room to air it through, and the card opens the room settings.
+  Once **Window** is set to **No window that opens**, it is a room without a
+  window like any other. When it does not ask, administrators get a line
+  that says why the button is there. A drop in its readings (a door that was
+  opened, for example) or a contact on its door is not taken for an airing,
+  as there is no window to close afterwards: only **Mark as aired** counts,
+  also while that door is open, and its settings say so.
+- **Sharing a window.** Rooms aired through the same window agree on it: one
+  room does not say close while the other still needs fresh air, and a
+  reason to close that is about the window itself (the room got too cold or
+  too warm, or the window has been open long enough in the heating season)
+  counts for both, naming the room it is about. A room that still cools down
+  through the window is not closed for the heat of a room behind it (see **A
+  room behind the window** above). A hallway aired through two rooms closes
+  both windows together, except for the heat of one room while the other
+  still cools down (see **Rooms linked through a hallway** above).
+
+</details>
+
+<details>
+<summary><strong>Cooling down in summer</strong></summary>
+
+From about 26 °C inside the advice is to open the windows when it is at least 2
+degrees cooler outside, until the room is back at 24 °C, and to keep them
+closed while it is not. An airing that is going on lasts while it is cooler
+outside at all, and asks to close the windows once it is not. Without an
+outdoor temperature it shows **Air when cooler outside** as a hint: it is no
+request to air, so it sends no message.
+
+</details>
+
+<details>
+<summary><strong>Presence counts</strong></summary>
+
+A room in use fills up faster. A presence sensor tells whether somebody is in
+the room, not how many: the estimate, the share of the air and the minutes
+count one person. With more people in, the room gets stale sooner and an airing
+takes longer than the card says. For a room without a CO2 sensor the advice
+estimates the stale air from how long somebody has been in the room. No reading
+can then tell when that air is fresh again, so the advised time ends the
+airing: the room says **Airing time is over**, not **Aired enough** (see
+**Still asking when the time is up** below for the one exception). When the
+presence sensor stops reporting, what it last said stands for ten minutes, like
+any missed reading. After that nobody knows whether the room is in use, and
+that is not an empty room: the estimate stands where it was, the card calls it
+the **last estimate** and says why it is kept and which sensors to check, and a
+room that asked for fresh air goes on asking until it is aired or the sensor
+reports again. An airing still lowers the estimate.
+
+- **While the window is open.** An estimate falls by what the open window
+  replaces. Somebody who is known to be in the room goes on breathing
+  meanwhile, so a slow airing of a room in use (a window on the tilt on a
+  mild day without wind) comes down slower than the same airing of an empty
+  room. When nobody knows who is in the room, only the window counts.
+  Without a window contact an airing is noticed from the measurements a
+  little after it began and a little after it ended, so its minutes are
+  approximate.
+- **Still asking when the time is up.** An estimate never shows that the
+  air is fresh, but it does show that the room would ask for fresh air again
+  soon after the window closes. While it is that high (from about 1130 ppm
+  with the standard limits, the level down to which a room that asks keeps
+  asking), the advised time does not end the airing: the room asks you to
+  keep the window open and says about how many more minutes that takes
+  with who is in the room, within the limits under **How long an airing
+  lasts**, and says **Airing time is over** once the estimate is under
+  that. A window that is too slow for the room in use does not get the
+  estimate that low: for as long as the room is used, the card says that
+  too little fresh air is coming in and asks you to open the window wider
+  if you can, or else to keep it open.
+- **A CO2 sensor that stops reporting.** A CO2 sensor that goes quiet in a
+  room nobody is known to be in is treated like a presence sensor that
+  does: after its ten minutes the last reading stands, so a stuffy room
+  does not turn fresh by losing its sensor. The card then says that the
+  sensors of the room are not reporting CO2 readings and calls the number
+  the **last reading**. Once an airing or somebody in the room has moved
+  that number, it is a last estimate. While a presence sensor still tells
+  who is in the room, the estimate goes on from that reading as in a room
+  without a CO2 sensor. The card says then, too, that the sensors are not
+  reporting CO2 readings and that the CO2 is estimated. A CO2 sensor that
+  never gave a reading is not called quiet: the room is told what a room
+  without one is told.
+- **Aired after the last reading.** A window that is open while the CO2
+  sensor is quiet lowers that last reading by what the airing did in the
+  minutes it was open, whether the ten minutes had run out or not. A short
+  airing of a stuffy room therefore leaves a room that still asks for
+  fresh air; after a long one it no longer asks. Only **Mark as aired**
+  says that the room is fresh: the estimate then starts at fresh air
+  (about 520 ppm). When an airing that was recognised from the measurements
+  was none, **I did not air** brings the last reading back. What the
+  sensor reads next counts at once.
+- **Never Air is fine.** A room with a number that stands still and that
+  asks for nothing shows **Humidity is fine** when its humidity and
+  temperature are measured, on its card and as the state of its **Air
+  advice** sensor. With nothing else that is judged it has no advice and
+  shows **Not enough measurements**.
+- **A room that reports nothing at all.** The number stands on the card
+  while a temperature or humidity of the room still comes in. When nothing
+  of the room reports any more, the room shows **No measurements** and asks
+  for nothing, as any room whose sensors are offline. What was estimated or
+  last read is kept meanwhile, an airing still lowers it, and it counts
+  again as soon as a sensor reports.
+- **A sensor taken out of the room.** When no sensor linked to the room
+  measures CO2 or presence any more, nothing can bring the estimate up to
+  date, so it is dropped and the room is judged on what it still measures.
+  CO2 sensors that are set to **Keep separate** in the room's settings give
+  the room no CO2 of its own, so they count as none here.
+
+</details>
+
+<details>
+<summary><strong>Missed and faulty readings</strong></summary>
+
+When a sensor misses a few readings, its last CO2, temperature or humidity
+value stands for ten minutes, so a stuffy room does not look fresh for a moment
+and an airing still ends on the measurements. During an airing the CO2 is then
+estimated from the time the window is open. A reading no room can have, such as
+0 ppm CO2 or 0% humidity, counts as a missed one, and so does a temperature
+below -30 or above 60 °C, which the advice does not judge a room at (its
+humidity formulas hold up to 60 °C). A humidity just over 100% counts as 100%.
+With more than one sensor in a room a faulty reading is left out before their
+readings are averaged, so one sensor saying 0 ppm does not halve the room's
+CO2. When one of them stops or comes back, the average jumps without the air
+changing: that jump is not taken for an airing, nor for CO2 or moisture
+building up, and during an airing the readings are not compared with those from
+before. The last comparable reading stands in, then the estimate, as for a
+sensor gone quiet. An airing noticed without a window contact then goes by the
+readings that are left; when none is left, as when the room's only sensor stops
+or one of its two sensors that measure everything drops out, it ends ten
+minutes after the last reading, where the readings bottomed out. That part of
+the airing is not learned from.
+
+</details>
+
+<details>
+<summary><strong>Steady advice</strong></summary>
+
+Once a room asks for air it keeps asking for the same reason until that is
+clearly better, so a reading that hovers around the limit does not ask again
+and again: CO2 until it is a little below its limit, humidity until it is no
+more than 4 points above the comfortable humidity, and heat until the room is
+no more than 1 degree above where cooling starts. Only the reasons it asked for
+are held this way: a request for fresh air in a room that is a little warm
+stays an airing for fresh air, with its own time. The hint to air once it is
+cooler outside stays put the same way.
+
+</details>
 
 The outdoor air comes from a weather entity, which is found automatically, or
 from your own outdoor temperature and humidity sensors. A reading the outdoor
@@ -910,7 +1003,11 @@ panel at the card of that room. The messages:
   if you can, or else to just keep airing, and while you heat it says in how
   many minutes it is time to close. With fewer than five minutes to go
   until then it is not sent any more: **Time to close the window** would
-  follow before you could do anything with it. It comes once per airing.
+  follow before you could do anything with it. That also holds for a
+  message that had to wait, for the end of the quiet hours or for a phone
+  that could not be reached: it is sent only while there are five minutes
+  or more to go. A phone that has the message keeps it in those last
+  minutes, while the card still asks for it. It comes once per airing.
   With a sensor that reports every minute, the minutes come back about
   seven minutes after the window was opened wider, so whoever read the card
   and did so within a few minutes gets no message about it. With a sensor
@@ -938,12 +1035,13 @@ Who gets them, and when:
   window: the message is then updated at once to name it. A room without a
   way to air it gets no message to open a window.
 - **Quiet hours** keep the night silent (set both times the same to get
-  messages at any hour): an **Aired enough**, **Time to close the window** or
-  **Close the window** message that falls in them is sent when they end, if it
-  still applies. It comes right away only when the window was opened less than
-  an hour ago, so a window you just opened is not forgotten. **Open the window
-  wider** always waits for the end of the quiet hours: whoever sleeps beside a
-  window on the tilt is not woken for that.
+  messages at any hour): a message that falls in them waits, and is sent when
+  they end if it still applies. A room that still needs air asks for it then.
+  An **Aired enough**, **Time to close the window** or **Close the window**
+  message comes right away only when the window was opened less than an hour
+  ago, so a window you just opened is not forgotten. **Open the window wider**
+  always waits for the end of the quiet hours: whoever sleeps beside a window
+  on the tilt is not woken for that.
 - **A phone that missed a message.** A message counts as sent to a phone once
   Home Assistant has handed it to that phone's notify service; whether the
   phone shows it is up to the phone and the app. A phone whose service did not

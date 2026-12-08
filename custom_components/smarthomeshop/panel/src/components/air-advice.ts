@@ -2370,7 +2370,7 @@ export class AirAdviceSection extends LitElement {
 
             <div class="group">
               <h3>${this._t('Notifications')}</h3>
-              <p>${this._t('A message on your phone when a room needs air, when it is aired enough and when the window should close.')}</p>
+              <p>${this._t('A message on your phone when a room needs air, when its window should be opened wider, when it is aired enough and when the window should close.')}</p>
               <div class="switch-row">
                 <span>${this._t('Send notifications')}</span>
                 <ha-switch aria-label=${this._t('Send notifications')} .checked=${home.notify.enabled} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, enabled: checked(event) } })}></ha-switch>
@@ -2415,7 +2415,7 @@ export class AirAdviceSection extends LitElement {
                 <div class="field">
                   <label for="air-quiet-end">${this._t('Quiet until')}</label>
                   <input id="air-quiet-end" type="time" aria-describedby="air-quiet-help" .value=${home.notify.quiet_end} @change=${(event: Event) => this._setHome({ notify: { ...home.notify, quiet_end: value(event) || home.notify.quiet_end } })}>
-                  <small class="help" id="air-quiet-help">${this._q(this._t('No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.'))} ${this._t('Set both to the same time to get messages at any hour.')}</small>
+                  <small class="help" id="air-quiet-help">${this._q(this._t('Messages wait until these hours end. "Aired enough" and "Close the window" still come when the window was opened less than an hour ago. "Open the window wider" always waits.'))} ${this._t('Set both to the same time to get messages at any hour.')}</small>
                 </div>
                 <div class="field">
                   <label for="air-cooldown">${this._t('Minutes between reminders to air a room')}</label>

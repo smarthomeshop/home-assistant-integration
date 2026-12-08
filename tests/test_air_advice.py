@@ -1462,6 +1462,16 @@ def test_minutes_come_back_when_the_last_minutes_show_a_window_that_gets_there(m
     wider = late(53, wide=3.0)
     assert said(wider) == (False, 24, False)
     assert wider["fresh_since"] == [48.0, room(48, 3.0)]
+    # A sensor that had no value at minutes 47, 48 and 49 leaves a break
+    # in the readings. The ones from minute 50 on have those from before
+    # it to measure the window from, and for five minutes too little
+    # before them to tell a dip by: the minutes come back at minute 55.
+    def after_a_break(minute):
+        readings = [reading for reading in kept(minute, wide=3.0) if not 47 <= reading[0] <= 49]
+        return late(minute, wide=3.0, readings=readings, followed_from=50.0)
+
+    assert [said(after_a_break(minute)) for minute in range(50, 55)] == [(True, None, True)] * 5
+    assert said(after_a_break(55)) == (False, 22, False)
     # One that takes 25 minutes from there has 42 minutes to go at minute
     # 52. An end that far off moves by minutes on very little. The ends
     # of the three steps before lie more than five minutes from this one
@@ -2172,8 +2182,7 @@ def test_an_airing_that_was_done_stays_done_while_the_air_is_fine():
     # With fewer readings before it, each of those there are is asked.
     assert at(900.0, ended=True, readings=[(44.0, 799.0), (45.0, 900.0)], **someone) == ("aired_enough", 0)
     assert at(900.0, ended=True, readings=[(44.0, 800.0), (45.0, 900.0)], **someone)[0] == "airing"
-    # Where the room has none, as right after a restart of Home Assistant,
-    # the reading of now says it alone.
+    # Where the caller gives none, the reading of now says it alone.
     for co2, state in ((701.0, "aired_enough"), (799.0, "aired_enough"), (800.0, "airing"), (900.0, "airing")):
         assert at(co2, ended=True, **someone)[0] == state, co2
         assert at(co2, ended=True)[0] == state, co2
@@ -2187,6 +2196,17 @@ def test_an_airing_that_was_done_stays_done_while_the_air_is_fine():
         assert at(900.0, ended=True, readings=seldom)[0] == state, before
     assert at(900.0, ended=True, readings=[(35.0, 700.0), (40.5, 700.0), (45.0, 900.0)], **someone)[0] == "aired_enough"
     assert at(900.0, ended=True, readings=[(35.0, 700.0), (40.5, 800.0), (45.0, 900.0)], **someone)[0] == "airing"
+    # A room that has its readings from minute 43 only, as after a
+    # restart of Home Assistant that lost the ones before, has too few
+    # to say that the CO2 came back up: the airing stays done whatever
+    # they are, until the room has followed the CO2 for five minutes.
+    for co2 in (800.0, 900.0, 2000.0):
+        few = [(43.0, co2), (44.0, co2), (45.0, co2)]
+        assert at(co2, ended=True, readings=few, followed_from=43.0, **someone) == ("aired_enough", 0), co2
+        assert at(co2, ended=True, readings=few, followed_from=43.0) == ("aired_enough", 0), co2
+        five = [(40.0 + step, co2) for step in range(6)]
+        assert at(co2, ended=True, readings=five, followed_from=40.0, **someone)[0] == "airing", co2
+        assert at(co2, ended=True, readings=five, followed_from=40.0)[0] == "airing", co2
     # An airing that was not done is not held to be.
     assert after(700.0, 700.0, 700.0, co2=750.0, **someone)[0] == "aired_enough"
     assert at(750.0, readings=[(42.0, 700.0), (43.0, 700.0), (44.0, 700.0), (45.0, 750.0)], **someone)[0] == "airing"
@@ -2847,3 +2867,171 @@ def test_the_next_airing_follows_humidity_and_co2_not_the_mould_risk():
     # air: that risk follows a whole day, not the rise of the last hours.
     assert forecast(-5) is not None
     assert forecast(-5) == pytest.approx(forecast(8))
+
+
+def test_between_two_reports_a_card_goes_by_the_readings_it_went_by_at_the_report():
+    # One person behind a window that takes 20 minutes, past the planned
+    # half hour of an airing. The sensor reports every other minute, and
+    # its report of minute 44 sticks out above the four before it: the
+    # card goes on with those, to the latest of their ends.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17)
+    reports = [(36.0, 812.0), (38.0, 796.0), (40.0, 780.0), (42.0, 764.0)]
+
+    def card(minute):
+        now = Conditions(temperature=20, humidity=54, co2=900.0, outdoor_temperature=17)
+        progress = airing_progress(
+            minute, 30, start, now, time_constant=20, targets={"co2": 650},
+            people=1.0, present=1.0, volume=40.0,
+            # The room reads the report again at every step until the next.
+            readings=[*reports, (float(minute), 900.0)], read_minute=44.0,
+        )
+        return progress["remaining_minutes"], round(progress["fresh_shown"], 2)
+
+    assert card(44) == (12, 55.44)
+    # A minute on the room reads that report again. The reports of the
+    # five minutes before it are counted back from the minute the sensor
+    # gave it, so the one of minute 40 is still among them: the same
+    # end, a minute less.
+    assert RECENT_MINUTES == 5
+    assert card(45) == (11, 55.44)
+
+
+def test_nothing_new_is_said_on_a_reading_with_too_little_before_it():
+    alone = advice_module._stands_alone
+    # The room has its readings from minute 40 of the airing, after a
+    # break. For five minutes from there a reading stands alone: the
+    # ones before it are too few to tell a dip or a breath by.
+    since = [(40.0 + step, 900.0) for step in range(7)]
+    assert RECENT_MINUTES == 5
+    assert [alone(since[: step + 1], 40.0 + step, 40.0) for step in range(7)] == [
+        True, True, True, True, True, False, False,
+    ]
+    # Readings from before the break do not count for it.
+    earlier = [(30.0 + step, 900.0) for step in range(5)]
+    assert alone(earlier + since[:3], 42.0, 40.0) is True
+    assert alone(earlier + since[:6], 45.0, 40.0) is False
+    # A sensor that reports now and then: its reading stands alone for
+    # as long as it is the only one since the break, however long.
+    assert alone([(40.0, 900.0)], 49.0, 40.0) is True
+    assert alone(earlier + [(40.0, 900.0)], 49.0, 40.0) is True
+    assert alone([(40.0, 900.0), (50.0, 880.0)], 50.0, 40.0) is False
+    # A reading that lies away from the ones before it, as a dip or a
+    # spike does, is held against those of the last five minutes. For
+    # five minutes more those are the readings nothing could be told of:
+    # one of them may be what stuck out. Such a reading stands alone
+    # for twice as long.
+    longer = [(40.0 + step, 900.0) for step in range(12)]
+    assert [alone(longer[: step + 1], 40.0 + step, 40.0, True) for step in range(12)] == [True] * 10 + [False] * 2
+    # Without a break no reading does.
+    assert alone([(45.0, 900.0)], 45.0, None) is False
+    assert alone(since, 46.0, None) is False
+    assert alone(since, 46.0, None, True) is False
+
+    # One person behind a window that takes 20 minutes, 45 minutes into
+    # an airing of half an hour.
+    start = Conditions(temperature=20, humidity=55, co2=1500, outdoor_temperature=17)
+
+    def card(co2, **more):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        progress = airing_progress(
+            45, 30, start, now, time_constant=20, targets={"co2": 650},
+            people=1.0, present=1.0, volume=40.0, **more,
+        )
+        return progress["state"], progress["remaining_minutes"], progress["unreachable"]
+
+    falling = [(40.0 + step, 760.0 - 8 * step) for step in range(6)]
+    assert falling[-1] == (45.0, 720.0)
+    # With five minutes of readings behind it the card counts from the
+    # reading of now, and an airing whose reading says so is done.
+    counted = card(720.0, readings=falling, followed_from=40.0, fresh_by=52.0, fresh_shown=50.0)
+    assert counted[0] == "airing" and counted[2] is False
+    assert card(690.0, readings=falling[:-1] + [(45.0, 690.0)], followed_from=40.0) == ("aired_enough", 0, False)
+
+    # The minute a card counts to is told with it, for the caller to
+    # keep: minute 49 here. A card that stops counting tells none: with
+    # the CO2 at 1000 ppm, falling 2 ppm a minute, the end has moved
+    # away from the one that is kept.
+    def shown(co2, **more):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        progress = airing_progress(
+            45, 30, start, now, time_constant=20, targets={"co2": 650},
+            people=1.0, present=1.0, volume=40.0, **more,
+        )
+        return progress["unreachable"], progress["fresh_shown"]
+
+    assert shown(720.0, readings=falling, fresh_by=52.0) == (False, pytest.approx(49.03, abs=0.01))
+    hardly = [(40.0 + step, 1010.0 - 2 * step) for step in range(6)]
+    assert shown(1000.0, readings=hardly, fresh_by=52.0, fresh_shown=52.0) == (True, None)
+    # A dip that the room can tell, with the readings of the whole airing
+    # behind it: the card goes on with those before it, to the latest of
+    # their ends, and to no later minute than it was counting to.
+    dip = [*falling[:-1], (45.0, 600.0)]
+    assert card(600.0, readings=dip, fresh_by=52.0) == ("airing", 6, False)
+    assert card(600.0, readings=dip, fresh_by=52.0, fresh_shown=60.0) == ("airing", 6, False)
+    assert card(600.0, readings=dip, fresh_by=52.0, fresh_shown=48.0) == ("airing", 3, False)
+    # In the ten minutes after a break the readings it is told by may be
+    # the ones that stuck out: it stands alone, and the card goes on to
+    # the minute it was counting to.
+    for since_break in (40.0, 36.0):
+        said = card(600.0, readings=dip, followed_from=since_break, fresh_by=52.0, fresh_shown=60.0)
+        assert said == ("airing", 15, False), since_break
+    assert card(600.0, readings=dip, followed_from=35.0, fresh_by=52.0, fresh_shown=60.0) == ("airing", 6, False)
+    # With three minutes of them it does neither. The card goes on to
+    # the minute it counted to at the last step, which the caller kept,
+    # whatever the reading is: one that would end the airing, one that
+    # dips to outdoor air, or one so high that the window does not get
+    # it down.
+    few = falling[3:-1]
+    for co2 in (720.0, 690.0, 430.0, 1400.0):
+        readings = [*few, (45.0, co2)]
+        said = card(co2, readings=readings, followed_from=43.0, fresh_by=52.0, fresh_shown=50.0)
+        assert said == ("airing", 5, False), co2
+        # Where the caller did not keep it, to the end that is kept.
+        assert card(co2, readings=readings, followed_from=43.0, fresh_by=52.0) == ("airing", 7, False), co2
+    # Without either there is no end to go on to: the planned time ended
+    # in those minutes. The card has no minutes then, whatever the
+    # reading is, and keeps no end from it: a dip would leave one that
+    # every reading after it lies past.
+    def waiting(co2, readings, **more):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        progress = airing_progress(
+            45, 30, start, now, time_constant=20, targets={"co2": 650},
+            people=1.0, present=1.0, volume=40.0, readings=[*readings, (45.0, co2)], **more,
+        )
+        return progress["state"], progress["remaining_minutes"], progress["unreachable"], progress["fresh_by"]
+
+    for co2 in (720.0, 690.0, 430.0, 1400.0):
+        assert waiting(co2, few, followed_from=43.0) == ("airing", None, False, None), co2
+    # Nor does it say that the window lets too little air in, where the
+    # few readings before showed no end either. With all of the readings
+    # behind them they say so.
+    high = [(43.0, 1404.0), (44.0, 1402.0)]
+    assert waiting(1400.0, high, followed_from=43.0) == ("airing", None, False, None)
+    assert waiting(1400.0, [(41.0, 1408.0), (42.0, 1406.0), *high])[:3] == ("airing", None, True)
+    # A card that had no minutes stays without: the readings of three
+    # minutes do not bring them back. The bar it had stays as well, at a
+    # reading that would take it away.
+    late = card(720.0, readings=[*few, (45.0, 720.0)], followed_from=43.0, fresh_by=52.0, fresh_late=True)
+    assert late == ("airing", None, True)
+
+    def bar(**more):
+        now = Conditions(temperature=20, humidity=54, co2=1100.0, outdoor_temperature=17)
+        return airing_progress(
+            45, 30, start, now, time_constant=20, targets={"co2": 650}, people=1.0, present=1.0, volume=40.0,
+            readings=[(45.0, 1100.0)], fresh_by=52.0, fresh_late=True, settled=True, **more,
+        )["settles"]
+
+    assert (bar(), bar(followed_from=45.0)) == (False, True)
+    # Before the planned time is over, an airing does not end on such a
+    # reading either.
+    def early(co2, **more):
+        now = Conditions(temperature=20, humidity=54, co2=co2, outdoor_temperature=17)
+        progress = airing_progress(
+            20, 30, start, now, time_constant=20, targets={"co2": 650},
+            people=1.0, present=1.0, volume=40.0, **more,
+        )
+        return progress["state"], progress["remaining_minutes"]
+
+    assert early(690.0) == ("aired_enough", 0)
+    assert early(690.0, readings=[(18.0, 800.0), (19.0, 780.0), (20.0, 690.0)], followed_from=18.0) == ("airing", 10)
+

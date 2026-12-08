@@ -805,6 +805,8 @@ def airing_progress(
     settled: bool = False,
     ended: bool = False,
     read_minute: float | None = None,
+    followed_from: float | None = None,
+    fresh_shown: float | None = None,
 ) -> dict[str, Any]:
     """Judge an airing that is going on: enough yet, or open for too long?
 
@@ -877,8 +879,18 @@ def airing_progress(
     of the sensor once, of which the one of now may be the last.
     `read_minute` is the minute of the airing at which the sensor gave the
     reading of now, for a room that reads its value again between two
-    reports (None: now). In a
-    draught the CO2 at a sensor dips for a few minutes, and a breath at
+    reports (None: now). `followed_from` is the minute of the airing
+    from which the room has its readings without a break, where that is
+    not from its start: Home Assistant did not run for a while, a
+    restart lost them, or the sensor had no value (None: no break).
+    Nothing new is said on a reading that has too little before it to be
+    held against, as `_stands_alone` tells: no airing ends on it and no
+    card stops counting. A card with minutes goes on to the minute it
+    counted to at the last step. That one comes back as `fresh_shown`
+    with every step that has minutes past the planned time with somebody
+    in the room, for the caller to hand back at the next (None: the end
+    that is kept stands in for it, which may be a few minutes later). In
+    a draught the CO2 at a sensor dips for a few minutes, and a breath at
     it makes it stick out above the room for as long: what is said of an
     airing does not change on either. The minute that comes back is
     therefore the latest of those of this reading and of each of the
@@ -947,8 +959,10 @@ def airing_progress(
     `settles` is first said and taken back, as told above. A sensor that
     reports now and then has no readings of the last minutes: its report
     before stands in for them, and what the card says changes on two
-    reports in a row. Right after a restart of Home Assistant the room
-    has no reading before at all, and the reading of now says it alone.
+    reports in a row. For a caller that gives no readings, the reading
+    of now says it alone. A room whose readings begin again after a
+    break says nothing new on them until it has followed the CO2 for
+    `RECENT_MINUTES`, as told of `followed_from` above.
     `ended` says that this airing was done at an earlier step, on what
     the sensors read. It stays done until the CO2 lies above the range
     where the air is fine at this reading and at each of those of the
@@ -1034,6 +1048,9 @@ def airing_progress(
     # The minute of the airing at which the minutes still to go of a reading
     # with somebody in the room are over, as this step counts them.
     counted_to = None
+    # The minute the card of this step counts the CO2 to: that of the
+    # reading as it is, where the one that is kept is of a higher one.
+    shown_to = None
     # That end has moved away from the earliest one, and is not back at it.
     late = False
     # The reading the minutes of this step measure the window from, when
@@ -1166,30 +1183,29 @@ def airing_progress(
             readings, elapsed_minutes, max(RECENT_STEPS, len(readings))
         )
         lately = steps[:RECENT_STEPS]
-        # Those of them from the last minutes. A sensor that reports now
-        # and then has none: its report before stands in for them, so
-        # that what the card says changes on two reports in a row. The
-        # first reading after a restart of Home Assistant has none before
-        # it at all.
+        # The minute the reading of now is of: the one its sensor gave it
+        # at. A value the room reads again between two reports is no
+        # newer for that, and what it was at its report it still is a
+        # minute on.
+        read_at = (
+            elapsed_minutes if read_minute is None else min(read_minute, elapsed_minutes)
+        )
+        # Those of them from the last minutes before it, counted back
+        # from that minute: in the minute between two reports the card
+        # goes by the same readings as at the report. A sensor that
+        # reports now and then has none: its report before stands in for
+        # them, so that what the card says changes on two reports in a
+        # row.
         recent = [
             reading
             for reading in lately
-            if reading is not None and elapsed_minutes - reading[0] < RECENT_MINUTES
+            if reading is not None and read_at - reading[0] < RECENT_MINUTES
         ] or [reading for reading in steps[:1] if reading is not None]
         # Which of the readings the CO2 did not get to, the one of now
         # last. That one is held against those before it as at the minute
-        # its sensor gave it: a value the room reads again between two
-        # reports is no newer for that, and what it was at its report it
-        # still is a minute on.
+        # its sensor gave it.
         series = [reading for reading in reversed(steps) if reading is not None]
-        series.append(
-            (
-                elapsed_minutes
-                if read_minute is None
-                else min(read_minute, elapsed_minutes),
-                now.co2,
-            )
-        )
+        series.append((read_at, now.co2))
         off = dict(zip(series, _off_trend(series)))
         # The CO2 did not fall to this reading: it lies further under the
         # readings before than the room got there. A dip in a draught, or
@@ -1201,21 +1217,36 @@ def airing_progress(
         # moment ago. A card with minutes goes on with those of the
         # readings before, as through a dip.
         rose = off[series[-1]] == "spike"
-        # An airing that was done at an earlier step stays done until the
-        # CO2 lies above the range where the air is fine at this reading
-        # and at each of those of the last minutes, four in a row: one
-        # that comes back up, or a few that stick out above the others,
-        # do not take the card back to its minutes.
-        reached = (now.co2 <= done_at and not dipped) or (
+        # The reading of now has too little before it to be held
+        # against: the room has its readings from the middle of the
+        # airing, as after a restart of Home Assistant that lost them or
+        # a while without any, and not yet for `RECENT_MINUTES`. Nothing
+        # new is said on such a reading: no airing ends on it, and no
+        # card stops counting. One that lies away from those few is held
+        # so for as long again: which of them stuck out is not told yet.
+        lone = _stands_alone(series, elapsed_minutes, followed_from)
+        alone = lone or _stands_alone(series, elapsed_minutes, followed_from, dipped or rose)
+        # An airing does end on a reading that sticks out above the few
+        # before it: whichever of them the room is at, the CO2 is down.
+        # One that was done at an earlier step stays done until the CO2
+        # lies above the range where the air is fine at this reading and
+        # at each of those of the last minutes, four in a row: one that
+        # comes back up, or a few that stick out above the others, do
+        # not take the card back to its minutes.
+        reached = (now.co2 <= done_at and not dipped and not lone) or (
             ended
-            and any(
-                reading[1] < settings.co2_good
-                for reading in ((elapsed_minutes, now.co2), *recent)
+            and (
+                alone
+                or any(
+                    reading[1] < settings.co2_good
+                    for reading in ((elapsed_minutes, now.co2), *recent)
+                )
             )
         )
         if (
             not reached
             and not dipped
+            and not lone
             and breathing
             and time_done
             and replaced_from == "co2"
@@ -1285,9 +1316,9 @@ def airing_progress(
             got_to = [
                 reading
                 for reading in on_trend
-                if elapsed_minutes - reading[0] < RECENT_MINUTES
+                if read_at - reading[0] < RECENT_MINUTES
             ][:RECENT_STEPS] or on_trend[:1]
-            agreed = all(away(reading) for reading in got_to)
+            agreed = not alone and all(away(reading) for reading in got_to)
             # The CO2 did not fall or rise to this reading: past the
             # planned time, a card that had minutes goes on with those of
             # the readings before that the CO2 did get to, to the latest
@@ -1297,8 +1328,8 @@ def airing_progress(
             # window that lets too little air in. One whose own end is
             # no later than the end that is kept shows no such window:
             # it is counted from as it is, as are the readings that
-            # follow a dip the room could not tell, right after a
-            # restart of Home Assistant.
+            # follow a dip the room could not tell: one in the minutes
+            # after a break in its readings.
             fits = (
                 fresh_by is not None
                 and to_go is not None
@@ -1316,8 +1347,29 @@ def airing_progress(
                 for minutes in (counted(reading[1], measured_from, 0.0, reading[0])[0],)
                 if minutes is not None
             ]
+            if held and fresh_shown is not None:
+                # And to no later minute than the card was counting to:
+                # one of those readings may have stuck out itself, where
+                # the room had too few before it to tell.
+                held = [min(max(held), fresh_shown)]
+            # Nor is anything counted from a reading with nothing before
+            # it: the card goes on to the end it counted to at the last
+            # step, or to the one that is kept where the caller did not
+            # keep that.
+            going_to = fresh_by if fresh_shown is None else fresh_shown
+            waits = alone and breathing and time_done and not fresh_late
+            if waits:
+                held = [] if going_to is None else [going_to]
             if held:
                 to_go, stuck = max(0.0, max(held) - elapsed_minutes), False
+            elif waits:
+                # Without either there is no end to go on to: the planned
+                # time ended in these minutes. The card has no minutes
+                # until the room has followed the CO2 for long enough,
+                # and no end is kept from this reading or from the few
+                # before it: a dip here would leave one that every
+                # reading after it lies past.
+                to_go, stuck = None, True
             # Without minutes of any kind the window does not get it down.
             unreachable = stuck and to_go is None
             if held:
@@ -1363,7 +1415,7 @@ def airing_progress(
                         lately[-1] is not None
                         and counted(now.co2, lately[-1])[0] is not None
                     )
-                    late = dipped or rose or slow or not still or any(
+                    late = dipped or rose or alone or slow or not still or any(
                         then is None
                         or abs(end - then)
                         > max(GROWING_MINUTES, RECENT_END_SHARE * higher)
@@ -1382,9 +1434,9 @@ def airing_progress(
                     # same way: a reading that dips for a few minutes then
                     # does not bring forward the end that is kept the
                     # earliest of, and the minutes stay once it is over.
-                    # Where a reading before is gone, as after a restart
-                    # of Home Assistant, or has no end to count, the end
-                    # that is kept stands in for it.
+                    # Where there is no reading a step before, as after
+                    # a step the room missed, or it has no end to count,
+                    # the end that is kept stands in for it.
                     ends = [end]
                     for reading in lately if readings else ():
                         then = (
@@ -1486,10 +1538,13 @@ def airing_progress(
                         for reading in ((elapsed_minutes, now.co2), *recent)
                     )
                 )
-                if dipped or rose:
-                    # The reading of now is one the CO2 did not get to:
-                    # the card says of this what it said.
+                if dipped or rose or alone:
+                    # The reading of now is one the CO2 did not get to,
+                    # or one with nothing before it: the card says of
+                    # this what it said.
                     settles = settled
+        if breathing and time_done and not reached and not late and to_go is not None:
+            shown_to = elapsed_minutes + to_go
         checks.append((reached, to_go))
         sensed = True
     elif targets.get("co2") is not None and (start.co2 is not None or co2_measured):
@@ -1708,6 +1763,9 @@ def airing_progress(
         # The minute of the airing this step counts the CO2 to be done by
         # at the latest, past the planned time with somebody in the room.
         "fresh_by": counted_to,
+        # The minute the card of this step counts the CO2 to, then: what
+        # a card goes on to at a reading nothing can be counted from.
+        "fresh_shown": shown_to,
         # This step gave the CO2 no minutes with somebody in the room: the
         # window does not get it down, the end moved away from the earliest
         # of those, or it did at an earlier step and is not clearly back.
@@ -1890,6 +1948,48 @@ def _off_side(
         if 2 * past > len(asked):
             return side
     return None
+
+
+def _stands_alone(
+    series: Sequence[tuple[float, float]],
+    elapsed_minutes: float,
+    followed_from: float | None,
+    away: bool = False,
+) -> bool:
+    """Tell whether the last of the readings has too little before it to be held against.
+
+    `series` are the readings of an airing, oldest first, the one of now
+    last. What a card says changes on what the readings of the last
+    `RECENT_MINUTES` showed as well: a dip in a draught or a breath at
+    the sensor lasts a few minutes, and is told by the readings before
+    it. The room has those from `followed_from` on, the minute of the
+    airing at which its readings begin again after a break. Until it
+    has followed the CO2 for `RECENT_MINUTES` from there, a reading
+    stands alone: any of them may be a dip or a breath, with nothing to
+    tell it by. So does the reading of a sensor that reports now and
+    then for as long as it is the only one since the break: its next
+    report is the first that has one before it.
+
+    `away` says that the reading lies away from the ones before it, as
+    a dip or a spike does. It is held against those of the last
+    `RECENT_MINUTES`, and for as long again after the break those were
+    themselves read while nothing could be told: a breath in them that
+    passed for the room makes a dip of the readings that follow it.
+    Which of them stuck out, the room cannot tell: such a reading
+    stands alone for twice as long.
+
+    Without a break no reading does: there the airing itself has only
+    just begun, or the room has all there is.
+    """
+    if followed_from is None:
+        return False
+    since = [
+        reading
+        for reading in series[:-1]
+        if reading[0] > followed_from - STEP_SLACK_MINUTES
+    ]
+    followed = elapsed_minutes - followed_from + STEP_SLACK_MINUTES
+    return not since or followed < (2 if away else 1) * RECENT_MINUTES
 
 
 def _off_trend(readings: Sequence[tuple[float, float]]) -> list[str | None]:

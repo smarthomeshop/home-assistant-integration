@@ -25,6 +25,7 @@ from custom_components.smarthomeshop.air_room import (
     WIDER_MESSAGE_MINUTES,
     _aired_co2,
     _co2_readings,
+    _followed_from,
     _plan_at,
     default_room_state,
     end_airing,
@@ -81,6 +82,14 @@ class Room:
         )
         self.events.extend(events)
         return [event["type"] for event in events]
+
+    def walk(self, minutes: int, **values):
+        """Step a minute at a time for `minutes`, as a room is followed.
+
+        One step that is minutes later than the one before is a while in
+        which Home Assistant did not run: a break in what the room read.
+        """
+        return [kind for _ in range(minutes) for kind in self.step(**values)]
 
     def kinds(self):
         return [event["type"] for event in self.events]
@@ -1386,18 +1395,27 @@ def test_a_window_that_is_opened_wider_gets_its_minutes_back():
     # the readings of the last minutes are still there.
     again = measured_airing(TILTED, True, 1.0, 45, restart=True)[0]
     assert wider(again, opened_wider, restart=True)[:3] == (steps, kept, heard)
-    # They are kept in memory. A restart at minute 49 loses them, and the
-    # card has no minutes until eight minutes of new ones show the window:
-    # 1 minute at minute 57, and done at 58 as before.
+    # The room stores them with what it knows. Should they be lost all
+    # the same, at minute 49 here, the card has no minutes until eight
+    # minutes of new ones show the window: 1 minute at minute 57, and done
+    # at 58 as before.
     lost = measured_airing(TILTED, True, 1.0, 45)[0]
     after, _, heard, _ = wider(lost, opened_wider, lost=49)
     assert after[:11] == [("airing", True, True, None)] * 11
     assert after[11] == ("airing", False, False, 1)
     assert heard == [(58, "aired_enough")]
-    # A restart while the minutes are back takes nothing away: the reading
-    # they came back with is stored.
+    # Lost while the minutes are back, at minute 54, takes nothing away:
+    # the reading they came back with is stored, and so is the minute the
+    # card counts to. It goes on to that one, a minute less at every
+    # step. For five minutes nothing new is said on the readings, which
+    # have too few before them to tell a dip by: the airing is not done
+    # at minute 58 but at 59, at the first reading with five minutes of
+    # them behind it.
     back = measured_airing(TILTED, True, 1.0, 45)[0]
-    assert wider(back, opened_wider, lost=54)[0] == steps
+    after, _, heard, _ = wider(back, opened_wider, last=59, lost=54)
+    assert after[:12] == steps[:12]
+    assert after[12:] == [("airing", False, False, 1), ("aired_enough", False, False, 0)]
+    assert heard == [(59, "aired_enough")]
     # A stored reading that cannot be read is none: the window is measured
     # from the start again, which is far from the end that was kept, and
     # the card is back at what to do about the window. With the bar: the
@@ -1881,7 +1899,7 @@ def test_readings_logged_in_a_draught_do_not_make_the_card_change_its_mind(monke
     assert told == [(0, "airing_started"), (12, "aired_enough")]
 
 
-def replayed(pace, minutes, people=1.0, offsets=None, every=None, change=None, timed=True, lost=None):
+def replayed(pace, minutes, people=1.0, offsets=None, every=None, change=None, timed=True, lost=None, down=()):
     """Replay an airing of a room of 40 m3 that starts at 1500 ppm, a minute at a time.
 
     The window is planned as one on the tilt: half an hour. The air of the
@@ -1892,7 +1910,9 @@ def replayed(pace, minutes, people=1.0, offsets=None, every=None, change=None, t
     that many minutes and the room reads its last value in between;
     `timed` says whether the room is told when it reported. At the minute
     `lost` Home Assistant restarts: the readings of the last minutes are
-    gone, what the room stored is not.
+    gone, what the room stored is not. At the minutes in `down` it does
+    not run: the room has no step, and the row of such a minute is that
+    of the step before it.
 
     Each row is the card of a minute, from the first: the state,
     `unreachable`, the minutes left, `settles` and `tell_wider`.
@@ -1900,7 +1920,7 @@ def replayed(pace, minutes, people=1.0, offsets=None, every=None, change=None, t
     room = Room(co2=1500.0, occupied=True, co2_sensor=True, volume=40.0, outdoor=STILL, opening=TILTED)
     room.step()
     room.step(window_open=True, **({"co2_reported": 0.0} if every and timed else {}))
-    co2, held, reported, rows, told = 1500.0, 1500.0, 0.0, [], []
+    co2, held, reported, rows, told, waited = 1500.0, 1500.0, 0.0, [], [], 0
     for minute in range(1, minutes + 1):
         rate = pace if change is None else next(rate for last, rate in change if minute <= last)
         co2 = co2_after_presence(co2, people, 40.0, 1, rate)
@@ -1911,10 +1931,15 @@ def replayed(pace, minutes, people=1.0, offsets=None, every=None, change=None, t
             read = held
             if timed:
                 more = {"co2_reported": reported}
+        if minute in down:
+            rows.append(rows[-1])
+            waited += 1
+            continue
         if minute == lost:
             room.samples.clear()
             room.state = normalise_room_state(json.loads(json.dumps(room.state)))
-        told += [(minute, kind) for kind in room.step(co2=read, **more)]
+        told += [(minute, kind) for kind in room.step(waited + 1, co2=read, **more)]
+        waited = 0
         airing = room.result["airing"]
         rows.append(
             (room.result["state"], airing["unreachable"], airing["remaining_minutes"], airing["settles"], airing["tell_wider"])
@@ -1944,6 +1969,8 @@ TOO_LITTLE_TOLD = ("airing", True, False, False, True)
 BAR = ("airing", True, False, True, False)
 BAR_TOLD = ("airing", True, False, True, True)
 DONE = ("aired_enough", False, True, False, False)
+# No minutes, and no window that lets too little air in: keep it open.
+WAITING = ("airing", False, False, False, False)
 
 
 def test_a_dip_in_a_draught_leaves_the_minutes_of_an_airing_as_they_are():
@@ -1974,27 +2001,76 @@ def test_a_dip_in_a_draught_leaves_the_minutes_of_an_airing_as_they_are():
                 assert heard == told, (by, lasts, first)
                 kept = room.state["session"]["fresh_by"]
                 assert kept == {"minute": pytest.approx(92.77, abs=0.02), "people": 1.0}, (by, lasts, first)
-    # Home Assistant restarts at minute 35: the readings of the last
-    # minutes are gone, what the room stored is not. By itself that
-    # changes nothing. A dip is told from a fall by the two readings
-    # before it, so one that starts at the first or second reading after
-    # the restart is counted from while it lasts: 21 minutes where 55 are
-    # left. The end the room keeps stays where it was, as the readings
-    # that are gone cannot show another: the minutes are right again at
-    # the first reading after the dip, and the card never says that too
-    # little fresh air comes in.
+    # The room stores its readings with what it knows, and has them back
+    # after a restart of Home Assistant. Should they be lost all the
+    # same, at minute 35 here, a dip has nothing before it to be told by.
+    # For five minutes the card then says nothing new on a reading: it
+    # goes on to the minute it was counting to, which the room stored.
+    # By itself that changes nothing. Nor does a dip of one, two or three
+    # minutes at any of the readings around it, however deep: the card
+    # says at every step what it says without, and the end the room keeps
+    # stays where it was.
     assert replayed(2.0, 100, lost=35)[1:] == (plain, told)
-    for lasts in (1, 2, 3):
-        for first in (34, 35, 36, 37, 38):
-            dip = {first + step: -100.0 for step in range(lasts)}
-            room, rows, heard = replayed(2.0, 100, offsets=dip, lost=35)
-            after = [minute for minute in sorted(dip) if minute >= 35]
-            counted_from = after if after and after[0] <= 36 else []
-            assert [minute for minute, row in enumerate(rows, start=1) if row != plain[minute - 1]] == counted_from
-            assert not any(row[1] for row in rows), (lasts, first)
-            assert heard == told, (lasts, first)
-            assert room.state["session"]["fresh_by"] == {"minute": pytest.approx(92.77, abs=0.02), "people": 1.0}
-    assert (replayed(2.0, 100, offsets={35: -100.0}, lost=35)[1][34][2], plain[34][2]) == (21, 55)
+    assert 89 < replayed(2.0, 36, lost=35)[0].state["session"]["shown_by"] <= 90
+    for by in (60.0, 100.0, 150.0, 300.0):
+        for lasts in (1, 2, 3):
+            for first in range(33, 43):
+                dip = {first + step: -by for step in range(lasts)}
+                room, rows, heard = replayed(2.0, 100, offsets=dip, lost=35)
+                assert rows == plain, (by, lasts, first)
+                assert heard == told, (by, lasts, first)
+                kept = room.state["session"]["fresh_by"]
+                assert kept == {"minute": pytest.approx(92.77, abs=0.02), "people": 1.0}, (by, lasts, first)
+    # A breath at the sensor in those minutes is not counted from either:
+    # readings that are 60, 130 or 300 ppm high for one, two or three
+    # minutes. The card never says that too little fresh air comes in,
+    # and the phones hear what they hear without. One case is left: a
+    # breath of three minutes that ends where the five minutes do. The
+    # room has the readings of it and three others, which is too few to
+    # tell it by, as at the start of an airing: for four steps the card
+    # counts 62 minutes down where 50 are left.
+    more = {}
+    for by in (60.0, 130.0, 300.0):
+        for lasts in (1, 2, 3):
+            for first in range(33, 43):
+                breath = {first + step: by for step in range(lasts)}
+                room, rows, heard = replayed(2.0, 100, offsets=breath, lost=35)
+                assert turns(rows) == turns(plain), (by, lasts, first)
+                assert heard == told, (by, lasts, first)
+                kept = room.state["session"]["fresh_by"]
+                assert kept == {"minute": pytest.approx(92.77, abs=0.05), "people": 1.0}, (by, lasts, first)
+                if rows != plain:
+                    more[by, lasts, first] = [
+                        (minute, row[2], plain[minute - 1][2])
+                        for minute, row in enumerate(rows, start=1)
+                        if row != plain[minute - 1]
+                    ]
+    assert more == {(60.0, 3, 38): [(40, 62, 50), (41, 61, 49), (42, 60, 48), (43, 59, 47)]}
+    # Home Assistant that does not run for a while leaves the same break
+    # in what the room read, from two steps that it missed: three
+    # minutes or longer between two readings. The readings from before
+    # are there, and too old to hold the next ones against. A dip or a
+    # breath at any of the seven readings after it changes nothing, and
+    # neither does the break itself.
+    for down in ((36, 37), (36, 37, 38, 39), tuple(range(36, 46)), tuple(range(36, 50))):
+        back = down[-1] + 1
+        for by in (0.0, -300.0, -100.0, 60.0, 130.0, 300.0):
+            for lasts in (1, 2, 3):
+                for first in range(back, back + 7):
+                    off = {first + step: by for step in range(lasts)}
+                    room, rows, heard = replayed(2.0, 100, offsets=off, down=down)
+                    same = [
+                        minute
+                        for minute, row in enumerate(rows, start=1)
+                        if minute not in down and row != plain[minute - 1]
+                    ]
+                    assert same == [], (down, by, lasts, first)
+                    assert heard == told, (down, by, lasts, first)
+    # One step that it missed is no break: the readings of the last
+    # minutes are all there, and a dip after it is told as any other.
+    room, rows, heard = replayed(2.0, 100, offsets={37: -150.0, 38: -150.0}, down=(36,))
+    assert [row for minute, row in enumerate(rows, start=1) if minute != 36] == plain[:35] + plain[36:]
+    assert heard == told
     # Behind a window that takes 20 minutes the airing is done at minute
     # 41, with the CO2 at 697 ppm. A dip does not end it sooner, though
     # every reading of it lies under the 700: it is done at the first
@@ -2078,17 +2154,49 @@ def test_no_airing_ends_on_a_dip_and_one_that_is_done_stays_done():
             assert heard == [(38, "aired_enough")], (by, lasts)
     assert plain[37][2] == 3
     assert co2_after_presence(1500.0, 1.0, 40.0, 39, 3.0) == pytest.approx(710, abs=1)
-    # Home Assistant restarts at minute 35 and the readings of the last
-    # minutes are gone. At the first two readings after it nothing tells
-    # a dip from a fall: a reading under the 700 there ends the airing,
-    # with the room at 738 or 731 ppm, and it stays done. From the third
-    # reading on a dip is told again.
+    # The readings of the last minutes are lost at minute 35, as when
+    # Home Assistant restarts and cannot read what it stored. Nothing
+    # tells a dip from a fall at the readings after it, and no airing
+    # ends on one of the next five minutes: readings under the 700
+    # there, with 738 ppm or less in the room, do not end it, however
+    # many of the five they are. The airing is done at minute 41, as
+    # without. In one case later, and never sooner: two readings as low
+    # as outdoor air right where the others were lost are the first the
+    # room has, and the ones after them look like a rise that stopped.
     assert replayed(3.0, 60, lost=35)[1:] == (plain, told)
-    assert co2_after_presence(1500.0, 1.0, 40.0, 36, 3.0) == pytest.approx(731, abs=1)
-    for first, done in ((35, 35), (36, 36), (37, 41), (38, 41)):
-        room, rows, heard = replayed(3.0, 60, offsets={first: -100.0}, lost=35)
-        assert turns(rows) == [(1, COUNTING), (done, DONE)], first
-        assert heard == [(done, "aired_enough")], first
+    later = {}
+    for by in (60.0, 100.0, 300.0):
+        for first in (35, 36, 37, 38, 39):
+            for lasts in range(1, 41 - first):
+                low = {first + step: -by for step in range(lasts)}
+                room, rows, heard = replayed(3.0, 60, offsets=low, lost=35)
+                (start, counting), (done, said) = turns(rows)
+                assert (start, counting, said) == (1, COUNTING, DONE), (by, first, lasts)
+                assert heard == [(done, "aired_enough")], (by, first, lasts)
+                if done != 41:
+                    later[by, first, lasts] = done
+    assert later == {(300.0, 35, 2): 43}
+    # Six low readings from there on are all the room has read by then,
+    # and where it is: done at the sixth.
+    room, rows, heard = replayed(3.0, 60, offsets={35 + step: -100.0 for step in range(6)}, lost=35)
+    assert turns(rows) == [(1, COUNTING), (40, DONE)]
+    assert heard == [(40, "aired_enough")]
+    # Lost a minute before the airing is done, it is done at minute 45,
+    # at the first reading with five minutes of them behind it: the card
+    # counts its last minute until then. Lost a minute after, it stays
+    # done.
+    room, rows, heard = replayed(3.0, 60, lost=40)
+    assert turns(rows) == [(1, COUNTING), (45, DONE)]
+    assert [row[2] for row in rows[39:45]] == [1, 1, 1, 1, 1, 0]
+    assert heard == [(45, "aired_enough")]
+    assert replayed(3.0, 60, lost=42)[1:] == (plain, told)
+    # The same after a while in which Home Assistant did not run, from
+    # minute 38 to 43: done at minute 49, whatever the first reading
+    # after it is.
+    for by in (0.0, -150.0, 150.0):
+        room, rows, heard = replayed(3.0, 60, offsets={44: by}, down=range(38, 44))
+        assert turns(rows) == [(1, COUNTING), (49, DONE)], by
+        assert heard == [(49, "aired_enough")], by
     # Done, and readings that come back up: the card stays where it is
     # until the CO2 lies at the 800 ppm where the range of fine air ends,
     # or above it, at four readings in a row. One, two or three that
@@ -2112,6 +2220,21 @@ def test_no_airing_ends_on_a_dip_and_one_that_is_done_stays_done():
     assert [round(co2_after_presence(1500.0, 1.0, 40.0, minute, 3.0) + 111) for minute in (42, 43)] == [802, 797]
     room, rows, heard = replayed(3.0, 60, offsets={42 + step: 111.0 for step in range(4)})
     assert (turns(rows), heard) == (turns(plain), told)
+    # Readings lost after the airing is done, at minute 46, or Home
+    # Assistant that did not run from minute 43 to 45: the card stays
+    # done through the five minutes after it, whatever the readings
+    # are. Six that are 150 ppm high from there are what the room reads,
+    # and take it back at the sixth: with the bar where they are all the
+    # room has, and without where the readings from before say that the
+    # CO2 came back up. The phones heard it once.
+    for break_, again in (({"lost": 46}, BAR), ({"down": (43, 44, 45)}, TOO_LITTLE)):
+        for lasts in (1, 2, 3, 4, 5):
+            high = {46 + step: 150.0 for step in range(lasts)}
+            room, rows, heard = replayed(3.0, 60, offsets=high, **break_)
+            assert (turns(rows), heard) == (turns(plain), told), (break_, lasts)
+        room, rows, heard = replayed(3.0, 60, offsets={46 + step: 150.0 for step in range(6)}, **break_)
+        assert turns(rows) == [(1, COUNTING), (41, DONE), (51, again), (52, DONE)], break_
+        assert heard == told, break_
 
 
 def test_the_dips_logged_in_a_draught_do_not_end_an_airing_early():
@@ -2495,6 +2618,137 @@ def test_one_report_that_sticks_out_does_not_change_what_the_card_of_a_seldom_se
     assert (turns(rows), heard) == ([(1, COUNTING), (60, DONE)], [(60, "aired_enough")])
     room, rows, heard = replayed(3.0, 80, offsets={50: 150.0, 60: 150.0}, every=10)
     assert (turns(rows), heard) == ([(1, COUNTING), (60, TOO_LITTLE), (70, DONE)], [(70, "aired_enough")])
+    # An airing that is done stays done on reports that stick out, as it
+    # does on readings. A sensor that reports every two minutes has this
+    # one done at minute 42. Two reports after it that are 130, 150 or
+    # 200 ppm high lie at 800 ppm or above, and change nothing: not at
+    # the minute of a report, and not at the one after it, at which the
+    # room reads the same value again. Three in a row are what the room
+    # reads: the card is back at its minutes at the third, and the phones
+    # are not told again.
+    room, base, said = replayed(3.0, 60, every=2)
+    assert (turns(base), said) == ([(1, COUNTING), (42, DONE)], [(42, "aired_enough")])
+    assert round(co2_after_presence(1500.0, 1.0, 40.0, 46, 3.0) + 130) == 801
+    for by in (130.0, 150.0, 200.0):
+        room, rows, heard = replayed(3.0, 60, offsets={44: by, 46: by}, every=2)
+        assert (rows, heard) == (base, said), by
+    room, rows, heard = replayed(3.0, 60, offsets={44: 150.0, 46: 150.0, 48: 150.0}, every=2)
+    assert turns(rows) == [(1, COUNTING), (42, DONE), (48, COUNTING), (50, DONE)]
+    assert heard == said
+
+
+def test_a_break_around_the_planned_end_leaves_a_card_without_minutes_until_the_room_can_tell():
+    # One person behind a window that takes 30 minutes for the air: past
+    # the planned half hour the card counts down to minute 90.
+    room, plain, told = replayed(2.0, 100)
+    assert turns(plain) == [(1, COUNTING), (90, DONE)]
+    assert told == [(90, "aired_enough")]
+    # The room lost its readings in the minutes before the half hour was
+    # over, or as it ended. Until then the card counts the planned
+    # minutes down. Past them it has no end yet that it was counting to,
+    # and a reading that stands alone gives none: for the five minutes
+    # after the break the card has no minutes and asks to keep the
+    # window open. From there it says what it says without the break.
+    for lost in range(26, 31):
+        room, rows, heard = replayed(2.0, 100, lost=lost)
+        assert turns(rows) == [(1, COUNTING), (30, WAITING), (lost + 5, COUNTING), (90, DONE)], lost
+        assert rows[:29] + rows[lost + 4 :] == plain[:29] + plain[lost + 4 :], lost
+        assert heard == told, lost
+    # Lost earlier or later, nothing changes.
+    for lost in (20, 25, 31, 32):
+        assert replayed(2.0, 100, lost=lost)[1:] == (plain, told), lost
+    # The same when Home Assistant did not run for three minutes.
+    room, rows, heard = replayed(2.0, 100, down=(27, 28, 29))
+    assert [row[2] for row in rows[29:35]] == [None] * 5 + [55]
+    assert rows[:26] + rows[34:] == plain[:26] + plain[34:]
+    assert heard == told
+    # A dip or a breath of one, two or three minutes at any of the six
+    # readings after the break: the first of them is all the room has,
+    # and the ones after are held against a few that may have stuck out
+    # themselves. The card never says that too little fresh air comes
+    # in, and the phones hear what they hear without. What differs is
+    # steps without minutes, until the break is ten minutes ago at the
+    # latest. One case is left, as later in an airing: a breath of 60 ppm
+    # at the fourth, fifth and sixth reading passes for the room, and for
+    # four steps the card counts 13 minutes more.
+    more = {}
+    for lost in range(22, 31):
+        for by in (-150.0, 60.0, 130.0):
+            for lasts in (1, 2, 3):
+                for first in range(lost, lost + 6):
+                    case = (lost, by, lasts, first)
+                    off = {first + step: by for step in range(lasts)}
+                    room, rows, heard = replayed(2.0, 100, offsets=off, lost=lost)
+                    assert heard == told, case
+                    assert not any(says[1] for _minute, says in turns(rows)), case
+                    differs = [
+                        (minute, row[2], plain[minute - 1][2])
+                        for minute, row in enumerate(rows, start=1)
+                        if row != plain[minute - 1]
+                    ]
+                    assert all(30 <= minute < lost + 10 for minute, left, _ in differs if left is None), case
+                    if any(left is not None for _minute, left, _ in differs):
+                        more[case] = [step for step in differs if step[1] is not None]
+    assert more == {
+        (lost, 60.0, 3, lost + 3): [
+            (minute, plain[minute - 1][2] + 13, plain[minute - 1][2])
+            for minute in range(lost + 5, lost + 9)
+        ]
+        for lost in range(25, 31)
+    }
+    # Behind a window on the tilt too little fresh air comes in: the
+    # card says so at the half hour, and the phones hear it ten minutes
+    # later. With the readings lost in the minutes before, the card says
+    # it once the five minutes are over, and the phones ten minutes
+    # after that.
+    room, tilt, told = replayed(1.0, 60)
+    assert turns(tilt) == [(1, COUNTING), (30, TOO_LITTLE), (40, TOO_LITTLE_TOLD)]
+    for lost in range(26, 31):
+        room, rows, heard = replayed(1.0, 60, lost=lost)
+        assert turns(rows) == [
+            (1, COUNTING), (30, WAITING), (lost + 5, TOO_LITTLE), (lost + 15, TOO_LITTLE_TOLD),
+        ], lost
+        assert heard == told == []
+
+
+def test_the_room_tells_from_when_it_has_its_co2_without_a_break():
+    def at(*minutes):
+        return [{"minute": float(minute), "co2": 600.0} for minute in minutes]
+
+    # The window opened at minute 100. A sample at every step from before
+    # that, or from the step it opened at: the room has all there is.
+    assert _followed_from(at(*range(95, 121)), 100.0) is None
+    assert _followed_from(at(100, 101, 102), 100.0) is None
+    # As it has when its samples go back for as long as it keeps them:
+    # twenty minutes, of which the last five may be missing yet.
+    assert SAMPLE_MINUTES == 20
+    assert _followed_from(at(*range(130, 151)), 100.0) is None
+    assert _followed_from(at(*range(135, 151)), 100.0) is None
+    # Samples that begin later than that, in the middle of the airing,
+    # are missing the ones before: lost, as after a restart of Home
+    # Assistant that could not read them. The room has its CO2 from
+    # minute 35 of the airing, or from its first when that is what is
+    # missing.
+    assert _followed_from(at(135), 100.0) == 35
+    assert _followed_from(at(*range(135, 150)), 100.0) == 35
+    assert _followed_from(at(101, 102), 100.0) == 1
+    # One step that was missed leaves the readings of the last minutes
+    # in place. Two are a break: Home Assistant did not run.
+    assert _followed_from(at(*range(95, 131), 132, 133), 100.0) is None
+    assert _followed_from(at(*range(95, 131), 133, 134), 100.0) == 33
+    # So are steps at which the sensor had no value, and the latest
+    # break is the one that counts.
+    silent = at(*range(95, 141))
+    for sample in silent[30:33] + silent[38:41]:
+        sample["co2"] = None
+    assert [sample["minute"] for sample in silent if sample["co2"] is None] == [125, 126, 127, 133, 134, 135]
+    assert _followed_from(silent, 100.0) == 36
+    # A sensor that reports now and then leaves none: the room reads its
+    # last value at every step in between.
+    assert _followed_from([{**sample, "co2_reported": 120.0} for sample in at(*range(95, 141))], 100.0) is None
+    # Without a CO2 there is nothing to follow.
+    assert _followed_from([{"minute": 135.0, "co2": None}], 100.0) is None
+    assert _followed_from([], 100.0) is None
 
 
 def test_more_people_than_the_minutes_are_counted_for_show_in_what_the_card_says():
@@ -3582,15 +3836,15 @@ def test_a_guessed_end_of_an_airing_is_followed_by_the_measured_end_once():
     room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
     room.step()
     room.step(window_open=True)
-    room.step(5, co2=900.0, temperature=26.0)
-    room.step(5, co2=880.0, temperature=None)
-    room.step(6, co2=860.0, temperature=None)
+    room.walk(5, co2=900.0, temperature=26.0)
+    room.walk(5, co2=880.0, temperature=None)
+    room.walk(6, co2=860.0, temperature=None)
 
     def enough():
         return [event for event in room.events if event["type"] == "aired_enough"]
 
     # Fresh, but the temperature is gone: only a guess that the room is done.
-    room.step(5, co2=600.0, temperature=None)
+    room.walk(5, co2=600.0, temperature=None)
     assert room.result["state"] == "aired_enough"
     assert enough() == [{"type": "aired_enough", "measured": False}]
     # The temperature is back and the room still warm: the airing goes on.
@@ -3636,19 +3890,19 @@ def test_a_cooling_airing_that_loses_its_temperature_asks_to_check_the_window():
     room = Room(temperature=27.0, co2=950.0, outdoor=evening, occupied=True)
     room.step()
     room.step(window_open=True)
-    room.step(5, co2=900.0, temperature=26.0)
+    room.walk(5, co2=900.0, temperature=26.0)
     assert room.result["state"] == "airing"
     # A missed reading is held for a while: nothing changes yet.
-    room.step(5, co2=880.0, temperature=None)
+    room.walk(5, co2=880.0, temperature=None)
     assert room.result["state"] == "airing"
     assert room.result["airing"]["cool_unknown"] is False
     # Then it is gone. The room was stuffy when the window opened, so the
     # CO2 decides now, and the card says the temperature is gone.
-    assert room.step(6, co2=860.0, temperature=None) == []
+    assert room.walk(6, co2=860.0, temperature=None) == []
     assert room.result["state"] == "airing"
     assert room.result["airing"]["cool_unknown"] is True
     # Fresh: nothing can tell when the room is cool enough, check the window.
-    kinds = room.step(5, co2=600.0, temperature=None)
+    kinds = room.walk(5, co2=600.0, temperature=None)
     assert room.result["state"] == "aired_enough"
     assert room.result["airing"]["cool_unknown"] is True
     assert room.result["airing"]["cooling"] is True

@@ -924,7 +924,7 @@ const airingHeadline = (airing: AirAiring, number: AirNumber): AirPhrase => {
     // to do when the window opens no wider. Closing it is not it. The
     // sentence does not say how the airing ends: that may be with the air
     // fresh, once the window has replaced nearly all of it.
-    if (airing.unreachable) return ['Window open for {elapsed} minutes. With somebody in the room, too little fresh air comes in this way. Open the window wider if you can, or else keep it open.', { elapsed }];
+    if (airing.unreachable) return ['Window open for {elapsed} minutes. With somebody in the room, too little fresh air is coming in. Open the window wider if you can, or else keep it open.', { elapsed }];
     if (!remaining) return ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open a little longer.', { elapsed }];
     return remaining === 1
       ? ['Window open for {elapsed} minutes. The air is not fresh yet: keep it open about 1 more minute.', { elapsed }]

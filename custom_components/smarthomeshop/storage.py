@@ -763,7 +763,7 @@ class SmartHomeShopStore:
     async def async_set_air_runtime(
         self, runtime: dict[str, Any], *, immediate: bool = False
     ) -> None:
-        """Persist airings in progress and what each room learned.
+        """Persist airings in progress, what each room learned and its last readings.
 
         The advice is worked out every minute. It is written at once when
         something happened that must survive a restart, otherwise at most every

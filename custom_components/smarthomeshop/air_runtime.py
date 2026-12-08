@@ -438,6 +438,45 @@ def phone_names(hass: HomeAssistant) -> dict[str, str]:
     return names
 
 
+# What a room keeps of each step: when it was, and what it read.
+_SAMPLE_KEYS = (
+    "co2", "co2_reported", "climate_reported", "absolute_humidity", "temperature", "humidity",
+)
+
+
+def kept_samples(stored: Any, now: datetime) -> dict[str, list[dict[str, Any]]]:
+    """Return the readings of the last minutes as they were stored, per room.
+
+    Only what a room can go on with: steps in the order they were taken,
+    none later than now, each with a minute and with numbers or nothing
+    for what it read. A room whose steps are not like that starts without
+    them, as it did before they were kept. Steps that are too old go at
+    the next step of the room.
+    """
+    latest = now.timestamp() / 60
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    kept: dict[str, list[dict[str, Any]]] = {}
+    for room_id, samples in (stored.items() if isinstance(stored, dict) else ()):
+        if not isinstance(samples, list):
+            continue
+        steps = [
+            {"minute": float(sample["minute"]), **{key: sample.get(key) for key in _SAMPLE_KEYS}}
+            for sample in samples
+            if isinstance(sample, dict) and number(sample.get("minute"))
+        ]
+        if (
+            len(steps) == len(samples)
+            and all(earlier["minute"] < later["minute"] for earlier, later in zip(steps, steps[1:]))
+            and all(step["minute"] <= latest for step in steps)
+            and all(step[key] is None or number(step[key]) for step in steps for key in _SAMPLE_KEYS)
+        ):
+            kept[str(room_id)] = steps
+    return kept
+
+
 def phones_linked(hass: HomeAssistant) -> bool:
     """Tell whether any person in Home Assistant is linked to a phone."""
     return notify_services_at_home(hass)[1]
@@ -472,7 +511,6 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self.store = store
         self.outdoor: dict[str, Any] = {}
         self._runtime: dict[str, Any] = {}
-        self._samples: dict[str, list[dict[str, Any]]] = {}
         self._tracked: set[str] = set()
         self._remove_state_listener: Any = None
         self._remove_keepalive_listener: Any = None
@@ -488,6 +526,24 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # noticed a few minutes late follows the plan of when it began.
         self._plan_history: dict[str, list[tuple[datetime, dict[str, Any] | None]]] = {}
         self.data = {}
+
+    @property
+    def _samples(self) -> dict[str, list[dict[str, Any]]]:
+        """The readings of the last minutes of every room, kept over a restart.
+
+        A reading is held against those before it. With them a room goes
+        on after a restart of Home Assistant as it would have. Without,
+        it says nothing new on a reading for the first minutes
+        (`_followed_from` in `air_room.py`). They are saved with the rest
+        of the runtime, at the latest when Home Assistant stops.
+        """
+        home = self._runtime.get(HOME_KEY)
+        if not isinstance(home, dict):
+            home = self._runtime[HOME_KEY] = {}
+        samples = home.get("samples")
+        if not isinstance(samples, dict):
+            samples = home["samples"] = {}
+        return samples
 
     @property
     def _clearing(self) -> dict[str, dict[str, Any]]:
@@ -542,6 +598,9 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     async def async_setup(self) -> None:
         """Load what was remembered and start following the rooms."""
         self._runtime = self.store.get_air_runtime()
+        home = self._runtime.get(HOME_KEY)
+        if isinstance(home, dict):
+            home["samples"] = kept_samples(home.get("samples"), dt_util.utcnow())
         self._unsubscribe = [
             async_dispatcher_connect(self.hass, SIGNAL_ROOMS_CHANGED, self._changed),
             async_dispatcher_connect(self.hass, SIGNAL_AIR_CHANGED, self._changed),
@@ -935,8 +994,11 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             key for key in self._runtime if key != HOME_KEY and key not in by_id
         ]:
             del self._runtime[room_id]
-            self._samples.pop(room_id, None)
             self._plan_history.pop(room_id, None)
+        # Its readings go with it, as do those stored for a room that was
+        # removed while Home Assistant did not run.
+        for room_id in [key for key in self._samples if key not in by_id]:
+            del self._samples[room_id]
         self._refresh_listener(tracked)
         await self.store.async_set_air_runtime(self._runtime, immediate=happened)
         self._start_notifications(data, speakers, settings, now)
@@ -1332,8 +1394,14 @@ class AirAdviceCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         after the window was opened wider, or the room says something else
         that the phones got no new message for. It stays the one message
         of its kind for this airing.
+
+        While the card does say it, a phone that has the message keeps
+        it, also in the last minutes before the window closes for the
+        warmth, when the message is no longer sent.
         """
-        if notified.get("showing") == "wider":
+        if notified.get("showing") == "wider" and not (
+            room.get("state") == "airing" and (room.get("airing") or {}).get("open_wider")
+        ):
             self._clear_notification(room["room_id"], settings)
 
     async def _notify_each(

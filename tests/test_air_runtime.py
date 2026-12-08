@@ -568,7 +568,6 @@ def _coordinator(monkeypatch, rooms, settings=None, snapshots=None, states=(), s
     coordinator.store = _Store(rooms, settings)
     coordinator.outdoor = {}
     coordinator._runtime = {}
-    coordinator._samples = {}
     coordinator._tracked = set()
     coordinator._remove_state_listener = None
     coordinator._sending = None
@@ -2165,8 +2164,10 @@ def test_the_message_of_a_shared_window_says_which_room_is_not_fresh_when_the_he
     # Two messages in the whole airing. The card of the bathroom has said
     # for ten minutes on end that too little fresh air comes in, at minute
     # 36: its phones hear which window to open wider, and when it closes.
-    assert [steps[step - 1]["bathroom"]["airing"]["tell_wider"] for step in (35, 36, 51, 52)] == [
-        False, True, True, False,
+    # They would until five minutes are left, at minute 47, and not in
+    # the minutes after it.
+    assert [steps[step - 1]["bathroom"]["airing"]["tell_wider"] for step in (35, 36, 47, 48, 51, 52)] == [
+        False, True, True, False, False, False,
     ]
     assert [steps[step - 1]["bedroom"]["airing"]["tell_wider"] for step in (35, 36, 51, 52)] == [False] * 4
     # Then the room the window is in says that it is time to close. Its
@@ -2301,9 +2302,13 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
     noon = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
 
     def aired(
-        notify=_NOTIFY, paces=((999, 1.0),), minutes=60, start=noon, language="en", outdoor=15.0, **settings
+        notify=_NOTIFY, paces=((999, 1.0),), minutes=60, start=noon, language="en", outdoor=15.0,
+        unreachable=(), **settings
     ):
-        """The steps of the airing: what the room shows, and what the phone gets at which minute."""
+        """The steps of the airing: what the room shows, and what the phone gets at which minute.
+
+        At the minutes in `unreachable` the phone does not take a message.
+        """
         clock[0] = start
         coordinator = _coordinator(
             monkeypatch,
@@ -2332,6 +2337,7 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
             pace = next(pace for last, pace in paces if minute <= last)
             co2 = co2_after_presence(co2, 1.0, 40.0, 1, pace)
             snapshots["bedroom"] = _snapshot(co2=co2, occupied=True)
+            coordinator.hass.failing = {"mobile_app_phone"} if minute in unreachable else set()
             before = len(coordinator.hass.calls)
             steps.append(_update(coordinator)["bedroom"])
             sent += [
@@ -2433,16 +2439,256 @@ def test_the_phones_hear_once_that_a_window_lets_too_little_air_in(monkeypatch):
     assert said(steps, "tell_wider") == []
     assert sent == [(28, "Bedroom: time to close the window")]
     # With fifteen planned, five minutes are left: the phone hears it,
-    # with when the window closes. The message stays on it through those
-    # minutes, until the one to close takes its place.
+    # with when the window closes. A minute later four are left, and it
+    # would not be sent any more. The phone that has it keeps it through
+    # those minutes: nothing takes it off until the message to close
+    # takes its place.
     coordinator, steps, sent = aired(outdoor=19.5, minutes=32, start=winter, heating={"mode": "on"})
     assert steps[0]["airing"]["planned_minutes"] == 15
     assert steps[24]["airing"]["remaining_minutes"] == 5
-    assert said(steps, "tell_wider") == [25, 26, 27, 28, 29]
+    assert said(steps, "open_wider") == list(range(15, 30))
+    assert said(steps, "tell_wider") == [25]
     assert sent == [(25, "Bedroom: open the window wider"), (30, "Bedroom: time to close the window")]
     assert "In about 5 minutes it is time to close" in next(
         call[2]["message"] for call in coordinator.hass.calls if call[2].get("title", "").endswith("wider")
     )
+    # A phone that could not be reached at that minute is not tried again
+    # in the four that are left.
+    coordinator, steps, sent = aired(
+        outdoor=19.5, minutes=32, start=winter, heating={"mode": "on"}, unreachable={25},
+    )
+    assert sent == [(30, "Bedroom: time to close the window")]
+    # Nor does a message that had to wait come in them. In the quiet
+    # hours until 07:00 the one of this airing waits. With the window
+    # opened at 06:31 they end at its 29th minute, one before it closes:
+    # the phone gets the one message, to close. Opened at 06:35, they end
+    # with five minutes left: the phone hears both.
+    for opened, hears in (
+        ((6, 30), [(30, "Bedroom: time to close the window")]),
+        ((6, 32), [(30, "Bedroom: time to close the window")]),
+        ((6, 34), [(25, "Bedroom: open the window wider"), (30, "Bedroom: time to close the window")]),
+    ):
+        morning = datetime(2026, 1, 10, *opened, tzinfo=UTC)
+        coordinator, steps, sent = aired(
+            notify=quiet, outdoor=19.5, minutes=32, start=morning, heating={"mode": "on"},
+        )
+        assert said(steps, "tell_wider") == [25], opened
+        assert sent == hears, opened
+
+
+def test_the_readings_of_the_last_minutes_come_back_as_they_were_stored():
+    now = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
+    minute = now.timestamp() / 60
+
+    def sample(at, **read):
+        return {
+            "minute": at, "co2": None, "co2_reported": None, "climate_reported": None,
+            "absolute_humidity": None, "temperature": None, "humidity": None, **read,
+        }
+
+    steps = [
+        sample(minute - 2, co2=800.0, temperature=20.5, humidity=50.0, absolute_humidity=8.9),
+        sample(minute - 1),
+        sample(minute, co2=790, co2_reported=minute - 0.5, climate_reported=minute - 0.5),
+    ]
+    assert air_runtime.kept_samples({"bedroom": steps}, now) == {"bedroom": steps}
+    # As they come back from the file: read again, and nothing more than
+    # a step holds.
+    stored = json.loads(json.dumps({"bedroom": [{**step, "more": 1} for step in steps]}))
+    assert air_runtime.kept_samples(stored, now) == {"bedroom": steps}
+    # A room whose steps cannot be read as that starts without them, as
+    # every room did before they were stored. The others keep theirs.
+    for broken in (
+        None, "steps", {"minute": minute}, [1], ["step"],
+        [{"co2": 800.0}],
+        [sample("12:00")], [sample(None)], [sample(True)], [sample(math.nan)], [sample(math.inf)],
+        # Not in the order they were taken, or twice the same one.
+        [sample(minute - 1), sample(minute - 2)],
+        [sample(minute - 1), sample(minute - 1)],
+        # Later than now: the clock was set back since.
+        [sample(minute - 1), sample(minute + 1)],
+        # Something else than a number or nothing for what was read.
+        [sample(minute, co2="800")], [sample(minute, humidity=True)], [sample(minute, temperature=math.nan)],
+        [sample(minute, co2_reported="12:00")], [sample(minute, absolute_humidity=[8.9])],
+        [*steps, "step"],
+    ):
+        assert air_runtime.kept_samples({"bedroom": broken, "office": steps}, now) == {"office": steps}, broken
+    for nothing in (None, "samples", [], [steps], 5):
+        assert air_runtime.kept_samples(nothing, now) == {}, nothing
+
+
+def test_an_airing_goes_on_over_a_restart_of_home_assistant_as_without_one(monkeypatch):
+    """One person in the bedroom with the window open, and Home Assistant restarts."""
+    clock = [datetime(2026, 5, 10, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(air_runtime.dt_util, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(air_runtime.dt_util, "as_local", lambda value: value)
+    monkeypatch.setattr(air_runtime, "async_dispatcher_connect", lambda *_: lambda: None)
+    noon = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
+
+    def home(window):
+        coordinator = _coordinator(
+            monkeypatch,
+            [_room("bedroom", windows=[_WINDOW])],
+            settings={"notify": _NOTIFY, "rooms": {"bedroom": {"window_entities": ["binary_sensor.window"]}}},
+            snapshots={"bedroom": _snapshot(co2=1500.0, occupied=True)},
+            states=[State("binary_sensor.window", window)],
+            services=["mobile_app_phone"],
+        )
+        coordinator.hass.states.set(_weather(temperature=15.0, humidity=60))
+        return coordinator
+
+    def aired(pace, minutes, closed, back=None, down=0, written=None, unread=False, offsets=None):
+        """Replay an airing that starts at 1500 ppm, a minute at a time.
+
+        The air of the room is replaced `pace` times an hour, and the
+        window closes at the minute `closed`. `offsets` is what the
+        sensor read off at a minute, in ppm. At the minute `back` Home
+        Assistant is up again, after `down` minutes at which it did not
+        run. It reads what it wrote when it stopped; with `written`,
+        what it had written at that minute, as after it crashed; with
+        `unread`, that with readings it cannot read.
+
+        Returns the last coordinator, the card of every minute (None for
+        one at which Home Assistant did not run), what the phone got and
+        the events.
+        """
+        clock[0] = noon
+        coordinator = home("off")
+        _update(coordinator)
+        clock[0] += timedelta(minutes=1)
+        coordinator.hass.states.set(State("binary_sensor.window", "on"))
+        _update(coordinator)
+        coordinator.hass.calls.clear()
+        co2, cards, sent, events, disk = 1500.0, [], [], [], None
+        for minute in range(1, minutes + 1):
+            clock[0] += timedelta(minutes=1)
+            co2 = co2_after_presence(co2, 1.0, 40.0, 1, pace)
+            reading = _snapshot(co2=co2 + (offsets or {}).get(minute, 0.0), occupied=True)
+            if back is not None and back - down <= minute < back:
+                if minute == back - down and written is None:
+                    asyncio.run(coordinator._async_stopping(None))
+                    runtime, at_once = coordinator.store.saved[-1]
+                    assert at_once is True
+                    disk = json.dumps(runtime)
+                cards.append(None)
+                continue
+            before = 0
+            if minute == back:
+                if down == 0 and written is None:
+                    asyncio.run(coordinator._async_stopping(None))
+                    runtime, at_once = coordinator.store.saved[-1]
+                    assert at_once is True
+                    disk = json.dumps(runtime)
+                stored = json.loads(disk)
+                if unread:
+                    stored[HOME_KEY]["samples"]["bedroom"][-3]["minute"] = "12:43"
+                events += coordinator.hass.events
+                coordinator = home("on")
+                coordinator.store.get_air_runtime = lambda: stored
+                coordinator.hass.bus.async_listen = lambda *_: lambda: None
+                coordinator._remove_keepalive_listener = None
+                coordinator.async_add_listener = lambda *_: lambda: None
+                coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bedroom"] = reading
+                # Its first update is the step of this minute.
+                asyncio.run(coordinator.async_setup())
+                room = coordinator.data["bedroom"]
+            else:
+                if minute == closed:
+                    coordinator.hass.states.set(State("binary_sensor.window", "off"))
+                coordinator.hass.data[DOMAIN][ROOM_RUNTIME_COORDINATOR].data["bedroom"] = reading
+                before = len(coordinator.hass.calls)
+                room = _update(coordinator)["bedroom"]
+            if minute == written:
+                disk = json.dumps(coordinator.store.saved[-1][0])
+            airing = room["airing"] or {}
+            cards.append(
+                (room["state"], *(airing.get(key) for key in ("remaining_minutes", "open_wider", "settles")))
+            )
+            sent += [
+                (minute, call[2].get("title") or call[2]["message"]) for call in coordinator.hass.calls[before:]
+            ]
+        events += coordinator.hass.events
+        return coordinator, cards, sent, [event for kind, event in events if kind == "smarthomeshop_air_advice"]
+
+    def turned(cards):
+        """The minutes at which the card says something else, less its minutes."""
+        changes, last = [], None
+        for minute, card in enumerate(cards, start=1):
+            says = card and (card[0], card[1] is not None, *card[2:])
+            if card and says != last:
+                changes.append((minute, card[0]))
+                last = says
+        return changes
+
+    # A window that takes half an hour for the air of the room. Nine
+    # minutes were planned, and with the one person in the airing is
+    # done at minute 89. The window closes at minute 95.
+    coordinator, plain, told, happened = aired(2.0, 100, 95)
+    assert turned(plain) == [(1, "airing"), (89, "aired_enough"), (95, "ok")]
+    assert plain[44] == ("airing", 45, False, False)
+    assert told == [(89, "Bedroom: aired enough"), (95, "clear_notification")]
+    assert [event["type"] for event in happened] == [
+        "airing_recommended", "airing_started", "aired_enough", "airing_finished",
+    ]
+    # The readings of the last twenty minutes are part of what the room
+    # keeps, and are written with it.
+    kept = coordinator._runtime[HOME_KEY]["samples"]["bedroom"]
+    assert coordinator.store.saved[-1][0][HOME_KEY]["samples"]["bedroom"] is kept
+    assert len(kept) == 21
+    assert kept[-1]["minute"] - kept[0]["minute"] == 20
+    assert sorted(kept[-1]) == [
+        "absolute_humidity", "climate_reported", "co2", "co2_reported", "humidity", "minute", "temperature",
+    ]
+
+    # Home Assistant restarts and is back at minute 45. It wrote what the
+    # room kept when it stopped, the readings with it, and the room holds
+    # the next ones against them as it would have. A dip in a draught or
+    # a breath at the sensor right then is told as at any other minute:
+    # the card says at every minute what it says without the restart,
+    # the phone gets the one message at the same minute, and the events
+    # are the same.
+    off = (
+        {}, {45: -150.0}, {46: -150.0}, {45: 60.0}, {46: 60.0},
+        {45: -150.0, 46: -150.0, 47: -150.0}, {45: 130.0, 46: 130.0, 47: 130.0},
+    )
+    for offsets in off:
+        coordinator, cards, sent, events = aired(2.0, 100, 95, back=45, offsets=offsets)
+        assert (cards, sent, events) == (plain, told, happened), offsets
+    # The room has them again from its first step.
+    coordinator, cards, sent, events = aired(2.0, 45, 95, back=45)
+    kept = coordinator._runtime[HOME_KEY]["samples"]["bedroom"]
+    assert (len(kept), kept[-1]["minute"] - kept[0]["minute"]) == (21, 20)
+
+    # Readings it cannot read are none, and the room starts without them.
+    # Between two writes they are in memory only, for up to ten minutes:
+    # after a crash it has those of seven minutes before, or of three.
+    # And it may be down for a while: three minutes here. In each case
+    # there is a break in what the room read, and for five minutes from
+    # there the card says nothing new on a reading: the airing does not
+    # end, the card does not stop counting, and it goes on to the minute
+    # it was counting to. All of it is as without the restart again.
+    for how in ({"unread": True}, {"written": 38}, {"written": 42}, {"down": 3}, {"down": 3, "unread": True}):
+        for offsets in off:
+            coordinator, cards, sent, events = aired(2.0, 100, 95, back=45, offsets=offsets, **how)
+            there = [(card, was) for card, was in zip(cards, plain) if card is not None]
+            assert [card for card, was in there] == [was for card, was in there], (how, offsets)
+            assert len(there) == 100 - how.get("down", 0)
+            assert (sent, events) == (told, happened), (how, offsets)
+
+    # What the room learns from the airing is the same as well. Behind a
+    # window that takes twenty minutes the airing is done at minute 41
+    # and the window closes at 47: one airing learned from.
+    coordinator, plain, told, happened = aired(3.0, 50, 47)
+    assert turned(plain) == [(1, "airing"), (41, "aired_enough"), (47, "ok")]
+    learned = coordinator._runtime["bedroom"]["model"]
+    assert (learned["exchange_samples"], learned["exchange_factor"]) == (1, 3.553)
+    assert happened[-1]["type"] == "airing_finished" and happened[-1]["learned"] is True
+    for how in ({}, {"unread": True}, {"written": 29}, {"down": 3}):
+        for offsets in ({}, {35: -150.0}, {36: 130.0}):
+            coordinator, cards, sent, events = aired(3.0, 50, 47, back=35, offsets=offsets, **how)
+            assert coordinator._runtime["bedroom"]["model"] == learned, (how, offsets)
+            assert (sent, events) == (told, happened), (how, offsets)
+            assert turned(cards) == turned(plain), (how, offsets)
 
 
 def test_the_message_to_open_the_window_wider_goes_when_the_room_says_something_else(monkeypatch):

@@ -194,7 +194,7 @@ test('the headline follows an airing past its planned time and a planned stop', 
   // to do when the window opens no wider. Closing it is not what the card
   // means, and it does not say how the airing ends.
   const stuck = { elapsed_minutes: 34.4, planned_minutes: 30, remaining_minutes: null, extended: true, unreachable: true };
-  const cannot = 'Window open for {elapsed} minutes. With somebody in the room, too little fresh air comes in this way. Open the window wider if you can, or else keep it open.';
+  const cannot = 'Window open for {elapsed} minutes. With somebody in the room, too little fresh air is coming in. Open the window wider if you can, or else keep it open.';
   assert.deepEqual(airHeadline(advice({ state: 'airing', airing: stuck }), window), [cannot, { elapsed: 34 }]);
   assert.equal(airHeadline(advice({ state: 'airing', airing: { ...stuck, remaining_minutes: 12 } }), window)[0], cannot);
   // Only past the planned time: before it the card counts down as it did.
@@ -279,10 +279,10 @@ test('the headline follows an airing past its planned time and a planned stop', 
   }
   // Word for word, as people read them.
   const said = (language, source, values) => panelText({ language }, source, values);
-  assert.equal(said('nl', cannot, { elapsed: 34 }), 'Raam staat 34 minuten open. Met iemand in de kamer komt er zo te weinig frisse lucht binnen. Zet het raam verder open als dat kan, en laat het anders open.');
-  assert.equal(said('de', cannot, { elapsed: 34 }), 'Fenster seit 34 Minuten offen. Solange jemand im Raum ist, kommt so zu wenig frische Luft herein. Öffnen Sie es weiter, wenn das geht, und lassen Sie es sonst offen.');
-  assert.equal(said('fr', cannot, { elapsed: 34 }), "Fenêtre ouverte depuis 34 minutes. Avec quelqu'un dans la pièce, trop peu d'air frais entre ainsi. Ouvrez-la davantage si vous le pouvez, sinon laissez-la ouverte.");
-  assert.equal(said('es', cannot, { elapsed: 34 }), 'Ventana abierta desde hace 34 minutos. Con alguien en la habitación, así entra demasiado poco aire fresco. Ábrela más si puedes y, si no, déjala abierta.');
+  assert.equal(said('nl', cannot, { elapsed: 34 }), 'Raam staat 34 minuten open. Met iemand in de kamer komt er te weinig frisse lucht binnen. Zet het raam verder open als dat kan, en laat het anders open.');
+  assert.equal(said('de', cannot, { elapsed: 34 }), 'Fenster seit 34 Minuten offen. Solange jemand im Raum ist, kommt zu wenig frische Luft herein. Öffnen Sie es weiter, wenn das geht, und lassen Sie es sonst offen.');
+  assert.equal(said('fr', cannot, { elapsed: 34 }), "Fenêtre ouverte depuis 34 minutes. Avec quelqu'un dans la pièce, trop peu d'air frais entre. Ouvrez-la davantage si vous le pouvez, sinon laissez-la ouverte.");
+  assert.equal(said('es', cannot, { elapsed: 34 }), 'Ventana abierta desde hace 34 minutos. Con alguien en la habitación, entra demasiado poco aire fresco. Ábrela más si puedes y, si no, déjala abierta.');
   assert.equal(said('nl', wider, { elapsed: 15, remaining: 7 }), 'Raam staat 15 minuten open. De lucht is nog niet fris: zet het raam verder open als dat kan en doe het over ongeveer 7 minuten dicht om de warmte binnen te houden. Lucht straks nog een keer.');
   assert.equal(said('de', wider, { elapsed: 15, remaining: 7 }), 'Fenster seit 15 Minuten offen. Die Luft ist noch nicht frisch: Öffnen Sie es weiter, wenn das geht, und schließen Sie es in etwa 7 Minuten, damit die Wärme drin bleibt. Lüften Sie etwas später noch einmal.');
   assert.equal(said('fr', wider, { elapsed: 15, remaining: 7 }), "Fenêtre ouverte depuis 15 minutes. L'air n'est pas encore frais : ouvrez-la davantage si vous le pouvez, puis fermez-la dans environ 7 minutes pour garder la chaleur. Aérez de nouveau un peu plus tard.");
@@ -2066,16 +2066,21 @@ test('what keeps a window from counting as closed, or a room from being aired, i
 test('the help lines quote the message labels they name', () => {
   const source = readFileSync(new URL('../src/components/air-advice.ts', import.meta.url), 'utf8');
   assert.ok(source.includes(`'"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".'`));
-  assert.ok(source.includes(`'No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.'`));
+  assert.ok(source.includes(`'Messages wait until these hours end. "Aired enough" and "Close the window" still come when the window was opened less than an hour ago. "Open the window wider" always waits.'`));
   // Every language quotes them too, with straight quotes.
   const help = '"Aired enough" also covers "Cool enough", "Airing time is over" and "Check the window". "Close the window" also covers "Time to close the window".';
   for (const text of [help, ...['nl', 'de', 'fr', 'es'].map(language => PANEL_TRANSLATIONS[language][help])]) {
     assert.equal((text.match(/"/g) || []).length, 12, text);
   }
-  const quiet = 'No messages in these hours. "Aired enough" and "Close the window" wait until they end, unless the window was opened less than an hour ago. "Open the window wider" always waits.';
+  const quiet = 'Messages wait until these hours end. "Aired enough" and "Close the window" still come when the window was opened less than an hour ago. "Open the window wider" always waits.';
   for (const text of [quiet, ...['nl', 'de', 'fr', 'es'].map(language => PANEL_TRANSLATIONS[language][quiet])]) {
     assert.equal((text.match(/"/g) || []).length, 6, text);
   }
+  // It starts with what waits, then says which messages still come, word for word.
+  assert.equal(panelText({ language: 'nl' }, quiet), 'Berichten wachten tot deze uren voorbij zijn. "Genoeg gelucht" en "Raam dichtdoen" komen wel als het raam minder dan een uur geleden is geopend. "Raam verder openzetten" wacht altijd.');
+  assert.equal(panelText({ language: 'de' }, quiet), 'Nachrichten warten, bis diese Stunden vorbei sind. "Genug gelüftet" und "Fenster schließen" kommen trotzdem, wenn das Fenster vor weniger als einer Stunde geöffnet wurde. "Fenster weiter öffnen" wartet immer.');
+  assert.equal(panelText({ language: 'fr' }, quiet), 'Les messages attendent la fin de ces heures. "Assez aéré" et "Fermez la fenêtre" arrivent quand même si la fenêtre a été ouverte il y a moins d\'une heure. "Ouvrez davantage la fenêtre" attend toujours.');
+  assert.equal(panelText({ language: 'es' }, quiet), 'Los mensajes esperan a que terminen estas horas. "Ya está ventilado" y "Cierra la ventana" llegan igualmente si la ventana se abrió hace menos de una hora. "Abre más la ventana" siempre espera.');
   // The message that asks to open the window wider has a box of its own,
   // so the first line does not name it. The second says that it always
   // waits, by the label of that box, in each language.
@@ -2093,6 +2098,15 @@ test('the help lines quote the message labels they name', () => {
   }
   // Unticking every kind says that nothing is sent, as unticking every phone does.
   assert.ok(source.includes("this._t('Tick at least one, or no messages are sent.')"));
+  // The line above the boxes names what each of the four is for, in their order.
+  const intro = 'A message on your phone when a room needs air, when its window should be opened wider, when it is aired enough and when the window should close.';
+  assert.ok(source.includes(`<p>\${this._t('${intro}')}</p>`));
+  const kinds = ['recommend', 'wider', 'enough', 'close'].map(kind => source.indexOf(`.checked=\${home.notify.${kind}}`));
+  assert.ok(kinds.every((at, index) => at > 0 && (index === 0 || at > kinds[index - 1])), String(kinds));
+  assert.equal(panelText({ language: 'nl' }, intro), 'Een bericht op je telefoon als een kamer lucht nodig heeft, als het raam verder open moet, als er genoeg gelucht is en als het raam dicht moet.');
+  assert.equal(panelText({ language: 'de' }, intro), 'Eine Nachricht auf Ihrem Telefon, wenn ein Raum Luft braucht, wenn das Fenster weiter geöffnet werden sollte, wenn genug gelüftet wurde und wenn das Fenster geschlossen werden sollte.');
+  assert.equal(panelText({ language: 'fr' }, intro), "Un message sur votre téléphone quand une pièce a besoin d'air, quand il faut ouvrir davantage la fenêtre, quand elle est assez aérée et quand il faut fermer la fenêtre.");
+  assert.equal(panelText({ language: 'es' }, intro), 'Un mensaje en tu teléfono cuando una habitación necesita aire, cuando hay que abrir más la ventana, cuando ya está ventilada y cuando hay que cerrar la ventana.');
 });
 
 test('a label that a sentence quotes stays on one line', () => {
