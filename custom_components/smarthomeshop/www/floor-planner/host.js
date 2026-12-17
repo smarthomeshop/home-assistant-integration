@@ -110,6 +110,91 @@ function edgePosition([ax, ay], [bx, by], point2) {
   };
 }
 
+// src/js/zone-geometry.mjs
+function validZonePart(room, type, part) {
+  return Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && roomContains(room, { x: p[0], y: p[1] })) && (type === "entry" ? part.length === 2 && Math.hypot(part[1][0] - part[0][0], part[1][1] - part[0][1]) >= 0.1 : Boolean(outlineBounds(part, { minSpan: 0.1, minArea: 0.025 }))) && part.every(([x, y], i) => {
+    if (type === "entry" && i === 1) return true;
+    const [endX, endY] = part[(i + 1) % part.length];
+    return !room.outline || roomContainsLine(room, { x, y }, { x: endX, y: endY });
+  });
+}
+function storedParts(zone) {
+  const parts = Array.isArray(zone.parts) && zone.parts.length ? zone.parts : [zone.points];
+  if (parts.length > 12 || parts.some((part) => !Array.isArray(part) || !part.length || part.length > 64 || !part.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)))) return null;
+  if (zone.points?.length && (zone.points.length !== parts[0].length || !parts[0].every(({ x, y }, i) => x === zone.points[i]?.x && y === zone.points[i]?.y))) return null;
+  return parts;
+}
+
+// ../panel/src/utils/zone-slots.ts
+var zoneLimits = { detection: 4, exclusion: 2, entry: 2, interference: 2 };
+function assignZoneSlots(zones, sensorIds) {
+  const conflicts = /* @__PURE__ */ new Set();
+  const bindings = /* @__PURE__ */ new Map();
+  const layouts = sensorIds.map((sensorId) => {
+    const slots2 = (type) => Array(zoneLimits[type]).fill(null);
+    const layout = {
+      detection: slots2("detection"),
+      exclusion: slots2("exclusion"),
+      entry: slots2("entry"),
+      interference: slots2("interference")
+    };
+    const pending = [];
+    for (const zone of zones) {
+      if (zone.sensorId ? zone.sensorId !== sensorId : zone.type === "entry" && sensorId !== sensorIds[0]) continue;
+      const pins = Array.isArray(zone.radarSlots) ? zone.radarSlots.filter((pin) => pin?.sensorId === sensorId) : [];
+      if (pins.length > 1 || pins.length && !Array.isArray(pins[0].slots)) conflicts.add(zone);
+      const group = layout[zone.type];
+      const count = Math.max(1, zone.parts?.length ?? 0);
+      for (let part = 0; part < count; part++) {
+        const requested = pins[0]?.slots?.[part];
+        if (requested === void 0) pending.push({ zone, part });
+        else if (!Number.isInteger(requested) || requested < 1 || requested > group.length || group[requested - 1]) {
+          conflicts.add(zone);
+        } else group[requested - 1] = { zone, part };
+      }
+    }
+    for (const item of pending) {
+      const group = layout[item.zone.type];
+      const index = group.indexOf(null);
+      if (index < 0) conflicts.add(item.zone);
+      else group[index] = item;
+    }
+    for (const group of Object.values(layout)) group.forEach((item, index) => {
+      if (!item) return;
+      const own = bindings.get(item.zone) ?? [];
+      let pin = own.find((binding) => binding.sensorId === sensorId);
+      if (!pin) {
+        pin = { sensorId, slots: [] };
+        own.push(pin);
+        bindings.set(item.zone, own);
+      }
+      pin.slots[item.part] = index + 1;
+    });
+    return { sensorId, ...layout };
+  });
+  return { layouts, bindings, conflicts };
+}
+
+// src/js/zone-layout.mjs
+var sourceKey = (sensor) => sensor.haSource ?? sensor.id;
+function zoneLayout(zones, sensors) {
+  const linked = sensors.filter((sensor) => sensor.haDevice);
+  const entries2 = zones.map((item) => ({
+    item,
+    type: item.type,
+    parts: item.parts,
+    radarSlots: item.radarSlots,
+    sensorId: item.haReview === "owner" ? "__missing__" : item.sensorId ? sourceKey(sensors.find((sensor) => sensor.id === item.sensorId) ?? { id: "__missing__" }) : null
+  }));
+  return assignZoneSlots(entries2, linked.map(sourceKey));
+}
+function pinZones(zones, sensors) {
+  const { bindings, conflicts } = zoneLayout(zones, sensors);
+  for (const [entry, pins] of bindings) {
+    if (!conflicts.has(entry)) entry.item.radarSlots = pins;
+  }
+}
+
 // src/js/floor-planner-furniture.mjs
 var entries = {
   living: {
@@ -305,13 +390,10 @@ function validPlan(plan) {
   }
   const sensorIds = new Set(plan.sensors.map((sensor) => sensor.id));
   if (plan.zones !== void 0 && (plan.version !== 3 || !list(plan.zones, (zone) => {
-    if (!roomIds.has(zone.roomId) || !validName(zone.name) || !zoneTypes.includes(zone.type) || zone.direction !== void 0 && !["left", "right"].includes(zone.direction) || zone.sensorId != null && !sensorIds.has(zone.sensorId) || !Array.isArray(zone.parts) || !zone.parts.length || zone.parts.length > 12) return false;
+    if (!roomIds.has(zone.roomId) || !validName(zone.name) || !zoneTypes.includes(zone.type) || zone.direction !== void 0 && !["left", "right"].includes(zone.direction) || zone.sensorId != null && !sensorIds.has(zone.sensorId) || !Array.isArray(zone.parts) || zone.parts.length > 12) return false;
+    if (zone.haReview) return ["owner", "geometry", "record", "hidden"].includes(zone.haReview) && Number.isInteger(zone.haIndex) && zone.haIndex >= 0 && Boolean(zone.haRoom) && zone.parts.every((part) => Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] })));
     const room = plan.rooms.find((room2) => room2.id === zone.roomId);
-    return zone.parts.every((part) => Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] }) && contains(room, { x: p[0], y: p[1] })) && (zone.type === "entry" ? part.length === 2 && Math.hypot(part[1][0] - part[0][0], part[1][1] - part[0][1]) >= 0.1 : Boolean(outlineBounds(part, { minSpan: 0.1, minArea: 0.025 }))) && part.every(([x, y], i) => {
-      if (zone.type === "entry" && i === 1) return true;
-      const [endX, endY] = part[(i + 1) % part.length];
-      return !room.outline || roomContainsLine(room, { x, y }, { x: endX, y: endY });
-    }));
+    return zone.parts.length > 0 && zone.parts.every((part) => validZonePart(room, zone.type, part));
   }))) return false;
   const items = ["rooms", "walls", "doors", "sensors", "furniture", "windows", "mirrors", "zones"].flatMap((key) => plan[key] ?? []);
   return new Set(items.map((item) => item.id)).size === items.length;
@@ -834,9 +916,8 @@ function roomViews(rooms, profiles = []) {
       }];
     });
     const zones = (room.zones ?? []).map((zone) => {
-      const parts = [zone.points, ...Array.isArray(zone.parts) ? zone.parts : []].filter((part) => Array.isArray(part) && part.length >= (zone.type === "entry" ? 2 : 3) && part.every(finitePoint));
-      const unique = [...new Map(parts.map((part) => [JSON.stringify(part.map(({ x, y }) => [x, y])), part])).values()];
-      return { zone, parts: unique.map((part) => part.map(toPlan)) };
+      const parts = storedParts(zone);
+      return { zone, parts: parts?.map((part) => part.map(toPlan)) ?? [] };
     });
     const calibration = room.calibration;
     const calibrationOutline = calibration?.enabled && Array.isArray(calibration.corners) && calibration.corners.length === 4 && calibration.corners.every(finitePoint) ? calibration.corners.map(toPlan) : [];
@@ -988,26 +1069,7 @@ function projectFromRooms(rooms, profiles, devices2 = []) {
           ...devices[sensor.model].mount === "wall" && savedHeight >= 0.15 && savedHeight <= 6 ? { mountHeight: savedHeight } : {}
         });
       }
-      const roomSources2 = new Set(plan.sensors.filter((sensor) => sensor.haRoom === room.id).map((sensor) => sensor.haSource));
-      for (const [index, { zone, parts }] of view.zones.entries()) {
-        if (!zoneTypes.includes(zone.type)) continue;
-        const owner = zone.sensorId || zone.sensor_id || null;
-        if (!zoneOwnerIsAvailable(owner, roomSources2)) continue;
-        const sensor = plan.sensors.find((item2) => item2.haRoom === room.id && item2.haSource === owner);
-        const item = {
-          id: `${id}-zone-${index}`,
-          roomId: id,
-          haRoom: room.id,
-          haIndex: index,
-          haRecord: zone.id,
-          name: safeName(zone.name, "Zone"),
-          type: zone.type,
-          sensorId: owner ? sensor.id : null,
-          parts: parts.map((part) => part.map(({ x: px, y: py }) => [px, py])),
-          ...zone.type === "entry" ? { direction: zone.inDirection === "left" ? "left" : "right" } : {}
-        };
-        if (validProject({ ...plan, zones: [item] })) plan.zones.push(item);
-      }
+      reconcileRoomZones(plan, plan.rooms.at(-1), view, false);
       if (!validProject(plan)) throw new Error("unsafe room");
     } catch {
       for (const [key, length] of Object.entries(lengths)) plan[key].length = length;
@@ -1025,17 +1087,66 @@ function projectFromRooms(rooms, profiles, devices2 = []) {
   if (skippedRooms.length) Object.defineProperty(project, "skippedRooms", { value: skippedRooms, enumerable: false });
   return project;
 }
+function reconcileRoomZones(plan, room, view, cached) {
+  if (!view.zones.length) return;
+  const sensors = haRoomContents(plan, room).sensors;
+  const roomSources2 = new Set(sensors.map((sensor) => sensor.haSource ?? sensor.id));
+  const present = (plan.zones ?? []).filter((item) => item.roomId === room.id);
+  const used = /* @__PURE__ */ new Set();
+  const ids = new Set((plan.zones ?? []).map((item) => item.id));
+  const ordered = view.zones.map(({ zone, parts }, index) => {
+    const match = present.find((item2) => !used.has(item2) && (item2.haRecord != null && zone.id != null ? item2.haRecord === zone.id : item2.haIndex === index));
+    if (match) used.add(match);
+    let id = match?.id ?? view.id + "-zone-" + index;
+    while (!match && ids.has(id)) id += "-x";
+    ids.add(id);
+    const owner = zone.sensorId || zone.sensor_id || null;
+    const sensor = sensors.find((item2) => (item2.haSource ?? item2.id) === owner);
+    const type = zoneTypes.includes(zone.type) ? zone.type : "detection";
+    const drawable = parts.filter((part) => part.length >= 2 && part.every((p) => Math.abs(p.x) <= 100 && Math.abs(p.y) <= 100)).map((part) => part.map((p) => [p.x, p.y]));
+    const item = {
+      id,
+      roomId: room.id,
+      haRoom: view.room.id,
+      haIndex: index,
+      haRecord: zone.id,
+      name: safeName(zone.name, "Zone"),
+      type,
+      sensorId: sensor?.id ?? null,
+      parts: drawable,
+      ...zone.radarSlots ? { radarSlots: structuredClone(zone.radarSlots) } : {},
+      ...type === "entry" ? { direction: zone.inDirection === "right" ? "right" : "left" } : {}
+    };
+    if (zone.type !== type || !drawable.length || drawable.length !== parts.length || type === "entry" && (parts.length !== 1 || zone.inDirection && !["left", "right"].includes(zone.inDirection))) item.haReview = "record";
+    else if (!zoneOwnerIsAvailable(owner, roomSources2)) item.haReview = "owner";
+    else if (!drawable.every((part) => validZonePart(room, type, part))) item.haReview = "geometry";
+    else if (cached && (!match || match.haReview || match.type !== type || (match.sensorId ?? null) !== item.sensorId || match.parts.length !== drawable.length || match.parts.some((part, i) => part.length !== drawable[i].length || part.some(([x, y], j) => Math.hypot(x - drawable[i][j][0], y - drawable[i][j][1]) > 1e-5)))) item.haReview = "hidden";
+    else if (match) item.parts = match.parts;
+    return item;
+  });
+  pinZones(ordered, sensors);
+  plan.version = 3;
+  plan.zones = [...(plan.zones ?? []).filter((item) => !used.has(item)), ...ordered];
+}
 function withHomeAssistantRegistryLinks(project, rooms) {
   const links = new Map(rooms.map((room) => [room.id, room]));
-  const update = (plan) => ({ ...plan, rooms: plan.rooms.map((room) => {
-    const record = links.get(room.haRoom ?? room.id);
-    const { haAreaId: _oldArea, haFloorId: _oldFloor, ...plain } = room;
-    return record ? {
-      ...plain,
-      ...record.haAreaId ? { haAreaId: record.haAreaId } : {},
-      ...record.haFloorId ? { haFloorId: record.haFloorId } : {}
-    } : plain;
-  }) });
+  const views = new Map(roomViews(rooms).views.map((view) => [view.room.id, view]));
+  const update = (plan) => {
+    const result = { ...plan, rooms: plan.rooms.map((room) => {
+      const record = links.get(room.haRoom ?? room.id);
+      const { haAreaId: _oldArea, haFloorId: _oldFloor, ...plain } = room;
+      return record ? {
+        ...plain,
+        ...record.haAreaId ? { haAreaId: record.haAreaId } : {},
+        ...record.haFloorId ? { haFloorId: record.haFloorId } : {}
+      } : plain;
+    }) };
+    for (const room of result.rooms) {
+      const view = views.get(room.haRoom ?? room.id);
+      if (view) reconcileRoomZones(result, room, view, true);
+    }
+    return result;
+  };
   return project.floors ? { ...project, floors: project.floors.map((floor) => ({ ...floor, plan: update(floor.plan) })) } : update(project);
 }
 function haRoomContents(plan, room) {
@@ -1150,6 +1261,7 @@ function saveChanges(project, saved, haRooms) {
   };
 }
 function roomChange({ id, room, level, items }, previous, stored) {
+  pinZones(items.zones, items.sensors);
   if (previous && previous.level === level && same(previous.items, items)) return [];
   const record = stored.get(id);
   const house = housePlacement(room, level);
@@ -1178,9 +1290,10 @@ function roomChange({ id, room, level, items }, previous, stored) {
   for (const key of ["doors", "windows", "mirrors", "furniture", "zones"]) {
     if (wallsKept && same(previous?.items[key], items[key])) continue;
     const records = record?.[key] ?? [];
-    const recordIndex = (item) => item.haRecord ? records.findIndex((candidate) => candidate.id === item.haRecord) : item.haIndex;
+    const recordIndex = (item) => item.haRecord != null && records[item.haIndex]?.id !== item.haRecord ? records.findIndex((candidate) => candidate.id === item.haRecord) : item.haIndex;
     const shown = new Set((previous?.items[key] ?? []).map(recordIndex));
     const kept = records.filter((_, index) => !shown.has(index));
+    if (key === "zones" && kept.length) throw new FloorPlanValidationError("invalid_project");
     if (!wallsKept && ["doors", "windows", "mirrors"].includes(key) && kept.length) {
       throw new FloorPlanValidationError("wall_opening");
     }
@@ -1190,7 +1303,12 @@ function roomChange({ id, room, level, items }, previous, stored) {
       item.haRoom = id;
       item.haIndex = kept.length + index;
       item.haRecord = original?.id ?? item.id;
-      if (unchanged) return original.id ? original : { ...original, id: item.haRecord };
+      if (key === "zones" && item.haReview) {
+        if (!original) throw new FloorPlanValidationError("invalid_project");
+        item.haRecord = original.id;
+        return original;
+      }
+      if (unchanged) return key === "zones" ? { ...original, id: item.haRecord, radarSlots: item.radarSlots } : original.id ? original : { ...original, id: item.haRecord };
       if (key === "furniture") {
         const { x, y } = toRoom(item);
         return {
@@ -1220,6 +1338,7 @@ function roomChange({ id, room, level, items }, previous, stored) {
           points: parts[0],
           parts,
           sensorId: owner ? sourceId(owner) : null,
+          radarSlots: item.radarSlots,
           ...item.type === "entry" ? { inDirection: item.direction ?? "right" } : {}
         };
       }
@@ -2905,7 +3024,11 @@ var FloorPlannerPage = class extends HTMLElement {
       this.#radarButton.addEventListener("click", () => this.dispatchEvent(new CustomEvent("open-radar-tools", {
         bubbles: true,
         composed: true,
-        detail: { ...this.#editor?.radarContext?.(), readOnly: this.isDirty }
+        detail: {
+          ...this.#editor?.radarContext?.(),
+          readOnly: this.isDirty,
+          zoneAudit: this.#zoneAudit()
+        }
       })));
     }
     this.#applyText();
@@ -3001,6 +3124,20 @@ var FloorPlannerPage = class extends HTMLElement {
     } finally {
       this.#loading = false;
     }
+  }
+  #zoneAudit() {
+    const plans = this.#saved?.floors?.map((floor) => floor.plan) ?? [this.#saved];
+    return (this.#floorPlan?.rooms ?? []).map((record) => {
+      const plan = plans.find((plan2) => plan2?.rooms.some((room2) => (room2.haRoom ?? room2.id) === record.id));
+      const room = plan?.rooms.find((room2) => (room2.haRoom ?? room2.id) === record.id);
+      const visible = (plan?.zones ?? []).filter((zone) => zone.roomId === room?.id);
+      const stored = record.zones ?? [];
+      return {
+        id: record.id,
+        zones: JSON.stringify(stored),
+        blocked: !room || visible.length !== stored.length || visible.some((zone) => zone.haReview)
+      };
+    });
   }
   #skippedRooms(count) {
     return this.#text.skippedRooms.replace("{count}", String(count));

@@ -20,11 +20,11 @@ export function paintRoomSurface(room, attributes = '', local = false) {
 }
 
 export function paintZone(item, project, active) {
-    return `<g class="fp-plan-zone ${item.type}${active ? ' selected' : ''}" data-item="${item.id}">
+    return `<g class="fp-plan-zone ${item.type}${item.haReview ? ' needs-review' : ''}${active ? ' selected' : ''}" data-item="${item.id}">
         ${item.parts.map(part => {
             const entry = item.type === 'entry';
             const shape = `<${entry ? 'polyline' : 'polygon'} points="${part.map(project).map(point => point.join(',')).join(' ')}"/>`;
-            if (!entry) return shape;
+            if (!entry || item.haReview) return shape;
             const [[ax, ay], [bx, by]] = part;
             const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy);
             const x = (ax + bx) / 2, y = (ay + by) / 2;

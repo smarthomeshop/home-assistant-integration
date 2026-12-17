@@ -5,6 +5,7 @@
 // millimetres relative to the room, placed in the house by its haFrame.
 // Records the planner does not know about (other fields, items it never
 // showed) are kept as they are.
+import { pinZones } from '../js/zone-layout.mjs';
 import { FloorPlanValidationError, zoneOwnerIsAvailable } from './safety.js';
 import { haRoomContents } from './ha-rooms.js';
 import { validProject } from '../js/floor-planner-building.mjs';
@@ -112,6 +113,7 @@ export function saveChanges(project, saved, haRooms) {
 }
 
 function roomChange({ id, room, level, items }, previous, stored) {
+    pinZones(items.zones, items.sensors);
     if (previous && previous.level === level && same(previous.items, items)) return [];
     const record = stored.get(id);
     const house = housePlacement(room, level);
@@ -145,10 +147,12 @@ function roomChange({ id, room, level, items }, previous, stored) {
     for (const key of ['doors', 'windows', 'mirrors', 'furniture', 'zones']) {
         if (wallsKept && same(previous?.items[key], items[key])) continue;
         const records = record?.[key] ?? [];
-        const recordIndex = item => item.haRecord ? records.findIndex(candidate => candidate.id === item.haRecord) : item.haIndex;
+        const recordIndex = item => item.haRecord != null && records[item.haIndex]?.id !== item.haRecord
+            ? records.findIndex(candidate => candidate.id === item.haRecord) : item.haIndex;
         const shown = new Set((previous?.items[key] ?? []).map(recordIndex));
-        // Records the planner never showed stay first, untouched.
+        // Never allow an unseen stored zone to move ahead of new drawings.
         const kept = records.filter((_, index) => !shown.has(index));
+        if (key === 'zones' && kept.length) throw new FloorPlanValidationError('invalid_project');
         if (!wallsKept && ['doors', 'windows', 'mirrors'].includes(key) && kept.length) {
             throw new FloorPlanValidationError('wall_opening');
         }
@@ -158,7 +162,14 @@ function roomChange({ id, room, level, items }, previous, stored) {
             item.haRoom = id;
             item.haIndex = kept.length + index;
             item.haRecord = original?.id ?? item.id;
-            if (unchanged) return original.id ? original : { ...original, id: item.haRecord };
+            if (key === 'zones' && item.haReview) {
+                if (!original) throw new FloorPlanValidationError('invalid_project');
+                item.haRecord = original.id;
+                return original; // keep the exact record, including any missing owner
+            }
+            if (unchanged) return key === 'zones'
+                ? { ...original, id: item.haRecord, radarSlots: item.radarSlots }
+                : original.id ? original : { ...original, id: item.haRecord };
             if (key === 'furniture') {
                 const { x, y } = toRoom(item);
                 return {
@@ -177,7 +188,7 @@ function roomChange({ id, room, level, items }, previous, stored) {
                 }
                 return {
                     ...zone, id: original?.id ?? item.id, name: item.name, type: item.type, points: parts[0], parts,
-                    sensorId: owner ? sourceId(owner) : null,
+                    sensorId: owner ? sourceId(owner) : null, radarSlots: item.radarSlots,
                     ...(item.type === 'entry' ? { inDirection: item.direction ?? 'right' } : {}),
                 };
             }

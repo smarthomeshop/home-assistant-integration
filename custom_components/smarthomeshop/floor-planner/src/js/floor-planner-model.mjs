@@ -1,7 +1,8 @@
 import { mountingRange, plannerRadars, supportedMounting, validRoom } from './ceilsense-room-model.mjs';
 import { ceilingHeightAt, validCeiling } from './floor-planner-ceiling.mjs';
 import { furnitureCatalog, furnitureMaterials, maxFurniture } from './floor-planner-furniture.mjs';
-import { outlineBounds, roomContains, roomContainsLine, roomLineSpans, validRoomOutline } from './floor-planner-geometry.mjs';
+import { validZonePart } from './zone-geometry.mjs';
+import { roomContains, roomLineSpans, validRoomOutline } from './floor-planner-geometry.mjs';
 import { validUnderlay } from './floor-planner-underlay.mjs';
 
 export const devices = {
@@ -164,17 +165,14 @@ export function validPlan(plan) {
         if (!roomIds.has(zone.roomId) || !validName(zone.name) || !zoneTypes.includes(zone.type)
             || (zone.direction !== undefined && !['left', 'right'].includes(zone.direction))
             || (zone.sensorId != null && !sensorIds.has(zone.sensorId)) || !Array.isArray(zone.parts)
-            || !zone.parts.length || zone.parts.length > 12) return false;
+            || zone.parts.length > 12) return false;
+        // Quarantined records are bounded drawing data, not active zones.
+        if (zone.haReview) return ['owner', 'geometry', 'record', 'hidden'].includes(zone.haReview)
+            && Number.isInteger(zone.haIndex) && zone.haIndex >= 0 && Boolean(zone.haRoom)
+            && zone.parts.every(part => Array.isArray(part) && part.length >= 2 && part.length <= 64
+                && part.every(p => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] })));
         const room = plan.rooms.find(room => room.id === zone.roomId);
-        return zone.parts.every(part => Array.isArray(part) && part.length >= 2 && part.length <= 64
-            && part.every(p => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] }) && contains(room, { x: p[0], y: p[1] }))
-            && (zone.type === 'entry' ? part.length === 2 && Math.hypot(part[1][0] - part[0][0], part[1][1] - part[0][1]) >= .1
-                : Boolean(outlineBounds(part, { minSpan: .1, minArea: .025 })))
-            && part.every(([x, y], i) => {
-                if (zone.type === 'entry' && i === 1) return true;
-                const [endX, endY] = part[(i + 1) % part.length];
-                return !room.outline || roomContainsLine(room, { x, y }, { x: endX, y: endY });
-            }));
+        return zone.parts.length > 0 && zone.parts.every(part => validZonePart(room, zone.type, part));
     }))) return false;
     const items = ['rooms', 'walls', 'doors', 'sensors', 'furniture', 'windows', 'mirrors', 'zones'].flatMap(key => plan[key] ?? []);
     return new Set(items.map(item => item.id)).size === items.length;

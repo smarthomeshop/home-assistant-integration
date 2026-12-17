@@ -54,7 +54,7 @@ export function movePerson(rooms, walls, person, dx, dy) {
 export function preparePersonSensors(plan) {
     return plan.sensors.map((item, index) => {
         const room = roomForDevice(plan.rooms, item);
-        const exclusions = (plan.zones ?? []).filter(zone => zone.type === 'exclusion' && zone.roomId === room?.id
+        const exclusions = (plan.zones ?? []).filter(zone => !zone.haReview && zone.type === 'exclusion' && zone.roomId === room?.id
             && (!zone.sensorId || zone.sensorId === item.id));
         // Above the measured ceiling height the walk test uses the same marked estimate as the map.
         return { item, index, room, fields: radarFields(room, item, { allowHeightEstimate: true }), motion: room ? motionField(item) : null, exclusions };

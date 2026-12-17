@@ -142,6 +142,7 @@ export interface FurnitureInstance {
 }
 
 export interface Zone {
+  radarSlots?: import('./utils/zone-slots').SlotBinding[];
   id: string | number;
   name: string;
   points: Point[];

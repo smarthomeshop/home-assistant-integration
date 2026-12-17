@@ -173,7 +173,8 @@ class FloorPlannerPage extends HTMLElement {
             this.#radarButton.addEventListener('click', () => this.dispatchEvent(new CustomEvent('open-radar-tools', {
                 bubbles: true,
                 composed: true,
-                detail: { ...this.#editor?.radarContext?.(), readOnly: this.isDirty },
+                detail: { ...this.#editor?.radarContext?.(), readOnly: this.isDirty,
+                    zoneAudit: this.#zoneAudit() },
             })));
         }
         this.#applyText();
@@ -281,6 +282,20 @@ class FloorPlannerPage extends HTMLElement {
         } finally {
             this.#loading = false;
         }
+    }
+
+    #zoneAudit() {
+        const plans = this.#saved?.floors?.map(floor => floor.plan) ?? [this.#saved];
+        return (this.#floorPlan?.rooms ?? []).map(record => {
+            const plan = plans.find(plan => plan?.rooms.some(room => (room.haRoom ?? room.id) === record.id));
+            const room = plan?.rooms.find(room => (room.haRoom ?? room.id) === record.id);
+            const visible = (plan?.zones ?? []).filter(zone => zone.roomId === room?.id);
+            const stored = record.zones ?? [];
+            return {
+                id: record.id, zones: JSON.stringify(stored),
+                blocked: !room || visible.length !== stored.length || visible.some(zone => zone.haReview),
+            };
+        });
     }
 
     #skippedRooms(count) {

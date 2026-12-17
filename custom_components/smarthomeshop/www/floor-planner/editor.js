@@ -480,6 +480,33 @@ var init_floor_planner_furniture = __esm({
   }
 });
 
+// src/js/zone-geometry.mjs
+function validZonePart(room, type, part) {
+  return Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && roomContains(room, { x: p[0], y: p[1] })) && (type === "entry" ? part.length === 2 && Math.hypot(part[1][0] - part[0][0], part[1][1] - part[0][1]) >= 0.1 : Boolean(outlineBounds(part, { minSpan: 0.1, minArea: 0.025 }))) && part.every(([x, y], i) => {
+    if (type === "entry" && i === 1) return true;
+    const [endX, endY] = part[(i + 1) % part.length];
+    return !room.outline || roomContainsLine(room, { x, y }, { x: endX, y: endY });
+  });
+}
+function proposeZoneRepair(room, zone) {
+  if (zone.haReview !== "geometry") return null;
+  const edges = polygonEdges(roomCorners(room));
+  let maximum = 0;
+  const parts = zone.parts.map((part) => part.map(([x, y]) => {
+    if (roomContains(room, { x, y })) return [x, y];
+    const distance4 = (p) => Math.hypot(x - p.x, y - p.y);
+    const point3 = edges.map(([a, b]) => edgePosition(a, b, { x, y })).sort((a, b) => distance4(a) - distance4(b))[0];
+    maximum = Math.max(maximum, distance4(point3));
+    return [point3.x, point3.y];
+  }));
+  return maximum > 0 && maximum <= 0.0500001 && parts.every((part) => validZonePart(room, zone.type, part)) ? { parts, mm: Math.round(maximum * 1e3) } : null;
+}
+var init_zone_geometry = __esm({
+  "src/js/zone-geometry.mjs"() {
+    init_floor_planner_geometry();
+  }
+});
+
 // src/js/floor-planner-underlay.mjs
 function imagePart(from, to, least = smallestPart) {
   const x = share(Math.min(from.x, to.x)), y = share(Math.min(from.y, to.y));
@@ -652,13 +679,10 @@ function validPlan(plan2) {
   }
   const sensorIds = new Set(plan2.sensors.map((sensor) => sensor.id));
   if (plan2.zones !== void 0 && (plan2.version !== 3 || !list(plan2.zones, (zone) => {
-    if (!roomIds.has(zone.roomId) || !validName(zone.name) || !zoneTypes.includes(zone.type) || zone.direction !== void 0 && !["left", "right"].includes(zone.direction) || zone.sensorId != null && !sensorIds.has(zone.sensorId) || !Array.isArray(zone.parts) || !zone.parts.length || zone.parts.length > 12) return false;
+    if (!roomIds.has(zone.roomId) || !validName(zone.name) || !zoneTypes.includes(zone.type) || zone.direction !== void 0 && !["left", "right"].includes(zone.direction) || zone.sensorId != null && !sensorIds.has(zone.sensorId) || !Array.isArray(zone.parts) || zone.parts.length > 12) return false;
+    if (zone.haReview) return ["owner", "geometry", "record", "hidden"].includes(zone.haReview) && Number.isInteger(zone.haIndex) && zone.haIndex >= 0 && Boolean(zone.haRoom) && zone.parts.every((part) => Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] })));
     const room = plan2.rooms.find((room2) => room2.id === zone.roomId);
-    return zone.parts.every((part) => Array.isArray(part) && part.length >= 2 && part.length <= 64 && part.every((p) => Array.isArray(p) && p.length === 2 && point({ x: p[0], y: p[1] }) && contains(room, { x: p[0], y: p[1] })) && (zone.type === "entry" ? part.length === 2 && Math.hypot(part[1][0] - part[0][0], part[1][1] - part[0][1]) >= 0.1 : Boolean(outlineBounds(part, { minSpan: 0.1, minArea: 0.025 }))) && part.every(([x, y], i) => {
-      if (zone.type === "entry" && i === 1) return true;
-      const [endX, endY] = part[(i + 1) % part.length];
-      return !room.outline || roomContainsLine(room, { x, y }, { x: endX, y: endY });
-    }));
+    return zone.parts.length > 0 && zone.parts.every((part) => validZonePart(room, zone.type, part));
   }))) return false;
   const items = ["rooms", "walls", "doors", "sensors", "furniture", "windows", "mirrors", "zones"].flatMap((key) => plan2[key] ?? []);
   return new Set(items.map((item) => item.id)).size === items.length;
@@ -763,6 +787,7 @@ var init_floor_planner_model = __esm({
     init_ceilsense_room_model();
     init_floor_planner_ceiling();
     init_floor_planner_furniture();
+    init_zone_geometry();
     init_floor_planner_geometry();
     init_floor_planner_underlay();
     devices = {
@@ -1147,11 +1172,11 @@ function paintRoomSurface(room, attributes = "", local = false) {
   return `<polygon ${attributes} points="${points.map((point3) => point3.join(",")).join(" ")}"/>`;
 }
 function paintZone(item, project, active) {
-  return `<g class="fp-plan-zone ${item.type}${active ? " selected" : ""}" data-item="${item.id}">
+  return `<g class="fp-plan-zone ${item.type}${item.haReview ? " needs-review" : ""}${active ? " selected" : ""}" data-item="${item.id}">
         ${item.parts.map((part) => {
     const entry = item.type === "entry";
     const shape = `<${entry ? "polyline" : "polygon"} points="${part.map(project).map((point3) => point3.join(",")).join(" ")}"/>`;
-    if (!entry) return shape;
+    if (!entry || item.haReview) return shape;
     const [[ax, ay], [bx, by]] = part;
     const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy);
     const x = (ax + bx) / 2, y = (ay + by) / 2;
@@ -4018,7 +4043,7 @@ function movePerson(rooms, walls, person, dx, dy) {
 function preparePersonSensors(plan2) {
   return plan2.sensors.map((item, index) => {
     const room = roomForDevice(plan2.rooms, item);
-    const exclusions = (plan2.zones ?? []).filter((zone) => zone.type === "exclusion" && zone.roomId === room?.id && (!zone.sensorId || zone.sensorId === item.id));
+    const exclusions = (plan2.zones ?? []).filter((zone) => !zone.haReview && zone.type === "exclusion" && zone.roomId === room?.id && (!zone.sensorId || zone.sensorId === item.id));
     return { item, index, room, fields: radarFields(room, item, { allowHeightEstimate: true }), motion: room ? motionField(item) : null, exclusions };
   });
 }
@@ -4717,6 +4742,254 @@ var init_floor_planner_heatmap = __esm({
     init_floor_planner_person();
     init_floor_planner_sight();
     heatStep = 0.25;
+  }
+});
+
+// ../panel/src/utils/zone-copy.ts
+function zoneCopy(locale) {
+  const key = locale?.toLowerCase().split(/[-_]/)[0];
+  return Object.prototype.hasOwnProperty.call(messages, key) ? messages[key] : messages.en;
+}
+var messages;
+var init_zone_copy = __esm({
+  "../panel/src/utils/zone-copy.ts"() {
+    "use strict";
+    messages = {
+      en: {
+        zones: "Zones",
+        review: "Review required",
+        geometry: "Outside the room or invalid shape. Edit the outline or delete this zone.",
+        owner: "The original radar is missing. Choose a replacement or delete this zone.",
+        record: "Incomplete zone. Delete it and redraw it.",
+        hidden: "This saved zone differs from the drawing. Check it before restoring it.",
+        restore: "Restore zone",
+        snap: "Move corners to the wall (max. {mm} mm)",
+        remove: "Delete this saved zone?",
+        slot: "Radar slot",
+        change: "Change the radar assignment? Check automations that use these numbers.",
+        conflict: "No free slot or duplicate number. Check the zones and mirror filters.",
+        blocked: "Sending blocked. Check the marked zones in the plan and save your changes.",
+        unsupported: "Radar or firmware control unavailable. Nothing was sent.",
+        stale: "The saved plan could not be verified. Reopen the designer before sending.",
+        clear: "Clear",
+        mirror: "Mirror filter",
+        detection: "Detection",
+        exclusion: "Exclusion",
+        entry: "Entry line",
+        interference: "Interference",
+        part: "Part",
+        oversize: "Maximum 20 vertices per polygon.",
+        preview: "Radar assignments after sending"
+      },
+      nl: {
+        zones: "Zones",
+        review: "Controle nodig",
+        geometry: "Buiten de kamer of ongeldige vorm. Pas de omtrek aan of verwijder deze zone.",
+        owner: "De oorspronkelijke radar ontbreekt. Kies een andere of verwijder deze zone.",
+        record: "Onvolledige zone. Verwijder deze en teken hem opnieuw.",
+        hidden: "Deze opgeslagen zone wijkt af van de tekening. Controleer hem voor je hem herstelt.",
+        restore: "Zone herstellen",
+        snap: "Hoeken naar de muur verplaatsen (max. {mm} mm)",
+        remove: "Deze opgeslagen zone verwijderen?",
+        slot: "Radarnummer",
+        change: "Radartoewijzing wijzigen? Controleer automatiseringen die deze nummers gebruiken.",
+        conflict: "Geen vrij nummer of dubbel nummer. Controleer de zones en spiegelfilters.",
+        blocked: "Verzenden geblokkeerd. Controleer de gemarkeerde zones in de plattegrond en sla de wijzigingen op.",
+        unsupported: "Radar of firmwarebediening niet beschikbaar. Er is niets verstuurd.",
+        stale: "De opgeslagen plattegrond kon niet worden gecontroleerd. Open de ontwerper opnieuw voor je verzendt.",
+        clear: "Wissen",
+        mirror: "Spiegelfilter",
+        detection: "Detectie",
+        exclusion: "Uitsluiting",
+        entry: "Ingangslijn",
+        interference: "Interferentie",
+        part: "Deel",
+        oversize: "Maximaal 20 hoekpunten per vlak.",
+        preview: "Radartoewijzing na verzenden"
+      },
+      de: {
+        zones: "Zonen",
+        review: "Prüfung nötig",
+        geometry: "Außerhalb des Raums oder ungültige Form. Umriss bearbeiten oder Zone löschen.",
+        owner: "Der ursprüngliche Radar fehlt. Ersatz auswählen oder Zone löschen.",
+        record: "Unvollständige Zone. Löschen und neu zeichnen.",
+        hidden: "Diese gespeicherte Zone weicht vom Plan ab. Vor dem Wiederherstellen prüfen.",
+        restore: "Zone wiederherstellen",
+        snap: "Ecken an die Wand verschieben (max. {mm} mm)",
+        remove: "Gespeicherte Zone löschen?",
+        slot: "Radarplatz",
+        change: "Radarzuordnung ändern? Automationen mit diesen Nummern prüfen.",
+        conflict: "Kein freier Platz oder doppelte Nummer. Zonen und Spiegelfilter prüfen.",
+        blocked: "Senden gesperrt. Markierte Zonen im Plan prüfen und Änderungen speichern.",
+        unsupported: "Radar oder Firmware-Steuerung nicht verfügbar. Nichts gesendet.",
+        stale: "Gespeicherter Plan nicht überprüfbar. Vor dem Senden den Planer erneut öffnen.",
+        clear: "Leeren",
+        mirror: "Spiegelfilter",
+        detection: "Erkennung",
+        exclusion: "Ausschluss",
+        entry: "Eintrittslinie",
+        interference: "Störung",
+        part: "Teil",
+        oversize: "Maximal 20 Eckpunkte pro Polygon.",
+        preview: "Radarzuordnung nach dem Senden"
+      },
+      fr: {
+        zones: "Zones",
+        review: "À vérifier",
+        geometry: "Hors de la pièce ou forme incorrecte. Modifiez le contour ou supprimez la zone.",
+        owner: "Le radar d’origine est introuvable. Choisissez un autre radar ou supprimez la zone.",
+        record: "Zone incomplète. Supprimez-la et redessinez-la.",
+        hidden: "Cette zone enregistrée diffère du plan. Vérifiez-la avant de la restaurer.",
+        restore: "Restaurer la zone",
+        snap: "Rapprocher les angles du mur ({mm} mm max.)",
+        remove: "Supprimer cette zone enregistrée ?",
+        slot: "Emplacement radar",
+        change: "Modifier l’affectation du radar ? Vérifiez les automatisations liées à ces numéros.",
+        conflict: "Emplacement indisponible ou numéro en double. Vérifiez les zones et les filtres de miroir.",
+        blocked: "Envoi bloqué. Vérifiez les zones signalées sur le plan et enregistrez les modifications.",
+        unsupported: "Radar ou commande du micrologiciel indisponible. Aucun envoi.",
+        stale: "Impossible de vérifier le plan enregistré. Rouvrez l’éditeur avant l’envoi.",
+        clear: "Effacer",
+        mirror: "Filtre de miroir",
+        detection: "Détection",
+        exclusion: "Exclusion",
+        entry: "Ligne d’entrée",
+        interference: "Interférence",
+        part: "Partie",
+        oversize: "20 sommets maximum par polygone.",
+        preview: "Affectations après envoi"
+      },
+      es: {
+        zones: "Zonas",
+        review: "Revisar",
+        geometry: "Fuera de la habitación o forma no válida. Edita el contorno o elimina la zona.",
+        owner: "Falta el radar original. Elige otro o elimina la zona.",
+        record: "Zona incompleta. Elimínala y vuelve a dibujarla.",
+        hidden: "Esta zona guardada difiere del plano. Revísala antes de restaurarla.",
+        restore: "Restaurar zona",
+        snap: "Mover vértices a la pared (máx. {mm} mm)",
+        remove: "¿Eliminar esta zona guardada?",
+        slot: "Posición del radar",
+        change: "¿Cambiar la asignación del radar? Revisa las automatizaciones que usan estos números.",
+        conflict: "No hay espacio libre o hay números repetidos. Revisa las zonas y los filtros de espejo.",
+        blocked: "Envío bloqueado. Revisa las zonas marcadas en el plano y guarda los cambios.",
+        unsupported: "Radar o control del firmware no disponible. No se ha enviado nada.",
+        stale: "No se pudo verificar el plano guardado. Vuelve a abrir el diseñador antes de enviar.",
+        clear: "Borrar",
+        mirror: "Filtro de espejo",
+        detection: "Detección",
+        exclusion: "Exclusión",
+        entry: "Línea de entrada",
+        interference: "Interferencia",
+        part: "Parte",
+        oversize: "Máximo 20 vértices por polígono.",
+        preview: "Asignaciones tras el envío"
+      }
+    };
+  }
+});
+
+// ../panel/src/utils/zone-slots.ts
+function assignZoneSlots(zones, sensorIds) {
+  const conflicts = /* @__PURE__ */ new Set();
+  const bindings = /* @__PURE__ */ new Map();
+  const layouts = sensorIds.map((sensorId) => {
+    const slots3 = (type) => Array(zoneLimits[type]).fill(null);
+    const layout2 = {
+      detection: slots3("detection"),
+      exclusion: slots3("exclusion"),
+      entry: slots3("entry"),
+      interference: slots3("interference")
+    };
+    const pending = [];
+    for (const zone of zones) {
+      if (zone.sensorId ? zone.sensorId !== sensorId : zone.type === "entry" && sensorId !== sensorIds[0]) continue;
+      const pins = Array.isArray(zone.radarSlots) ? zone.radarSlots.filter((pin) => pin?.sensorId === sensorId) : [];
+      if (pins.length > 1 || pins.length && !Array.isArray(pins[0].slots)) conflicts.add(zone);
+      const group = layout2[zone.type];
+      const count = Math.max(1, zone.parts?.length ?? 0);
+      for (let part = 0; part < count; part++) {
+        const requested = pins[0]?.slots?.[part];
+        if (requested === void 0) pending.push({ zone, part });
+        else if (!Number.isInteger(requested) || requested < 1 || requested > group.length || group[requested - 1]) {
+          conflicts.add(zone);
+        } else group[requested - 1] = { zone, part };
+      }
+    }
+    for (const item of pending) {
+      const group = layout2[item.zone.type];
+      const index = group.indexOf(null);
+      if (index < 0) conflicts.add(item.zone);
+      else group[index] = item;
+    }
+    for (const group of Object.values(layout2)) group.forEach((item, index) => {
+      if (!item) return;
+      const own = bindings.get(item.zone) ?? [];
+      let pin = own.find((binding) => binding.sensorId === sensorId);
+      if (!pin) {
+        pin = { sensorId, slots: [] };
+        own.push(pin);
+        bindings.set(item.zone, own);
+      }
+      pin.slots[item.part] = index + 1;
+    });
+    return { sensorId, ...layout2 };
+  });
+  return { layouts, bindings, conflicts };
+}
+var zoneLimits;
+var init_zone_slots = __esm({
+  "../panel/src/utils/zone-slots.ts"() {
+    "use strict";
+    zoneLimits = { detection: 4, exclusion: 2, entry: 2, interference: 2 };
+  }
+});
+
+// src/js/zone-layout.mjs
+function zoneLayout(zones, sensors) {
+  const linked = sensors.filter((sensor) => sensor.haDevice);
+  const entries2 = zones.map((item) => ({
+    item,
+    type: item.type,
+    parts: item.parts,
+    radarSlots: item.radarSlots,
+    sensorId: item.haReview === "owner" ? "__missing__" : item.sensorId ? sourceKey(sensors.find((sensor) => sensor.id === item.sensorId) ?? { id: "__missing__" }) : null
+  }));
+  return assignZoneSlots(entries2, linked.map(sourceKey));
+}
+function pinZones(zones, sensors) {
+  const { bindings, conflicts } = zoneLayout(zones, sensors);
+  for (const [entry, pins] of bindings) {
+    if (!conflicts.has(entry)) entry.item.radarSlots = pins;
+  }
+}
+function moveZoneSlot(zones, sensors, item, source, part, slot) {
+  const { layouts } = zoneLayout(zones, sensors);
+  const layout2 = layouts.find((candidate) => candidate.sensorId === source);
+  if (!layout2 || !Number.isInteger(slot) || slot < 1 || slot > zoneLimits[item.type] || !Number.isInteger(part) || !item.parts[part]) return false;
+  const group = layout2[item.type];
+  const current = group.findIndex((entry) => entry?.zone.item === item && entry.part === part);
+  const other = group[slot - 1];
+  if (other && (current < 0 || other.zone.item.haReview)) return false;
+  pinZones(zones, sensors);
+  const put = (zone, index, value) => {
+    if (!Array.isArray(zone.radarSlots)) zone.radarSlots = [];
+    let binding = zone.radarSlots.find((pin) => pin?.sensorId === source);
+    if (!binding) {
+      binding = { sensorId: source, slots: [] };
+      zone.radarSlots.push(binding);
+    }
+    binding.slots[index] = value;
+  };
+  if (other) put(other.zone.item, other.part, current + 1);
+  put(item, part, slot);
+  return true;
+}
+var sourceKey;
+var init_zone_layout = __esm({
+  "src/js/zone-layout.mjs"() {
+    init_zone_slots();
+    sourceKey = (sensor) => sensor.haSource ?? sensor.id;
   }
 });
 
@@ -7678,6 +7951,10 @@ function remember(previous = JSON.stringify(plan)) {
   future.length = 0;
 }
 function finish() {
+  if (integration) for (const room of plan.rooms) {
+    const { zones, sensors } = roomZones(room);
+    pinZones(zones, sensors);
+  }
   walkSight = null;
   save();
   render();
@@ -7763,6 +8040,7 @@ function updateTools() {
   element("fp-tool-stop").hidden = tool !== "wall";
   showDoorActions();
   canvas.dataset.tool = tool;
+  zoneAlert.toggleAttribute("data-busy", tool !== "edit" || simulation);
   renderRoomHandles();
   root.querySelectorAll("[data-sensor-marker]").forEach((marker) => {
     marker.setAttribute("tabindex", tool === "edit" ? "0" : "-1");
@@ -8302,13 +8580,64 @@ function renderLists() {
     ...plan.walls.map((item, index) => [item, `${copy.wall} ${index + 1}`]),
     ...plan.doors.map((item, index) => [item, `${copy.door} ${index + 1}`]),
     ...(plan.windows ?? []).map((item, index) => [item, `${copy.window} ${index + 1}`]),
-    ...(plan.mirrors ?? []).map((item, index) => [item, `${copy.mirror} ${index + 1}`]),
-    ...(plan.zones ?? []).map((item) => [item, item.name])
+    ...(plan.mirrors ?? []).map((item, index) => [item, `${copy.mirror} ${index + 1}`])
   ];
   element("fp-structure").hidden = !structure.length;
   element("fp-structure-count").textContent = structure.length;
   element("fp-structure-items").innerHTML = structure.map(([item, name]) => `<button type="button" data-select="${item.id}" aria-pressed="${selected === item.id}">${escapeText(name)}</button>`).join("");
+  renderZoneList();
   renderFurnitureList();
+}
+function roomZones(room) {
+  const sensors = plan.sensors.filter((sensor) => roomForDevice(plan.rooms, sensor)?.id === room.id);
+  const zones = (plan.zones ?? []).filter((zone) => zone.roomId === room.id);
+  return { sensors, zones };
+}
+function renderZoneList() {
+  const zones = plan.zones ?? [];
+  const panel = element("fp-zones");
+  if (!panel) return;
+  panel.hidden = !zones.length;
+  element("fp-zone-count").textContent = zones.length;
+  const warning = element("fp-zone-warning");
+  const invalid = zones.filter((zone) => zone.haReview);
+  const total = projectFloors().reduce((count, floor) => count + (floor.plan.zones ?? []).filter((zone) => zone.haReview).length, 0);
+  zoneAlert.hidden = !total;
+  zoneAlert.textContent = zoneText.zones + " · " + zoneText.review + " (" + total + ")";
+  warning.hidden = !invalid.length;
+  warning.textContent = invalid.length ? zoneText.review + " (" + invalid.length + ") · " + zoneText.blocked : "";
+  element("fp-zone-items").innerHTML = zones.map((item) => {
+    const room = plan.rooms.find((room2) => room2.id === item.roomId);
+    return `<button type="button" data-select="${item.id}" aria-pressed="${selected === item.id}" ${item.haReview ? "data-review" : ""}>
+            <span>${escapeText(item.name)}</span><small>${item.haReview ? zoneText.review + " · " : ""}${escapeText(room.name)} · ${zoneText[item.type]}</small>
+        </button>`;
+  }).join("");
+}
+function zoneFields(item, room) {
+  const { zones, sensors } = roomZones(room);
+  if (item.haReview) {
+    const repair = proposeZoneRepair(room, item);
+    const label = repair ? zoneText.snap.replace("{mm}", repair.mm) : item.haReview === "hidden" ? zoneText.restore : "";
+    return `<p class="fp-note fp-zone-review">${zoneText[item.haReview]}</p>
+            ${label ? `<button type="button" class="fp-zone-repair" data-action="repair_zone">${label}</button>` : ""}
+            ${item.haReview === "owner" ? `<label>${copy.zone_sensor}<select id="fp-reassign-zone">
+                <option value="">—</option>${sensors.filter((sensor) => sensor.haDevice).map((sensor) => `<option value="${sensor.id}">${escapeText(sensorName(sensor))}</option>`).join("")}</select></label>` : ""}`;
+  }
+  const { layouts, conflicts } = zoneLayout(zones, sensors);
+  const fields = layouts.filter((layout2) => !item.sensorId ? item.type !== "entry" || layout2 === layouts[0] : sensors.some((s) => s.id === item.sensorId && sourceKey(s) === layout2.sensorId)).map((layout2) => {
+    const sensor = sensors.find((candidate) => sourceKey(candidate) === layout2.sensorId);
+    const group = layout2[item.type];
+    return item.parts.map((_, part) => {
+      const index = group.findIndex((entry) => entry?.zone.item === item && entry.part === part);
+      return `<label class="fp-zone-assignment">${escapeText(sensorName(sensor))} · ${zoneText.slot}${item.parts.length > 1 ? " · " + zoneText.part + " " + (part + 1) : ""}
+                <select data-slot-source="${escapeText(layout2.sensorId)}" data-slot-part="${part}">
+                ${index < 0 ? '<option value="">—</option>' : ""}
+                ${group.map((entry, i) => `<option value="${i + 1}" ${i === index ? "selected" : ""} ${entry && (index < 0 || entry.zone.item.haReview) ? "disabled" : ""}>
+                    ${i + 1}${entry ? " · " + escapeText(entry.zone.item.name) : ""}</option>`).join("")}</select></label>`;
+    }).join("");
+  }).join("");
+  const issue = [...conflicts].some((entry) => entry.item === item) ? zoneText.conflict : item.parts.some((part) => part.length > 20) ? zoneText.oversize : "";
+  return fields + (issue ? `<p class="fp-note fp-zone-review">${issue}</p>` : "");
 }
 function renderFurnitureList() {
   element("fp-furniture-count").textContent = plan.furniture.length;
@@ -8578,14 +8907,15 @@ function renderInspector() {
     const room = currentRoom();
     const sensors = plan.sensors.filter((sensor) => roomForDevice(plan.rooms, sensor)?.id === room?.id);
     settings = `<p class="fp-note">${copy["zone_" + item.type]} · ${copy.zone_parts.replace(":count", item.parts.length)}</p>
-            <label>${copy.name}<input data-field="name" maxlength="48" value="${escapeText(item.name)}" required></label>
+            ${zoneFields(item, room)}
+            ${item.haReview ? "" : `<label>${copy.name}<input data-field="name" maxlength="48" value="${escapeText(item.name)}" required></label>
             <label>${copy.zone_sensor}<select data-field="sensorId">
                 <option value="">${copy.zone_all_sensors}</option>
                 ${sensors.map((sensor) => `<option value="${sensor.id}" ${item.sensorId === sensor.id ? "selected" : ""}>
-                    ${escapeText(devices[sensor.model].name)} · ${plan.sensors.indexOf(sensor) + 1}</option>`).join("")}
-            </select></label>
+                    ${escapeText(sensorName(sensor))} · ${plan.sensors.indexOf(sensor) + 1}</option>`).join("")}
+            </select></label>`}
             ${item.parts.length > 1 ? `<label>${copy.zone_part}<select id="fp-zone-part-index">${item.parts.map((_, i) => `<option value="${i}">${number3.format(i + 1)}</option>`).join("")}</select></label>` : ""}
-            ${item.type === "entry" ? `<label>${copy.zone_direction}<select data-field="direction">
+            ${!item.haReview && item.type === "entry" ? `<label>${copy.zone_direction}<select data-field="direction">
                 ${options(["left", "right"], item.direction ?? "right", (value) => copy["zone_" + value])}</select></label>` : ""}
             <p class="fp-note">${copy.zone_note}</p>`;
   } else if (type === "furniture") {
@@ -8644,9 +8974,9 @@ function renderInspector() {
         ${type === "rooms" ? "" : `<div class="fp-inspector-actions">
             ${type === "doors" && copy.door_close ? `<button type="button" data-action="toggle_door">${item.closed ? copy.door_open : copy.door_close}</button>` : ""}
             ${["doors", "windows", "mirrors"].includes(type) ? `<button type="button" data-action="move_opening">${copy.opening_move}</button>` : ""}
-            ${type === "zones" && item.type !== "entry" && item.parts.length < 12 ? `<button type="button" data-action="zone_part">${copy.zone_add_part}</button>` : ""}
-            ${type === "zones" ? `<button type="button" data-action="edit_zone_part">${copy.zone_edit_part}</button>` : ""}
-            ${type === "zones" && item.parts.length > 1 ? `<button type="button" data-action="remove_zone_part">${copy.zone_remove_part}</button>` : ""}
+            ${type === "zones" && !item.haReview && item.type !== "entry" && item.parts.length < 12 ? `<button type="button" data-action="zone_part">${copy.zone_add_part}</button>` : ""}
+            ${type === "zones" && (!item.haReview || item.haReview === "geometry") ? `<button type="button" data-action="edit_zone_part">${copy.zone_edit_part}</button>` : ""}
+            ${type === "zones" && !item.haReview && item.parts.length > 1 ? `<button type="button" data-action="remove_zone_part">${copy.zone_remove_part}</button>` : ""}
             ${canRotate ? `<button type="button" data-action="rotate">${copy.rotate}</button>` : ""}
             ${type === "furniture" ? `<button type="button" data-action="move_furniture">${copy.furniture_move}</button>
                 <button type="button" data-action="duplicate_furniture">${copy.furniture_duplicate}</button>` : ""}
@@ -10545,7 +10875,16 @@ function saveRoomDraft() {
   if (tool === "edit_outline" && selectedZone.type === "zones") {
     const item2 = selectedZone.item;
     const parts = item2.parts.map((part, i) => i === Number(choice) ? roomDraft : part);
-    const candidate = { ...plan, zones: plan.zones.map((zone) => zone === item2 ? { ...zone, parts } : zone) };
+    const updated = { ...item2, parts };
+    const room = currentRoom();
+    if (item2.haReview === "geometry") {
+      if (!validZonePart(room, item2.type, roomDraft)) {
+        element("fp-hint").textContent = copy.zone_outside;
+        return;
+      }
+      if (parts.every((part) => validZonePart(room, item2.type, part))) delete updated.haReview;
+    }
+    const candidate = { ...plan, zones: plan.zones.map((zone) => zone === item2 ? updated : zone) };
     if (!validPlan(candidate)) {
       element("fp-hint").textContent = copy.zone_outside;
       return;
@@ -11188,6 +11527,7 @@ function removeSelected() {
   {
     const { type, item } = selectedItem();
     if (!item) return;
+    if (type === "zones" && item.haReview && !confirm(item.name + " · " + zoneText.remove)) return;
     remember();
     plan[type] = plan[type].filter((entry) => entry.id !== item.id);
     if (type === "rooms") {
@@ -11298,6 +11638,7 @@ function updateField(input) {
   if (type === "furniture") renderFurnitureList();
   if (type === "rooms") renderRoomMetrics(item);
   if (type === "zones" && key === "name") renderLists();
+  if (type === "zones" && key === "sensorId") renderInspector();
   if (key === "radar") {
     row?.querySelector("small")?.replaceChildren(radarLabel(item));
     updateRangeKey(item);
@@ -11333,7 +11674,7 @@ async function openOrder(opener) {
     orderStep.disabled = false;
   }
 }
-var element, root, canvas, board, drawing, ghost, roomMidpoints, roomHandles, roomHandleFeedback, space, sensorTip, stage, stairPrompt, simGuide, simCast, simTools, simMenus, simReading, sensorEdit, pdfPages, imageParts, sensorEditForm, projectMenu, projectTrigger, floorMenu, floorTrigger, drawingMenu, toolbox, viewMenu, library, sidebar, compactLibrary, libraryIsOpen, libraryButton, roomForm, roomStep, sensorStep, testStep, orderStep, extraSensor, copy, integration, appPlanner, recogniseRooms, recognition, tracing, fileButtons, vacuumChoice, automationPanel, sharePanel, zoomBar, sensorAim, doorActions, roomRemoval, coverageRadarOptions, coverageEstimateLabel, coverageEstimateLegend, motionLegend, liveMode, livePeople, roomNotes, roomNoteSize, spaceNoteSize, openingWidth, openingHeight, openingDefaults, number3, tenth, maxProjectFileSize, reducedMotion, sharedRoom, demo, exampleHome, sharedPlan, storageKey, withEditableFurniture, demoHome, building, plan, showStart, stopDemoPreview, roomFormOpen, placementInstallation, placementDevice, allFloors, floorSeparation, showMeasures, tool, placingOpening, choice, placedWithTool, start2, roomDraft, draftCorner, selected, showCoverage, showHeatmap, heatCache, beamChoices, beamChoice, beamKey, beamPanelKey, detectedBeam, inspectedMarker, sensorTipTimer, editingSensor, view, spaceCamera, spaceBounds, spaceZoom, wallMode, daylight, detailedSpacePeople, spaceFollow, orbitDrag, orbitFrame, ignoreSpaceClick, simulation, reviewedCoverage, walkers, activeWalker, currentWalker, walkFloorId, walkersOnFloor, walkWalls, walkSensors, walkFurniture, walkSight, heldDoors, heldDoorPaint, readingKey, autoWalk, autoWalkFrame, stairWalk, stairFrame, camera2, interaction, touchPositions, pinch, ignoreTouchClick, recentUndo, cursor, underlayMeasure, libraryOpener, libraryPanelWasOpen, quickPlacement, placementPoint, catalogMount, catalogRoomId, catalogAreaOnly, placementAreaId, lastRoomClick, placementOpener, furnitureOpener, history, future, unreadableDraft, sharedPending, currentStairTrip, deviceIcon, homeAssistantAreas, homeAssistantFloors, roomById, linkedAreaIds, homeAssistantAreaName, visiblePlan, furnitureDialog, sensorMarkerAt, field, mirrorReflectionCopy, heightField, options, viewSwitchIcons, viewSwitches, heatToggle, heatLegend, direction, wasd, walkControls, smokeTestAudio, limitPoint, finePoint, isWallMounted, canvasFile, actions, orderButton;
+var element, root, canvas, board, drawing, ghost, roomMidpoints, roomHandles, roomHandleFeedback, space, sensorTip, stage, stairPrompt, simGuide, simCast, simTools, simMenus, simReading, sensorEdit, pdfPages, imageParts, sensorEditForm, projectMenu, projectTrigger, floorMenu, floorTrigger, drawingMenu, toolbox, viewMenu, library, sidebar, compactLibrary, libraryIsOpen, libraryButton, roomForm, roomStep, sensorStep, testStep, orderStep, extraSensor, copy, zoneText, zoneAlert, integration, appPlanner, recogniseRooms, recognition, tracing, fileButtons, vacuumChoice, automationPanel, sharePanel, zoomBar, sensorAim, doorActions, roomRemoval, coverageRadarOptions, coverageEstimateLabel, coverageEstimateLegend, motionLegend, liveMode, livePeople, roomNotes, roomNoteSize, spaceNoteSize, openingWidth, openingHeight, openingDefaults, number3, tenth, maxProjectFileSize, reducedMotion, sharedRoom, demo, exampleHome, sharedPlan, storageKey, withEditableFurniture, demoHome, building, plan, showStart, stopDemoPreview, roomFormOpen, placementInstallation, placementDevice, allFloors, floorSeparation, showMeasures, tool, placingOpening, choice, placedWithTool, start2, roomDraft, draftCorner, selected, showCoverage, showHeatmap, heatCache, beamChoices, beamChoice, beamKey, beamPanelKey, detectedBeam, inspectedMarker, sensorTipTimer, editingSensor, view, spaceCamera, spaceBounds, spaceZoom, wallMode, daylight, detailedSpacePeople, spaceFollow, orbitDrag, orbitFrame, ignoreSpaceClick, simulation, reviewedCoverage, walkers, activeWalker, currentWalker, walkFloorId, walkersOnFloor, walkWalls, walkSensors, walkFurniture, walkSight, heldDoors, heldDoorPaint, readingKey, autoWalk, autoWalkFrame, stairWalk, stairFrame, camera2, interaction, touchPositions, pinch, ignoreTouchClick, recentUndo, cursor, underlayMeasure, libraryOpener, libraryPanelWasOpen, quickPlacement, placementPoint, catalogMount, catalogRoomId, catalogAreaOnly, placementAreaId, lastRoomClick, placementOpener, furnitureOpener, history, future, unreadableDraft, sharedPending, currentStairTrip, deviceIcon, homeAssistantAreas, homeAssistantFloors, roomById, linkedAreaIds, homeAssistantAreaName, visiblePlan, furnitureDialog, sensorMarkerAt, field, mirrorReflectionCopy, heightField, options, viewSwitchIcons, viewSwitches, heatToggle, heatLegend, direction, wasd, walkControls, smokeTestAudio, limitPoint, finePoint, isWallMounted, canvasFile, actions, orderButton;
 var init_floor_planner2 = __esm({
   "src/js/floor-planner.js"() {
     init_floor_planner();
@@ -11359,6 +11700,9 @@ var init_floor_planner2 = __esm({
     init_floor_planner_daylight();
     init_floor_planner_heatmap();
     init_floor_planner_sight();
+    init_zone_copy();
+    init_zone_geometry();
+    init_zone_layout();
     init_floor_planner_zones();
     init_floor_planner_underlay();
     init_floor_planner_trace();
@@ -11409,6 +11753,13 @@ var init_floor_planner2 = __esm({
     orderStep = root.querySelector('[data-action="next_order"]');
     extraSensor = root.querySelector('[data-action="next_extra_sensor"]');
     copy = JSON.parse(element("fp-copy").textContent);
+    zoneText = zoneCopy(root.dataset.locale);
+    zoneAlert = document.createElement("button");
+    zoneAlert.type = "button";
+    zoneAlert.id = "fp-zone-alert";
+    zoneAlert.dataset.action = "review_zones";
+    zoneAlert.hidden = true;
+    stage.append(zoneAlert);
     integration = globalThis.floorPlannerHost;
     appPlanner = integration?.mode === "app";
     recogniseRooms = (integration ? integration.recognise : recognise) || null;
@@ -12773,6 +13124,16 @@ var init_floor_planner2 = __esm({
       next_order() {
         openOrder(orderStep);
       },
+      review_zones() {
+        const floor = projectFloors().find((floor2) => floor2.plan.zones?.some((zone) => zone.haReview));
+        if (!floor) return;
+        if (allFloors || !plan.zones?.some((zone) => zone.haReview)) showFloor(floor.id);
+        closeLibrary(false);
+        showPanel("outline");
+        const button = element("fp-zone-items").querySelector("[data-review]");
+        button?.scrollIntoView({ block: "center" });
+        button?.focus({ preventScroll: true });
+      },
       inspect_selection() {
         const editing = element("fp-selection-jump").getAttribute("aria-controls") === "fp-properties";
         if (editing) showInspectorStart();
@@ -12823,6 +13184,17 @@ var init_floor_planner2 = __esm({
         setTool("zone", item.id);
         board.focus({ preventScroll: true });
       },
+      repair_zone() {
+        const { item } = selectedItem();
+        const repair = proposeZoneRepair(currentRoom(), item);
+        if (!repair && item.haReview !== "hidden") return;
+        const label = repair ? zoneText.snap.replace("{mm}", repair.mm) : zoneText.restore;
+        if (!confirm(item.name + " · " + label + "?")) return;
+        remember();
+        if (repair) item.parts = repair.parts;
+        delete item.haReview;
+        finish();
+      },
       edit_zone_part() {
         const { type, item } = selectedItem();
         if (type !== "zones") return;
@@ -12841,6 +13213,7 @@ var init_floor_planner2 = __esm({
         const index = Number(element("fp-zone-part-index")?.value ?? 0);
         remember();
         item.parts = item.parts.filter((_, i) => i !== index);
+        for (const binding of item.radarSlots ?? []) binding.slots.splice(index, 1);
         finish();
       },
       save_outline: saveRoomDraft,
@@ -13173,6 +13546,29 @@ var init_floor_planner2 = __esm({
       }
     });
     root.addEventListener("change", async ({ target }) => {
+      if (target.dataset.slotSource || target.id === "fp-reassign-zone") {
+        const { item, type } = selectedItem();
+        if (type !== "zones" || !target.value || !confirm(item.name + " → " + target.selectedOptions[0].textContent.trim() + "\n" + zoneText.change)) {
+          renderInspector();
+          return;
+        }
+        const room = currentRoom();
+        const { zones, sensors } = roomZones(room);
+        const previous = JSON.stringify(plan);
+        if (target.id === "fp-reassign-zone") {
+          if (!sensors.some((s) => s.id === target.value && s.haDevice)) return;
+          item.sensorId = target.value;
+          delete item.radarSlots;
+          if (item.parts.every((part) => validZonePart(room, item.type, part))) delete item.haReview;
+          else item.haReview = "geometry";
+        } else if (!moveZoneSlot(zones, sensors, item, target.dataset.slotSource, Number(target.dataset.slotPart), Number(target.value))) {
+          renderInspector();
+          return;
+        }
+        remember(previous);
+        finish();
+        return;
+      }
       if (integration && (target.id === "fp-room-ha-area" || target.id === "fp-room-ha-floor")) {
         const { type, item } = selectedItem();
         if (type !== "rooms") return;
@@ -13872,7 +14268,7 @@ function mirrorProtection(plan2) {
   });
   const crowded = plan2.sensors.filter((sensor) => {
     const room = roomForDevice(plan2.rooms, sensor);
-    const drawn = (plan2.zones ?? []).filter((zone) => zone.type === "exclusion" && zone.roomId === room?.id && (!zone.sensorId || zone.sensorId === sensor.id)).length;
+    const drawn = (plan2.zones ?? []).filter((zone) => !zone.haReview && zone.type === "exclusion" && zone.roomId === room?.id && (!zone.sensorId || zone.sensorId === sensor.id)).reduce((count, zone) => count + zone.parts.length, 0);
     const mirrored = wedges.filter((wedge) => wedge.sensorId === sensor.id).length;
     return mirrored > 0 && drawn + mirrored > exclusionSlots;
   }).map((sensor) => sensor.id);

@@ -42,7 +42,6 @@ import {
   resolveESPHomeDeviceService,
 } from '../utils/device-entity-resolution';
 import {
-  allocateReflectionExclusions,
   createMirrorReflectionPolygons,
   pointInPolygon,
   safelyOutsideRoom,
@@ -97,6 +96,10 @@ import {
   type AlignmentRevocationResult,
 } from '../utils/room-safety';
 
+import { validStoredZone } from '../../../floor-planner/src/js/zone-geometry.mjs';
+import { zoneCopy } from '../utils/zone-copy';
+import { assignZoneSlots, zoneLimits as ZONE_LIMITS, type SlotBinding, type SlotKind as ZoneType } from '../utils/zone-slots';
+
 const PENDING_ALIGNMENT_REVOCATIONS_KEY = 'smarthomeshop.pending-alignment-revocations.v1';
 const PENDING_ALIGNMENT_REVOCATION_ROOM_PREFIX = `${PENDING_ALIGNMENT_REVOCATIONS_KEY}.room.`;
 
@@ -104,7 +107,6 @@ interface Point { x: number; y: number; }
 interface Point3D { x: number; y: number; z: number; }
 interface Camera3D { azimuth: number; elevation: number; distance: number; targetX: number; targetY: number; targetZ: number; }
 type ViewMode = '2d' | '3d';
-type ZoneType = 'detection' | 'exclusion' | 'entry' | 'interference';
 type ZoneProfilePreset = 'default' | 'bed' | 'seating' | 'transit' | 'custom';
 // Voor detection/exclusion/interference: points is het eerste polygon (3+ punten)
 // Voor entry: points heeft exact 2 punten (een lijn) + inDirection geeft aan welke kant "in" is
@@ -116,6 +118,7 @@ interface ZoneProfile {
   minTargets: number;
 }
 interface ZoneData {
+  radarSlots?: SlotBinding[];
   id: number;
   points: Point[];
   parts?: Point[][];
@@ -263,13 +266,12 @@ const FURNITURE_TYPES: FurnitureType[] = [
   { id: 'cabinet', name: 'Cabinet', icon: 'mdi:wardrobe', defaultWidth: 1000, defaultHeight: 600 },
 ];
 
-// Zone type limits
-const ZONE_LIMITS = {
-  detection: 4,
-  exclusion: 2,
-  entry: 2,
-  interference: 2,
-};
+const ZONE_ENDPOINTS = {
+  detection: ['polygon_zone', 'Polygon Zone'],
+  exclusion: ['polygon_exclusion', 'Polygon Exclusion'],
+  interference: ['interference_zone', 'Interference Zone'],
+  entry: ['entry_line', 'Entry Line'],
+} as const;
 
 const ZONE_COLORS: Record<ZoneType, { fill: string; stroke: string }> = {
   detection: { fill: 'rgba(34, 197, 94, 0.2)', stroke: '#22c55e' },     // Groen
@@ -324,6 +326,7 @@ const normalizeZone = (raw: Partial<ZoneData>, index: number): ZoneData => {
     parts: type === 'entry' ? undefined : parts,
     inDirection: raw.inDirection,
     sensorId: raw.sensorId || (raw as Partial<ZoneData> & { sensor_id?: string }).sensor_id,
+    radarSlots: raw.radarSlots,
     profile: type === 'detection' ? { ...baseProfile, ...raw.profile, preset } : undefined,
   };
 };
@@ -336,7 +339,10 @@ export class ZonesPage extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Array }) rooms: Room[] = [];
   @property({ type: Boolean }) hardwareOnly = false;
-  @property({ attribute: false }) hardwareContext?: { roomId?: string; sensorId?: string; readOnly: boolean };
+  @property({ attribute: false }) hardwareContext?: {
+    roomId?: string; sensorId?: string; readOnly: boolean;
+    zoneAudit?: { id: string; zones: string; blocked: boolean }[];
+  };
   @state() private _hardwareLoading = true;
   @state() private _hardwareFeedback: { message: string; status: 'success' | 'warning'; conflict?: boolean } | null = null;
 
@@ -606,6 +612,13 @@ export class ZonesPage extends LitElement {
     }
     .radar-settings :is(select, button):focus-visible { outline: 2px solid var(--primary-color, #4361ee); outline-offset: 2px; }
     .radar-section { display: grid; gap: 9px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rd-line); }
+    .radar-zone-warning { color: var(--error-color, #b3261e); overflow-wrap: anywhere; }
+    .radar-preview { font-size: 13px; overflow-wrap: anywhere; }
+    .radar-preview h4 { margin: 0 0 10px; }
+    .radar-preview dl { margin: 4px 0 12px; }
+    .radar-preview dl div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; padding: 5px 0; border-top: 1px solid var(--divider-color); }
+    .radar-preview dt, .radar-preview .clear { color: var(--rd-dim2); }
+    .radar-preview dd { margin: 0; }
     .radar-section-title, .radar-actions { display: flex; align-items: center; gap: 8px; }
     .radar-actions { flex-wrap: wrap; }
     .radar-section-title ha-icon, .radar-notice ha-icon { --mdc-icon-size: 18px; color: var(--rd-dim2); }
@@ -3834,6 +3847,104 @@ export class ZonesPage extends LitElement {
     return true;
   }
 
+  /** Resolve the complete write set before touching any radar. The dialog
+   * renders these same rows, including clears and generated mirror filters. */
+  private _zoneTransmission() {
+    const t = zoneCopy(this.hass?.language);
+    const sensors = this._sensors.filter(sensor => sensor.deviceId);
+    const ids = sensors.map(sensor => sensor.id);
+    const room = this.rooms.find(record => record.id === this._selectedRoomId);
+    const audit = this.hardwareContext?.zoneAudit?.find(entry => entry.id === this._selectedRoomId);
+    const raw = room?.zones ?? [];
+    const issues = new Set<string>();
+    const fail = (message: string) => issues.add(message);
+    if (this.hardwareOnly && (!room || !audit || audit.zones !== JSON.stringify(raw))) fail(t.stale);
+    if (audit?.blocked || raw.length !== this._zones.length) fail(t.blocked);
+    raw.forEach((zone, i) => {
+      if (!validStoredZone(this._roomPoints, zone)) fail((zone.name || '#' + (i + 1)) + ': ' + t.blocked);
+    });
+    for (const zone of this._zones) {
+      if (zone.sensorId && !ids.includes(zone.sensorId)) fail(zone.name + ': ' + t.owner);
+      if (getZoneParts(zone).some(part => part.length > 20)) fail(zone.name + ': ' + t.oversize);
+    }
+    const { layouts, conflicts } = assignZoneSlots(this._zones, ids);
+    for (const zone of conflicts) fail(zone.name + ': ' + t.conflict);
+    const devices = new Set<string>();
+    const targets = sensors.map((sensor, index) => {
+      const radar = this._findRadarDevice(sensor.deviceId);
+      const deviceId = radar?.id || sensor.deviceId!;
+      const name = this._sensorLabel(sensor, index);
+      if (!radar || devices.has(deviceId) || ids.indexOf(sensor.id) !== index) fail(name + ': ' + t.unsupported);
+      devices.add(deviceId);
+      const entity = (domain: string, suffix: string, label: string) =>
+        this._deviceEntity(deviceId, domain, [suffix], [label]);
+      const prefixes = [radar?.entityPrefix || deviceId, ...(radar?.aliases ?? [])];
+      const layout = layouts[index];
+      const reflections = createMirrorReflectionPolygons(this._roomPoints, this._mirrors, sensor);
+      if (reflections.length > layout.exclusion.filter(slot => !slot).length) fail(name + ': ' + t.conflict);
+      const rotRad = (sensor.rotation - 90) * Math.PI / 180;
+      // Inverse of the live-target transform. Coordinates are already mm.
+      const toSensor = (point: Point) => {
+        const dx = point.x - sensor.x;
+        const dy = point.y - sensor.y;
+        return {
+          x: -dx * Math.sin(rotRad) + dy * Math.cos(rotRad),
+          y: dx * Math.cos(rotRad) + dy * Math.sin(rotRad),
+        };
+      };
+      const rows = (Object.keys(ZONE_ENDPOINTS) as ZoneType[]).flatMap(kind => {
+        const [suffix, original] = ZONE_ENDPOINTS[kind];
+        const group = layout[kind];
+        const endpoints = group.map((_, i) => entity('text', suffix + '_' + (i + 1), original + ' ' + (i + 1)));
+        const native = endpoints.some(Boolean);
+        const service = native || kind === 'interference' ? null : resolveESPHomeDeviceService(
+          this.hass.services, this.hass.entities, deviceId, 'set_' + suffix, prefixes,
+        );
+        const required = group.some(Boolean) || (kind === 'exclusion' && reflections.length > 0);
+        if (!native && !service) {
+          if (required) fail(name + ' · ' + t[kind] + ': ' + t.unsupported);
+          return [];
+        }
+        // A partial group cannot safely clear unused slots. Do not mix
+        // services and native text controls within a numbered group.
+        return group.map((slot, i) => {
+          const number = i + 1;
+          const entityId = endpoints[i];
+          const state = entityId && this.hass.states[entityId];
+          if (native && (!state || state.state === 'unavailable')) {
+            fail(name + ' · ' + t[kind] + ' ' + number + ': ' + t.unsupported);
+          }
+          const reflection = kind === 'exclusion' && !slot ? reflections.shift() : undefined;
+          const zone = slot?.zone;
+          const parts = zone ? getZoneParts(zone) : [];
+          const points = slot ? parts[slot.part] : reflection?.points;
+          const label = zone ? zone.name + (parts.length > 1 ? ' · ' + t.part + ' ' + (slot!.part + 1) : '')
+            : reflection ? t.mirror + ' ' + (this._mirrors.findIndex(m => m.id === reflection.mirrorId) + 1) : t.clear;
+          let value = '';
+          if (points?.length && points.length <= 20) {
+            try {
+              value = serializeRadarPolygon(points.map(toSensor));
+              if (kind === 'entry') value += ';' + (zone?.inDirection || 'left');
+            } catch {
+              fail(name + ' · ' + label + ': ' + t.blocked);
+            }
+          } else if (slot || reflection) fail(name + ' · ' + label + ': ' + t.blocked);
+          if (state && value.length > Math.min(255, Number(state.attributes?.max ?? 255))) fail(name + ' · ' + label + ': ' + t.unsupported);
+          const profile = zone?.profile || PROFILE_DEFAULTS.default;
+          const minTargets = Math.min(profile.minTargets, Math.max(1, radar?.profile.maximumTargets || 3));
+          return {
+            kind, number, label, value, entityId, service,
+            profileEntity: kind === 'detection' && native ? entity('text', 'zone_profile_' + number, 'Zone Profile ' + number) : null,
+            profileValue: [profile.enterDelayMs, profile.leaveDelayMs, profile.minDwellMs, minTargets].join(','),
+          };
+        });
+      });
+      if (!rows.length) fail(name + ': ' + t.unsupported);
+      return { name, rows, entity };
+    });
+    return { targets, issues: [...issues] };
+  }
+
   private async _pushToESPHome() {
     if (this._pushingToESPHome || this.hardwareContext?.readOnly || (this.hardwareOnly && this._dirty)) return;
     const notify = (message: string, status: 'success' | 'warning' = 'warning') => {
@@ -3868,277 +3979,55 @@ export class ZonesPage extends LitElement {
       }));
       return;
     }
-    const manualExclusionPartsFor = (sensor: SensorInstance) => this._zones
-      .filter(zone => zone.type === 'exclusion' && zoneAppliesToSensor(zone, sensor.id))
-      .flatMap(zone => getZoneParts(zone));
-    const reflectionOverflow = linkedSensors.find(sensor =>
-      manualExclusionPartsFor(sensor).length
-        + createMirrorReflectionPolygons(this._roomPoints, this._mirrors, sensor).length > ZONE_LIMITS.exclusion
-    );
-    if (reflectionOverflow) {
-      const reflectionCount = createMirrorReflectionPolygons(this._roomPoints, this._mirrors, reflectionOverflow).length;
-      notify(panelText(
-        this.hass,
-        'Reflection protection needs {total} exclusion slots for {sensor}, but the radar supports 2. Disable protection for a mirror or remove a manual exclusion zone.',
-        {
-          total: manualExclusionPartsFor(reflectionOverflow).length + reflectionCount,
-          sensor: this._sensorLabel(reflectionOverflow, linkedSensors.indexOf(reflectionOverflow)),
-        },
-      ));
+    const transmission = this._zoneTransmission();
+    if (transmission.issues.length) {
+      notify(transmission.issues.join('\n'));
       return;
     }
-    const oversizedPolygon = this._zones
-      .filter(zone => zone.type !== 'entry')
-      .flatMap(zone => getZoneParts(zone).map(points => ({ zone, points })))
-      .find(item => item.points.length > 20);
-    if (oversizedPolygon) {
-      notify(panelText(
-        this.hass,
-        '{name} has {count} vertices. LD2450 and LD2460 polygons support at most 20.',
-        { name: oversizedPolygon.zone.name, count: oversizedPolygon.points.length },
-      ));
-      return;
-    }
+    const selected = this.rooms.find(room => room.id === this._selectedRoomId);
     this._pushingToESPHome = true;
-
-    const detectionZones = this._zones.filter(z => z.type === 'detection');
-    const exclusionZones = this._zones.filter(z => z.type === 'exclusion');
-    const interferenceZones = this._zones.filter(z => z.type === 'interference');
-    const entryLines = this._zones.filter(z => z.type === 'entry');
-    const defaultLineOwner = linkedSensors[0].id;
-    const errors: string[] = [];
-    let nativePushCount = 0;
-    let legacyPushCount = 0;
-
     try {
-      for (const sensor of linkedSensors) {
-        const radar = this._findRadarDevice(sensor.deviceId);
-        const deviceName = radar?.entityPrefix || sensor.deviceId!;
-        const registryDeviceId = radar?.id || sensor.deviceId!;
-        const maximumTargets = Math.max(1, radar?.profile.maximumTargets || 3);
-        // The firmware evaluates targets in sensor-local coordinates, so convert
-        // room coordinates to this sensor's frame (inverse of the live-target
-        // transform used for rendering).
-        const rotRad = (sensor.rotation - 90) * Math.PI / 180;
-        const toSensor = (pt: Point): Point => {
-          const dx = pt.x - sensor.x;
-          const dy = pt.y - sensor.y;
-          return {
-            x: -dx * Math.sin(rotRad) + dy * Math.cos(rotRad),
-            y: dx * Math.cos(rotRad) + dy * Math.sin(rotRad),
-          };
-        };
-        const toPolygonStr = (points: Point[]): string =>
-          serializeRadarPolygon(points.map(toSensor));
-        const toZoneSlots = (zones: ZoneData[], maxSlots: number, label: string): Array<{ zone: ZoneData, polygon: string }> => {
-          const slots = zones.flatMap(zone =>
-            getZoneParts(zone).map(points => ({ zone, polygon: toPolygonStr(points) }))
-          );
-          if (slots.length > maxSlots) {
-            errors.push(panelText(
-              this.hass,
-              '{device}: {label} uses {count} polygon parts, but this firmware supports {maximum}; only the first {maximum} were pushed',
-              {
-                device: deviceName,
-                label: panelText(this.hass, label),
-                count: slots.length,
-                maximum: maxSlots,
-              },
-            ));
+      // The drawer can remain open while another client edits this room.
+      // Re-read before the first write; never send an obsolete preview.
+      const current = await this.hass.callWS<{ rooms: Room[] }>({ type: 'smarthomeshop/rooms' }).catch(() => null);
+      const latest = current?.rooms.find(room => room.id === this._selectedRoomId);
+      if (!selected || !latest || this._dirty || this.hardwareContext?.readOnly
+          || JSON.stringify(latest) !== JSON.stringify(selected)
+          || JSON.stringify(this._zoneTransmission()) !== JSON.stringify(transmission)) {
+        notify(zoneCopy(this.hass.language).stale);
+        return;
+      }
+      for (const target of transmission.targets) {
+        const native = target.rows.some(row => row.entityId);
+        if (native) {
+          const enabled = target.entity('switch', 'polygon_zones_enabled', 'Polygon Zones Enabled');
+          if (enabled) await this._turnOnSwitchIfPresent(enabled);
+        }
+        for (const row of target.rows) {
+          if (row.entityId) {
+            if (!await this._setTextEntityIfPresent(row.entityId, row.value)) throw new Error('Missing radar entity');
+            if (row.profileEntity) await this._setTextEntityIfPresent(row.profileEntity, row.profileValue);
+          } else if (row.service) {
+            await this.hass.callService('esphome', row.service, row.kind === 'entry'
+              ? { line_id: row.number, line_data: row.value }
+              : { zone_id: row.number, polygon: row.value });
           }
-          return slots.slice(0, maxSlots);
-        };
-        const ownedDetectionZones = detectionZones.filter(zone => zoneAppliesToSensor(zone, sensor.id));
-        const ownedExclusionZones = exclusionZones.filter(zone => zoneAppliesToSensor(zone, sensor.id));
-        const ownedInterferenceZones = interferenceZones.filter(zone => zoneAppliesToSensor(zone, sensor.id));
-        const detectionSlots = toZoneSlots(ownedDetectionZones, 4, 'detection zones');
-        const manualExclusions = ownedExclusionZones.flatMap(zone =>
-          getZoneParts(zone).map(points => ({ zone, points }))
-        );
-        const reflectionPolygons = createMirrorReflectionPolygons(this._roomPoints, this._mirrors, sensor);
-        const exclusionAllocation = allocateReflectionExclusions(
-          manualExclusions.map(item => item.points),
-          reflectionPolygons,
-          ZONE_LIMITS.exclusion,
-        );
-        const exclusionSlots = exclusionAllocation.polygons.map((points, index) => ({
-          zone: manualExclusions[index]?.zone,
-          polygon: toPolygonStr(points),
-        }));
-        const toProfileStr = (zone: ZoneData | undefined): string => {
-          const profile = zone?.profile || PROFILE_DEFAULTS.default;
-          return `${profile.enterDelayMs},${profile.leaveDelayMs},${profile.minDwellMs},${Math.min(profile.minTargets, maximumTargets)}`;
-        };
-
-        const deviceEntity = (domain: string, suffix: string, originalName?: string): string | null =>
-          this._deviceEntity(
-            registryDeviceId,
-            domain,
-            [suffix],
-            originalName ? [originalName] : [],
-          );
-        const hasNativeZoneTextApi = [
-          deviceEntity('text', 'polygon_zone_1', 'Polygon Zone 1'),
-          deviceEntity('text', 'polygon_exclusion_1', 'Polygon Exclusion 1'),
-          deviceEntity('text', 'entry_line_1', 'Entry Line 1'),
-        ].some(entityId => Boolean(entityId && this._entityExists(entityId)));
-
-        if (hasNativeZoneTextApi) {
-          const polygonEnabled = deviceEntity('switch', 'polygon_zones_enabled', 'Polygon Zones Enabled');
-          if (polygonEnabled) await this._turnOnSwitchIfPresent(polygonEnabled);
-
-          for (let i = 0; i < 4; i++) {
-            const slot = detectionSlots[i];
-            const entityId = deviceEntity('text', `polygon_zone_${i + 1}`, `Polygon Zone ${i + 1}`);
-            const pushed = entityId ? await this._setTextEntityIfPresent(entityId, slot?.polygon || '') : false;
-            if (!pushed) errors.push(panelText(this.hass, '{name}: firmware entity {entity} is missing.', {
-              name: radar?.name || deviceName, entity: `polygon zone ${i + 1}`,
-            }));
-            const profileEntity = deviceEntity('text', `zone_profile_${i + 1}`, `Zone Profile ${i + 1}`);
-            if (profileEntity) await this._setTextEntityIfPresent(profileEntity, toProfileStr(slot?.zone));
-          }
-
-          for (let i = 0; i < 2; i++) {
-            const slot = exclusionSlots[i];
-            const entityId = deviceEntity('text', `polygon_exclusion_${i + 1}`, `Polygon Exclusion ${i + 1}`);
-            const pushed = entityId ? await this._setTextEntityIfPresent(entityId, slot?.polygon || '') : false;
-            if (!pushed) errors.push(panelText(this.hass, '{name}: firmware entity {entity} is missing.', {
-              name: radar?.name || deviceName, entity: `polygon exclusion ${i + 1}`,
-            }));
-          }
-
-          for (let i = 0; i < 2; i++) {
-            const zone = ownedInterferenceZones[i];
-            const entityId = deviceEntity('text', `interference_zone_${i + 1}`, `Interference Zone ${i + 1}`);
-            const polygon = zone ? toPolygonStr(getZoneParts(zone)[0] || []) : '';
-            const pushed = entityId ? await this._setTextEntityIfPresent(entityId, polygon) : false;
-            if (zone && !pushed) errors.push(panelText(this.hass, '{name}: update the firmware to use interference zones.', { name: deviceName }));
-          }
-
-          const smoothingEnabled = deviceEntity('switch', 'target_smoothing_enabled', 'Target Smoothing Enabled');
-          const crossZoneTracking = deviceEntity('switch', 'cross_zone_tracking', 'Cross Zone Tracking');
-          const smoothing = deviceEntity('number', 'target_smoothing', 'Target Smoothing');
-          const maxJump = deviceEntity('number', 'tracking_max_jump', 'Tracking Max Jump');
-          const holdTime = deviceEntity('number', 'tracking_hold_time', 'Tracking Hold Time');
+        }
+        if (native) {
+          const smoothingEnabled = target.entity('switch', 'target_smoothing_enabled', 'Target Smoothing Enabled');
+          const crossZoneTracking = target.entity('switch', 'cross_zone_tracking', 'Cross Zone Tracking');
+          const smoothing = target.entity('number', 'target_smoothing', 'Target Smoothing');
+          const maxJump = target.entity('number', 'tracking_max_jump', 'Tracking Max Jump');
+          const holdTime = target.entity('number', 'tracking_hold_time', 'Tracking Hold Time');
           if (smoothingEnabled) await this._setSwitchIfPresent(smoothingEnabled, this._tracking.smoothingEnabled);
           if (crossZoneTracking) await this._setSwitchIfPresent(crossZoneTracking, this._tracking.crossZoneTracking);
           if (smoothing) await this._setNumberIfPresent(smoothing, this._tracking.smoothingAlpha);
           if (maxJump) await this._setNumberIfPresent(maxJump, this._tracking.maxJumpMm);
           if (holdTime) await this._setNumberIfPresent(holdTime, this._tracking.trackHoldMs / 1000);
-
-          const ownedLines = entryLines.filter(l => (l.sensorId || defaultLineOwner) === sensor.id);
-          for (let i = 0; i < 2; i++) {
-            const line = ownedLines[i];
-            let lineStr = '';
-            if (line && line.points.length === 2) {
-              const dir = line.inDirection || 'left';
-              const p1 = toSensor(line.points[0]);
-              const p2 = toSensor(line.points[1]);
-              lineStr = `${Math.round(p1.x)}:${Math.round(p1.y)};${Math.round(p2.x)}:${Math.round(p2.y)};${dir}`;
-            }
-            const entityId = deviceEntity('text', `entry_line_${i + 1}`, `Entry Line ${i + 1}`);
-            const pushed = entityId ? await this._setTextEntityIfPresent(entityId, lineStr) : false;
-            if (!pushed) errors.push(panelText(this.hass, '{name}: firmware entity {entity} is missing.', {
-              name: radar?.name || deviceName, entity: `entry line ${i + 1}`,
-            }));
-          }
-
-          nativePushCount += 1;
-          continue;
         }
-
-        const fallbackPrefixes = Array.from(new Set([
-          deviceName,
-          ...(radar?.aliases || []),
-        ].filter(Boolean)));
-        const polygonZoneService = resolveESPHomeDeviceService(
-          this.hass.services,
-          this.hass.entities,
-          registryDeviceId,
-          'set_polygon_zone',
-          fallbackPrefixes,
-        );
-        const polygonExclusionService = resolveESPHomeDeviceService(
-          this.hass.services,
-          this.hass.entities,
-          registryDeviceId,
-          'set_polygon_exclusion',
-          fallbackPrefixes,
-        );
-        const entryLineService = resolveESPHomeDeviceService(
-          this.hass.services,
-          this.hass.entities,
-          registryDeviceId,
-          'set_entry_line',
-          fallbackPrefixes,
-        );
-        errors.push(panelText(this.hass, '{name}: native polygon entities are unavailable; compatible ESPHome services were used.', {
-          name: radar?.name || deviceName,
-        }));
-
-        // Detection zones: every sensor watches the same room zones
-        for (let i = 0; polygonZoneService && i < 4; i++) {
-          const slot = detectionSlots[i];
-          try {
-            await this.hass.callService('esphome', polygonZoneService, {
-              zone_id: i + 1,
-              polygon: slot?.polygon || '',
-            });
-          } catch (e) {
-            errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: deviceName, service: 'set_polygon_zone' }));
-            break;
-          }
-        }
-        if (!polygonZoneService) errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: radar?.name || deviceName, service: 'set_polygon_zone' }));
-
-        // Exclusion zones
-        for (let i = 0; polygonExclusionService && i < 2; i++) {
-          const slot = exclusionSlots[i];
-          try {
-            await this.hass.callService('esphome', polygonExclusionService, {
-              zone_id: i + 1,
-              polygon: slot?.polygon || '',
-            });
-          } catch (e) {
-            errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: deviceName, service: 'set_polygon_exclusion' }));
-            break;
-          }
-        }
-        if (!polygonExclusionService) errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: radar?.name || deviceName, service: 'set_polygon_exclusion' }));
-
-        // Entry lines: each line is counted by exactly ONE sensor so people
-        // walking through a doorway are not counted twice.
-        const ownedLines = entryLines.filter(l => (l.sensorId || defaultLineOwner) === sensor.id);
-        for (let i = 0; entryLineService && i < 2; i++) {
-          const line = ownedLines[i];
-          let lineStr = '';
-          if (line && line.points.length === 2) {
-            const dir = line.inDirection || 'left';
-            const p1 = toSensor(line.points[0]);
-            const p2 = toSensor(line.points[1]);
-            lineStr = `${Math.round(p1.x)}:${Math.round(p1.y)};${Math.round(p2.x)}:${Math.round(p2.y)};${dir}`;
-          }
-          try {
-            await this.hass.callService('esphome', entryLineService, {
-              line_id: i + 1,
-              line_data: lineStr,
-            });
-          } catch (e) {
-            errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: deviceName, service: 'set_entry_line' }));
-            break;
-          }
-        }
-        if (!entryLineService) errors.push(panelText(this.hass, '{name}: service {service} is unavailable.', { name: radar?.name || deviceName, service: 'set_entry_line' }));
-        legacyPushCount += 1;
       }
-
-      if (errors.length > 0) {
-        notify(`${this._radarText('Push finished with warnings', 'Verzonden met meldingen')}:\n${[...new Set(errors)].join('\n')}`);
-      } else {
-        const count = nativePushCount || legacyPushCount || linkedSensors.length;
-        notify(this.hardwareOnly ? this._radarText('Zones sent to the room\'s radars.', 'Zones naar de radars in deze kamer gestuurd.')
-          : panelText(this.hass, 'Zones were sent successfully to {count} radar(s).', { count }), 'success');
-      }
+      notify(this.hardwareOnly ? this._radarText("Zones sent to the room's radars.", 'Zones naar de radars in deze kamer gestuurd.')
+        : panelText(this.hass, 'Zones were sent successfully to {count} radar(s).', { count: transmission.targets.length }), 'success');
     } catch (err) {
       console.error('Failed to push zones:', err);
       notify(panelText(this.hass, 'Failed to send zones. Check the connection and try again.'));
@@ -7243,6 +7132,8 @@ private _draw3DTargets(ctx: CanvasRenderingContext2D): void {
     const feedback = this._hardwareFeedback;
     const count = this._calibration.corners.length;
     const zoneCount = this._zones.length;
+    const transmission = this._zoneTransmission();
+    const labels = zoneCopy(this.hass.language);
     const mirrorFilters = this._mirrors.filter(mirror => mirror.protectionEnabled).length;
     return html`<section class="radar-settings">
       <div class="radar-fields">
@@ -7310,8 +7201,18 @@ private _draw3DTargets(ctx: CanvasRenderingContext2D): void {
           : canPush && !zoneCount
           ? t('This room has no zones. Sending clears the zones on its radars.', 'Deze kamer heeft geen zones. Verzenden wist de zones op de radars in deze kamer.')
           : t('Send this room\'s saved zones to its linked radars.', 'Stuur de opgeslagen zones naar de gekoppelde radars in deze kamer.')}</p>
+        ${transmission.issues.length ? html`<div role="alert" class="radar-zone-warning">
+          ${transmission.issues.map(message => html`<div>${message}</div>`)}
+        </div>` : html`<div class="radar-preview">
+          <h4>${labels.preview}</h4>
+          ${transmission.targets.map(target => html`<strong>${target.name}</strong>
+            <dl>${target.rows.map(row => html`<div>
+              <dt>${labels[row.kind]} ${row.number}</dt>
+              <dd class=${row.value ? '' : 'clear'}>${row.label}</dd>
+            </div>`)}</dl>`)}
+        </div>`}
         <div class="radar-actions"><button type="button" class="radar-action" @click=${this._pushToESPHome}
-          ?disabled=${!canPush || locked || readOnly}>
+          ?disabled=${!canPush || locked || readOnly || transmission.issues.length > 0}>
           <ha-icon icon="mdi:send-outline" aria-hidden="true"></ha-icon>
           ${this._pushingToESPHome ? t('Sending...', 'Versturen...') : t('Send to radars', 'Naar radars sturen')}
         </button></div>

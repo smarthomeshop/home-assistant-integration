@@ -28,6 +28,9 @@ import { wallModes } from './floor-planner-maquette.mjs';
 import { daylights } from './floor-planner-daylight.mjs';
 import { coverageCells, coverageSummary, paintCoverageHeat } from './floor-planner-heatmap.mjs';
 import { doorAt, doorsHeldOpen, planWithOpenDoors, prepareSight } from './floor-planner-sight.mjs';
+import { zoneCopy } from '../../../panel/src/utils/zone-copy.ts';
+import { proposeZoneRepair, validZonePart } from './zone-geometry.mjs';
+import { moveZoneSlot, pinZones, sourceKey, zoneLayout } from './zone-layout.mjs';
 import { removeOrphanedSensorZones, removeZonesOwnedBySensor } from './floor-planner-zones.mjs';
 import {
     calibrateUnderlay, imagePart, loadUnderlay, maxImageData, movedPart, roomTransparency, startingWidth, underlayKind, underlayMessage,
@@ -87,6 +90,13 @@ const testStep = root.querySelector('[data-action="test_person"]');
 const orderStep = root.querySelector('[data-action="next_order"]');
 const extraSensor = root.querySelector('[data-action="next_extra_sensor"]');
 const copy = JSON.parse(element('fp-copy').textContent);
+const zoneText = zoneCopy(root.dataset.locale);
+const zoneAlert = document.createElement('button');
+zoneAlert.type = 'button';
+zoneAlert.id = 'fp-zone-alert';
+zoneAlert.dataset.action = 'review_zones';
+zoneAlert.hidden = true;
+stage.append(zoneAlert);
 const integration = globalThis.floorPlannerHost;
 const appPlanner = integration?.mode === 'app';
 // Finding the rooms on an uploaded floor plan runs in an account service: the
@@ -710,6 +720,10 @@ function remember(previous = JSON.stringify(plan)) {
 }
 
 function finish() {
+    if (integration) for (const room of plan.rooms) {
+        const { zones, sensors } = roomZones(room);
+        pinZones(zones, sensors);
+    }
     // Walls and doors may have changed.
     walkSight = null;
     save();
@@ -811,6 +825,7 @@ function updateTools() {
     element('fp-tool-stop').hidden = tool !== 'wall';
     showDoorActions();
     canvas.dataset.tool = tool;
+    zoneAlert.toggleAttribute('data-busy', tool !== 'edit' || simulation);
     renderRoomHandles();
     root.querySelectorAll('[data-sensor-marker]').forEach(marker => {
         marker.setAttribute('tabindex', tool === 'edit' ? '0' : '-1');
@@ -1576,13 +1591,72 @@ function renderLists() {
         ...plan.doors.map((item, index) => [item, `${copy.door} ${index + 1}`]),
         ...(plan.windows ?? []).map((item, index) => [item, `${copy.window} ${index + 1}`]),
         ...(plan.mirrors ?? []).map((item, index) => [item, `${copy.mirror} ${index + 1}`]),
-        ...(plan.zones ?? []).map(item => [item, item.name]),
+
     ];
     element('fp-structure').hidden = !structure.length;
     element('fp-structure-count').textContent = structure.length;
     element('fp-structure-items').innerHTML = structure.map(([item, name]) =>
         `<button type="button" data-select="${item.id}" aria-pressed="${selected === item.id}">${escapeText(name)}</button>`).join('');
+    renderZoneList();
     renderFurnitureList();
+}
+
+function roomZones(room) {
+    const sensors = plan.sensors.filter(sensor => roomForDevice(plan.rooms, sensor)?.id === room.id);
+    const zones = (plan.zones ?? []).filter(zone => zone.roomId === room.id);
+    return { sensors, zones };
+}
+
+function renderZoneList() {
+    const zones = plan.zones ?? [];
+    const panel = element('fp-zones');
+    if (!panel) return;
+    panel.hidden = !zones.length;
+    element('fp-zone-count').textContent = zones.length;
+    const warning = element('fp-zone-warning');
+    const invalid = zones.filter(zone => zone.haReview);
+    const total = projectFloors().reduce((count, floor) =>
+        count + (floor.plan.zones ?? []).filter(zone => zone.haReview).length, 0);
+    zoneAlert.hidden = !total;
+    zoneAlert.textContent = zoneText.zones + ' · ' + zoneText.review + ' (' + total + ')';
+    warning.hidden = !invalid.length;
+    warning.textContent = invalid.length ? zoneText.review + ' (' + invalid.length + ') · ' + zoneText.blocked : '';
+    element('fp-zone-items').innerHTML = zones.map(item => {
+        const room = plan.rooms.find(room => room.id === item.roomId);
+        return `<button type="button" data-select="${item.id}" aria-pressed="${selected === item.id}" ${item.haReview ? 'data-review' : ''}>
+            <span>${escapeText(item.name)}</span><small>${item.haReview ? zoneText.review + ' · ' : ''}${escapeText(room.name)} · ${zoneText[item.type]}</small>
+        </button>`;
+    }).join('');
+}
+
+function zoneFields(item, room) {
+    const { zones, sensors } = roomZones(room);
+    if (item.haReview) {
+        const repair = proposeZoneRepair(room, item);
+        const label = repair ? zoneText.snap.replace('{mm}', repair.mm) : item.haReview === 'hidden' ? zoneText.restore : '';
+        return `<p class="fp-note fp-zone-review">${zoneText[item.haReview]}</p>
+            ${label ? `<button type="button" class="fp-zone-repair" data-action="repair_zone">${label}</button>` : ''}
+            ${item.haReview === 'owner' ? `<label>${copy.zone_sensor}<select id="fp-reassign-zone">
+                <option value="">—</option>${sensors.filter(sensor => sensor.haDevice).map(sensor =>
+                    `<option value="${sensor.id}">${escapeText(sensorName(sensor))}</option>`).join('')}</select></label>` : ''}`;
+    }
+    const { layouts, conflicts } = zoneLayout(zones, sensors);
+    const fields = layouts.filter(layout => !item.sensorId ? item.type !== 'entry' || layout === layouts[0]
+        : sensors.some(s => s.id === item.sensorId && sourceKey(s) === layout.sensorId)).map(layout => {
+        const sensor = sensors.find(candidate => sourceKey(candidate) === layout.sensorId);
+        const group = layout[item.type];
+        return item.parts.map((_, part) => {
+            const index = group.findIndex(entry => entry?.zone.item === item && entry.part === part);
+            return `<label class="fp-zone-assignment">${escapeText(sensorName(sensor))} · ${zoneText.slot}${item.parts.length > 1 ? ' · ' + zoneText.part + ' ' + (part + 1) : ''}
+                <select data-slot-source="${escapeText(layout.sensorId)}" data-slot-part="${part}">
+                ${index < 0 ? '<option value="">—</option>' : ''}
+                ${group.map((entry, i) => `<option value="${i + 1}" ${i === index ? 'selected' : ''} ${entry && (index < 0 || entry.zone.item.haReview) ? 'disabled' : ''}>
+                    ${i + 1}${entry ? ' · ' + escapeText(entry.zone.item.name) : ''}</option>`).join('')}</select></label>`;
+        }).join('');
+    }).join('');
+    const issue = [...conflicts].some(entry => entry.item === item) ? zoneText.conflict
+        : item.parts.some(part => part.length > 20) ? zoneText.oversize : '';
+    return fields + (issue ? `<p class="fp-note fp-zone-review">${issue}</p>` : '');
 }
 
 function renderFurnitureList() {
@@ -1942,15 +2016,16 @@ function renderInspector() {
         const room = currentRoom();
         const sensors = plan.sensors.filter(sensor => roomForDevice(plan.rooms, sensor)?.id === room?.id);
         settings = `<p class="fp-note">${copy['zone_' + item.type]} · ${copy.zone_parts.replace(':count', item.parts.length)}</p>
-            <label>${copy.name}<input data-field="name" maxlength="48" value="${escapeText(item.name)}" required></label>
+            ${zoneFields(item, room)}
+            ${item.haReview ? '' : `<label>${copy.name}<input data-field="name" maxlength="48" value="${escapeText(item.name)}" required></label>
             <label>${copy.zone_sensor}<select data-field="sensorId">
                 <option value="">${copy.zone_all_sensors}</option>
                 ${sensors.map(sensor => `<option value="${sensor.id}" ${item.sensorId === sensor.id ? 'selected' : ''}>
-                    ${escapeText(devices[sensor.model].name)} · ${plan.sensors.indexOf(sensor) + 1}</option>`).join('')}
-            </select></label>
+                    ${escapeText(sensorName(sensor))} · ${plan.sensors.indexOf(sensor) + 1}</option>`).join('')}
+            </select></label>`}
             ${item.parts.length > 1 ? `<label>${copy.zone_part}<select id="fp-zone-part-index">${item.parts.map((_, i) =>
                 `<option value="${i}">${number.format(i + 1)}</option>`).join('')}</select></label>` : ''}
-            ${item.type === 'entry' ? `<label>${copy.zone_direction}<select data-field="direction">
+            ${!item.haReview && item.type === 'entry' ? `<label>${copy.zone_direction}<select data-field="direction">
                 ${options(['left', 'right'], item.direction ?? 'right', value => copy['zone_' + value])}</select></label>` : ''}
             <p class="fp-note">${copy.zone_note}</p>`;
     } else if (type === 'furniture') {
@@ -2018,9 +2093,9 @@ function renderInspector() {
         ${type === 'rooms' ? '' : `<div class="fp-inspector-actions">
             ${type === 'doors' && copy.door_close ? `<button type="button" data-action="toggle_door">${item.closed ? copy.door_open : copy.door_close}</button>` : ''}
             ${['doors', 'windows', 'mirrors'].includes(type) ? `<button type="button" data-action="move_opening">${copy.opening_move}</button>` : ''}
-            ${type === 'zones' && item.type !== 'entry' && item.parts.length < 12 ? `<button type="button" data-action="zone_part">${copy.zone_add_part}</button>` : ''}
-            ${type === 'zones' ? `<button type="button" data-action="edit_zone_part">${copy.zone_edit_part}</button>` : ''}
-            ${type === 'zones' && item.parts.length > 1 ? `<button type="button" data-action="remove_zone_part">${copy.zone_remove_part}</button>` : ''}
+            ${type === 'zones' && !item.haReview && item.type !== 'entry' && item.parts.length < 12 ? `<button type="button" data-action="zone_part">${copy.zone_add_part}</button>` : ''}
+            ${type === 'zones' && (!item.haReview || item.haReview === 'geometry') ? `<button type="button" data-action="edit_zone_part">${copy.zone_edit_part}</button>` : ''}
+            ${type === 'zones' && !item.haReview && item.parts.length > 1 ? `<button type="button" data-action="remove_zone_part">${copy.zone_remove_part}</button>` : ''}
             ${canRotate ? `<button type="button" data-action="rotate">${copy.rotate}</button>` : ''}
             ${type === 'furniture' ? `<button type="button" data-action="move_furniture">${copy.furniture_move}</button>
                 <button type="button" data-action="duplicate_furniture">${copy.furniture_duplicate}</button>` : ''}
@@ -4143,7 +4218,13 @@ function saveRoomDraft() {
     if (tool === 'edit_outline' && selectedZone.type === 'zones') {
         const item = selectedZone.item;
         const parts = item.parts.map((part, i) => i === Number(choice) ? roomDraft : part);
-        const candidate = { ...plan, zones: plan.zones.map(zone => zone === item ? { ...zone, parts } : zone) };
+        const updated = { ...item, parts };
+        const room = currentRoom();
+        if (item.haReview === 'geometry') {
+            if (!validZonePart(room, item.type, roomDraft)) { element('fp-hint').textContent = copy.zone_outside; return; }
+            if (parts.every(part => validZonePart(room, item.type, part))) delete updated.haReview;
+        }
+        const candidate = { ...plan, zones: plan.zones.map(zone => zone === item ? updated : zone) };
         if (!validPlan(candidate)) { element('fp-hint').textContent = copy.zone_outside; return; }
         remember();
         plan = candidate;
@@ -5308,6 +5389,16 @@ const actions = {
     preview_walk() { actions.test_person(); },
     repeat_test() { actions.test_person(); },
     next_order() { openOrder(orderStep); },
+    review_zones() {
+        const floor = projectFloors().find(floor => floor.plan.zones?.some(zone => zone.haReview));
+        if (!floor) return;
+        if (allFloors || !plan.zones?.some(zone => zone.haReview)) showFloor(floor.id);
+        closeLibrary(false);
+        showPanel('outline');
+        const button = element('fp-zone-items').querySelector('[data-review]');
+        button?.scrollIntoView({ block: 'center' });
+        button?.focus({ preventScroll: true });
+    },
     inspect_selection() {
         const editing = element('fp-selection-jump').getAttribute('aria-controls') === 'fp-properties';
         if (editing) showInspectorStart();
@@ -5358,6 +5449,17 @@ const actions = {
         setTool('zone', item.id);
         board.focus({ preventScroll: true });
     },
+    repair_zone() {
+        const { item } = selectedItem();
+        const repair = proposeZoneRepair(currentRoom(), item);
+        if (!repair && item.haReview !== 'hidden') return;
+        const label = repair ? zoneText.snap.replace('{mm}', repair.mm) : zoneText.restore;
+        if (!confirm(item.name + ' · ' + label + '?')) return;
+        remember();
+        if (repair) item.parts = repair.parts;
+        delete item.haReview;
+        finish();
+    },
     edit_zone_part() {
         const { type, item } = selectedItem();
         if (type !== 'zones') return;
@@ -5376,6 +5478,7 @@ const actions = {
         const index = Number(element('fp-zone-part-index')?.value ?? 0);
         remember();
         item.parts = item.parts.filter((_, i) => i !== index);
+        for (const binding of item.radarSlots ?? []) binding.slots.splice(index, 1);
         finish();
     },
     save_outline: saveRoomDraft,
@@ -5528,6 +5631,7 @@ function removeSelected() {
     {
         const { type, item } = selectedItem();
         if (!item) return;
+        if (type === 'zones' && item.haReview && !confirm(item.name + ' · ' + zoneText.remove)) return;
         remember();
         plan[type] = plan[type].filter(entry => entry.id !== item.id);
         if (type === 'rooms') {
@@ -5814,6 +5918,7 @@ function updateField(input) {
     if (type === 'furniture') renderFurnitureList();
     if (type === 'rooms') renderRoomMetrics(item);
     if (type === 'zones' && key === 'name') renderLists();
+    if (type === 'zones' && key === 'sensorId') renderInspector();
     if (key === 'radar') {
         row?.querySelector('small')?.replaceChildren(radarLabel(item));
         updateRangeKey(item);
@@ -5837,6 +5942,27 @@ function updateField(input) {
 }
 
 root.addEventListener('change', async ({ target }) => {
+    if (target.dataset.slotSource || target.id === 'fp-reassign-zone') {
+        const { item, type } = selectedItem();
+        if (type !== 'zones' || !target.value || !confirm(item.name + ' → ' + target.selectedOptions[0].textContent.trim()
+            + '\n' + zoneText.change)) { renderInspector(); return; }
+        const room = currentRoom();
+        const { zones, sensors } = roomZones(room);
+        const previous = JSON.stringify(plan);
+        if (target.id === 'fp-reassign-zone') {
+            if (!sensors.some(s => s.id === target.value && s.haDevice)) return;
+            item.sensorId = target.value;
+            delete item.radarSlots;
+            if (item.parts.every(part => validZonePart(room, item.type, part))) delete item.haReview;
+            else item.haReview = 'geometry';
+        } else if (!moveZoneSlot(zones, sensors, item, target.dataset.slotSource, Number(target.dataset.slotPart), Number(target.value))) {
+            renderInspector();
+            return;
+        }
+        remember(previous);
+        finish();
+        return;
+    }
     if (integration && (target.id === 'fp-room-ha-area' || target.id === 'fp-room-ha-floor')) {
         const { type, item } = selectedItem();
         if (type !== 'rooms') return;

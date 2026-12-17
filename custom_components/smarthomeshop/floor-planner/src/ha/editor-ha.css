@@ -161,6 +161,42 @@ button, summary { cursor: pointer; }
 #floor-planner .fp-room-note[data-tone="good"] { fill: var(--ha-wall); }
 #floor-planner .fp-room-note[data-tone="warn"] { fill: var(--ha-warn); }
 #floor-planner .fp-room-note[data-tone="urgent"] { fill: var(--ha-danger); }
+#floor-planner .fp-plan-zone.needs-review :is(polygon, polyline) {
+    color: var(--ha-danger);
+    stroke: currentColor;
+    stroke-width: 2.5px;
+    stroke-dasharray: 6 4;
+    fill-opacity: .08;
+}
+#fp-zone-items { display: grid; gap: 4px; }
+#floor-planner #fp-zone-alert {
+    position: absolute;
+    z-index: 3;
+    inset: 12px auto auto 50%;
+    transform: translateX(-50%);
+    color: var(--ha-danger);
+    background: var(--ha-input);
+    border-color: currentColor;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    min-height: 44px;
+    white-space: normal;
+}
+#floor-planner:is([data-ha-live], [data-panel]) #fp-zone-alert, #fp-zone-alert[data-busy] { display: none; }
+#fp-zone-items button {
+    display: grid;
+    gap: 2px;
+    min-height: 44px;
+    padding: 6px 9px;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+#fp-zone-items small { color: var(--fp-muted); font-weight: normal; }
+#floor-planner :is(#fp-zone-warning, .fp-zone-review, #fp-zone-items [data-review] small) { color: var(--ha-danger); }
+#fp-inspector .fp-zone-repair { width: 100%; white-space: normal; min-height: 44px; }
+#fp-inspector .fp-zone-assignment { display: grid; gap: 6px; overflow-wrap: anywhere; }
+#fp-inspector .fp-zone-assignment select { width: 100%; min-width: 0; min-height: 40px; }
 #floor-planner .fp-room-note[data-tone="info"] { fill: var(--ha-info); }
 #floor-planner .fp-wall line:not(.fp-wall-hit) { stroke: var(--ha-room-edge); }
 #floor-planner .fp-door-gap { stroke: var(--ha-room); }

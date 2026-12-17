@@ -6,6 +6,8 @@
 // floor. This module turns the stored rooms into a project for the editor and
 // for the Lovelace card, and keeps enough of the original records on every item
 // (haRoom, haIndex, haRecord, haSource) to write changes back.
+import { storedParts, validZonePart } from '../js/zone-geometry.mjs';
+import { pinZones } from '../js/zone-layout.mjs';
 import { outlineBounds } from '../js/floor-planner-geometry.mjs';
 import { furnitureCatalog } from '../js/floor-planner-furniture.mjs';
 import {
@@ -166,10 +168,8 @@ export function roomViews(rooms, profiles = []) {
             }];
         });
         const zones = (room.zones ?? []).map(zone => {
-            const parts = [zone.points, ...(Array.isArray(zone.parts) ? zone.parts : [])].filter(part =>
-                Array.isArray(part) && part.length >= (zone.type === 'entry' ? 2 : 3) && part.every(finitePoint));
-            const unique = [...new Map(parts.map(part => [JSON.stringify(part.map(({ x, y }) => [x, y])), part])).values()];
-            return { zone, parts: unique.map(part => part.map(toPlan)) };
+            const parts = storedParts(zone);
+            return { zone, parts: parts?.map(part => part.map(toPlan)) ?? [] };
         });
         const calibration = room.calibration;
         const calibrationOutline = calibration?.enabled && Array.isArray(calibration.corners)
@@ -319,22 +319,7 @@ export function projectFromRooms(rooms, profiles, devices = []) {
                     ...(plannerModels[sensor.model].mount === 'wall' && savedHeight >= .15 && savedHeight <= 6
                         ? { mountHeight: savedHeight } : {}) });
             }
-            const roomSources = new Set(plan.sensors.filter(sensor => sensor.haRoom === room.id).map(sensor => sensor.haSource));
-            for (const [index, { zone, parts }] of view.zones.entries()) {
-                if (!zoneTypes.includes(zone.type)) continue;
-                const owner = zone.sensorId || zone.sensor_id || null;
-                // A zone that belongs to a radar this project does not have is left
-                // out rather than widened to every radar in the room.
-                if (!zoneOwnerIsAvailable(owner, roomSources)) continue;
-                const sensor = plan.sensors.find(item => item.haRoom === room.id && item.haSource === owner);
-                const item = {
-                    id: `${id}-zone-${index}`, roomId: id, haRoom: room.id, haIndex: index, haRecord: zone.id,
-                    name: safeName(zone.name, 'Zone'), type: zone.type, sensorId: owner ? sensor.id : null,
-                    parts: parts.map(part => part.map(({ x: px, y: py }) => [px, py])),
-                    ...(zone.type === 'entry' ? { direction: zone.inDirection === 'left' ? 'left' : 'right' } : {}),
-                };
-                if (validProject({ ...plan, zones: [item] })) plan.zones.push(item);
-            }
+            reconcileRoomZones(plan, plan.rooms.at(-1), view, false);
             if (!validProject(plan)) throw new Error('unsafe room');
         } catch {
             for (const [key, length] of Object.entries(lengths)) plan[key].length = length;
@@ -348,12 +333,56 @@ export function projectFromRooms(rooms, profiles, devices = []) {
     return project;
 }
 
+// Reconcile even a valid cached drawing: older versions could have skipped
+// the first records while retaining haIndex 2 and 3 on the visible ones.
+function reconcileRoomZones(plan, room, view, cached) {
+    if (!view.zones.length) return;
+    const sensors = haRoomContents(plan, room).sensors;
+    const roomSources = new Set(sensors.map(sensor => sensor.haSource ?? sensor.id));
+    const present = (plan.zones ?? []).filter(item => item.roomId === room.id);
+    const used = new Set();
+    const ids = new Set((plan.zones ?? []).map(item => item.id));
+    const ordered = view.zones.map(({ zone, parts }, index) => {
+        const match = present.find(item => !used.has(item) && (item.haRecord != null && zone.id != null
+            ? item.haRecord === zone.id : item.haIndex === index));
+        if (match) used.add(match);
+        let id = match?.id ?? view.id + '-zone-' + index;
+        while (!match && ids.has(id)) id += '-x';
+        ids.add(id);
+        const owner = zone.sensorId || zone.sensor_id || null;
+        const sensor = sensors.find(item => (item.haSource ?? item.id) === owner);
+        const type = zoneTypes.includes(zone.type) ? zone.type : 'detection';
+        const drawable = parts.filter(part => part.length >= 2 && part.every(p => Math.abs(p.x) <= 100 && Math.abs(p.y) <= 100))
+            .map(part => part.map(p => [p.x, p.y]));
+        const item = {
+            id, roomId: room.id, haRoom: view.room.id, haIndex: index, haRecord: zone.id,
+            name: safeName(zone.name, 'Zone'), type, sensorId: sensor?.id ?? null,
+            parts: drawable, ...(zone.radarSlots ? { radarSlots: structuredClone(zone.radarSlots) } : {}),
+            ...(type === 'entry' ? { direction: zone.inDirection === 'right' ? 'right' : 'left' } : {}),
+        };
+        if (zone.type !== type || !drawable.length || drawable.length !== parts.length
+            || (type === 'entry' && (parts.length !== 1 || (zone.inDirection && !['left', 'right'].includes(zone.inDirection))))) item.haReview = 'record';
+        else if (!zoneOwnerIsAvailable(owner, roomSources)) item.haReview = 'owner';
+        else if (!drawable.every(part => validZonePart(room, type, part))) item.haReview = 'geometry';
+        else if (cached && (!match || match.haReview || match.type !== type || (match.sensorId ?? null) !== item.sensorId
+            || match.parts.length !== drawable.length || match.parts.some((part, i) => part.length !== drawable[i].length
+                || part.some(([x, y], j) => Math.hypot(x - drawable[i][j][0], y - drawable[i][j][1]) > .00001)))) item.haReview = 'hidden';
+        else if (match) item.parts = match.parts; // keep the editor's full precision
+        return item;
+    });
+    pinZones(ordered, sensors);
+    plan.version = 3;
+    plan.zones = [...(plan.zones ?? []).filter(item => !used.has(item)), ...ordered];
+}
+
 // A valid saved editor project can predate area/floor links. The canonical
 // room records always win so registry changes made elsewhere cannot leave a
 // stale link hidden in the editor document.
 export function withHomeAssistantRegistryLinks(project, rooms) {
     const links = new Map(rooms.map(room => [room.id, room]));
-    const update = plan => ({ ...plan, rooms: plan.rooms.map(room => {
+    const views = new Map(roomViews(rooms).views.map(view => [view.room.id, view]));
+    const update = plan => {
+        const result = { ...plan, rooms: plan.rooms.map(room => {
         const record = links.get(room.haRoom ?? room.id);
         const { haAreaId: _oldArea, haFloorId: _oldFloor, ...plain } = room;
         return record ? {
@@ -361,7 +390,13 @@ export function withHomeAssistantRegistryLinks(project, rooms) {
             ...(record.haAreaId ? { haAreaId: record.haAreaId } : {}),
             ...(record.haFloorId ? { haFloorId: record.haFloorId } : {}),
         } : plain;
-    }) });
+        }) };
+        for (const room of result.rooms) {
+            const view = views.get(room.haRoom ?? room.id);
+            if (view) reconcileRoomZones(result, room, view, true);
+        }
+        return result;
+    };
     return project.floors
         ? { ...project, floors: project.floors.map(floor => ({ ...floor, plan: update(floor.plan) })) }
         : update(project);

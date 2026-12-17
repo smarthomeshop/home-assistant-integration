@@ -47,8 +47,8 @@ export function mirrorProtection(plan) {
     });
     const crowded = plan.sensors.filter(sensor => {
         const room = roomForDevice(plan.rooms, sensor);
-        const drawn = (plan.zones ?? []).filter(zone => zone.type === 'exclusion' && zone.roomId === room?.id
-            && (!zone.sensorId || zone.sensorId === sensor.id)).length;
+        const drawn = (plan.zones ?? []).filter(zone => !zone.haReview && zone.type === 'exclusion' && zone.roomId === room?.id
+            && (!zone.sensorId || zone.sensorId === sensor.id)).reduce((count, zone) => count + zone.parts.length, 0);
         const mirrored = wedges.filter(wedge => wedge.sensorId === sensor.id).length;
         return mirrored > 0 && drawn + mirrored > exclusionSlots;
     }).map(sensor => sensor.id);

@@ -17,7 +17,7 @@ void import(floorPlannerModule.href);
 // @ts-ignore - VERSION is replaced by rollup at build time
 const VERSION = '__VERSION__';
 
-type RadarContext = { roomId?: string; sensorId?: string; readOnly: boolean };
+type RadarContext = { roomId?: string; sensorId?: string; readOnly: boolean; zoneAudit?: { id: string; zones: string; blocked: boolean }[] };
 type FloorEditor = HTMLElement & {
   isDirty?: boolean;
   focusRadarButton(): void;
