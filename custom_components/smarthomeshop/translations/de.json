@@ -79,7 +79,7 @@
           "price_gas": "Was Sie pro m³ von Gas bezahlen.",
           "price_water": "Was Sie pro m³ (1000 Liter) Wasser bezahlen. Wird für den Wasserkostensensor verwendet.",
           "main_fuse_amps": "Die Größe Ihrer Hauptsicherung pro Phase (siehe Ihren Zählerschrank, z. B. 25A oder 35A). Wird für den Phasenlastsensor verwendet, und Batterie, Auto und Geräte bleiben darunter.",
-          "main_connection_phases": "Wähle die physische Phasenanzahl im Zählerschrank. Automatisch verwendet die aktivierten Phasen, die der P1-Zähler tatsächlich meldet, und blockiert das Laden, sobald eine zuvor gemeldete Phase ausfällt."
+          "main_connection_phases": "Wählen Sie die physische Phasenanzahl im Zählerschrank. Automatisch verwendet die aktivierten Phasen, die der P1-Zähler tatsächlich meldet, und blockiert das Laden, sobald eine zuvor gemeldete Phase ausfällt."
         }
       }
     }

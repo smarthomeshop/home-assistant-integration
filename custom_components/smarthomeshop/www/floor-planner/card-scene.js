@@ -2977,7 +2977,7 @@ function pinZones(zones, sensors) {
 }
 
 // src/ha/ha-rooms.js
-import { zoneOwnerIsAvailable } from "./safety.js?v=08fb810078d1";
+import { zoneOwnerIsAvailable } from "./safety.js?v=cdebd65a21d6";
 
 // ../panel/src/utils/whole-home.ts
 var DEFAULT_ROOM_SIZE = 4e3;

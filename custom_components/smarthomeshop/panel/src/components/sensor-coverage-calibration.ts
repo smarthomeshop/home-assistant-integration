@@ -37,12 +37,12 @@ const CALIBRATION_COPY = {
     cancel: 'Annuleren', save: 'Detectiegebied opslaan', mark: '{point} meten',
   },
   de: {
-    title: 'Sensorbereich kalibrieren', intro: 'Gehe zu jedem Messpunkt und bleibe fünf Sekunden still stehen.', back: 'Zurück zu den Radareinstellungen', close: 'Schließen',
-    measure_title: 'Du misst den Sensor, nicht den Raum', measure_text: 'Wähle vier Positionen, an denen {radar} dich noch zuverlässig erkennt. Die Punkte dürfen vor den Wänden liegen.',
+    title: 'Sensorbereich kalibrieren', intro: 'Gehen Sie zu jedem Messpunkt und bleiben Sie fünf Sekunden still stehen.', back: 'Zurück zu den Radareinstellungen', close: 'Schließen',
+    measure_title: 'Sie messen den Sensor, nicht den Raum', measure_text: 'Wählen Sie vier Positionen, an denen {radar} Sie noch zuverlässig erkennt. Die Punkte dürfen vor den Wänden liegen.',
     preview: 'Live-Vorschau des Sensorbereichs', live: 'Live-Ziel', saved: 'Gespeicherter Punkt', progress: 'Kalibrierungspunkte', point: 'Messpunkt {current} von 4',
-    none: 'Kein Ziel erkannt. Stelle dich in den Sichtbereich des Sensors.', multiple: 'Mehrere Ziele erkannt. Während der Messung darf nur eine Person sichtbar sein.', one: 'Ein Ziel von {sensor} erkannt.',
+    none: 'Kein Ziel erkannt. Stellen Sie sich in den Sichtbereich des Sensors.', multiple: 'Mehrere Ziele erkannt. Während der Messung darf nur eine Person sichtbar sein.', one: 'Ein Ziel von {sensor} erkannt.',
     paused: 'Messung pausiert', still: 'Still stehen', one_required: 'Genau ein sichtbares Ziel ist erforderlich. Der Timer läuft automatisch weiter.', measuring: '{point} wird gemessen...', cancel_measurement: 'Messung abbrechen',
-    ready: 'Alle vier Punkte sind bereit. Wähle oben einen Punkt für eine neue Messung oder speichere den Bereich.', invalid: 'Die Messpunkte überlappen oder bilden keinen nutzbaren Bereich. Wähle einen Punkt und miss erneut.',
+    ready: 'Alle vier Punkte sind bereit. Wählen Sie oben einen Punkt für eine neue Messung oder speichern Sie den Bereich.', invalid: 'Die Messpunkte überlappen oder bilden keinen nutzbaren Bereich. Wählen Sie einen Punkt und messen Sie erneut.',
     cancel: 'Abbrechen', save: 'Erkennungsbereich speichern', mark: '{point} messen',
   },
   fr: {

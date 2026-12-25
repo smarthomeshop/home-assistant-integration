@@ -2,7 +2,7 @@
 
 // src/ha/host.js
 import { StatefulWholeHomeFusion, applyAuthoritativeRuntimeTracking, runtimeSnapshotIsAuthoritative } from "./fusion.js?v=e2198d0ff601";
-import { FloorPlanValidationError as FloorPlanValidationError2, floorPlanValidationMessage } from "./safety.js?v=08fb810078d1";
+import { FloorPlanValidationError as FloorPlanValidationError2, floorPlanValidationMessage } from "./safety.js?v=cdebd65a21d6";
 
 // src/js/floor-planner-geometry.mjs
 var epsilon = 1e-7;
@@ -466,7 +466,7 @@ function roomContents(plan, room) {
 }
 
 // src/ha/ha-rooms.js
-import { zoneOwnerIsAvailable } from "./safety.js?v=08fb810078d1";
+import { zoneOwnerIsAvailable } from "./safety.js?v=cdebd65a21d6";
 
 // ../panel/src/utils/radar-coordinates.ts
 var normalizeRadarCoordinate = (rawState, coordinateScaleToMm) => {
@@ -1172,7 +1172,7 @@ function withoutHiddenRooms(project) {
 }
 
 // src/ha/ha-save.js
-import { FloorPlanValidationError, zoneOwnerIsAvailable as zoneOwnerIsAvailable2 } from "./safety.js?v=08fb810078d1";
+import { FloorPlanValidationError, zoneOwnerIsAvailable as zoneOwnerIsAvailable2 } from "./safety.js?v=cdebd65a21d6";
 
 // src/js/wall-radar-profiles.mjs
 var derate = 0.8;
@@ -1391,7 +1391,7 @@ function roomChange({ id, room, level, items }, previous, stored) {
 }
 
 // src/ha/ha-live.js
-import { hasUnknownVisiblePeopleCount } from "./safety.js?v=08fb810078d1";
+import { hasUnknownVisiblePeopleCount } from "./safety.js?v=cdebd65a21d6";
 var invalidStates = /* @__PURE__ */ new Set(["", "unknown", "unavailable", "none", "null", "nan"]);
 var finite3 = (value, fallback = 0) => {
   const number = Number(value);
@@ -1830,8 +1830,8 @@ var pageCopy = {
     occupiedWithoutPosition: "Belegt ohne genaue Position",
     countUnknown: "Genaue Personenzahl unbekannt",
     sensorStatusUnknown: "Sensorstatus unbekannt",
-    changedElsewhere: "Der Grundriss wurde an anderer Stelle geändert. Lade ihn vor dem erneuten Speichern neu.",
-    checkBeforeSaving: "Prüfe Räume, Sensoren und Zonen vor dem Speichern.",
+    changedElsewhere: "Der Grundriss wurde an anderer Stelle geändert. Laden Sie ihn vor dem erneuten Speichern neu.",
+    checkBeforeSaving: "Prüfen Sie Räume, Sensoren und Zonen vor dem Speichern.",
     skippedRooms: "{count} ungültige Räume wurden sicher übersprungen. Die Originaldaten wurden nicht geändert.",
     airNotes: "Lüftungsempfehlung pro Raum"
   },
@@ -2009,25 +2009,25 @@ var pickerCopy = {
   },
   de: {
     title: "Home-Assistant-Sensor hinzufügen",
-    prompt: "Wähle dein Gerät und platziere es auf der Karte.",
+    prompt: "Wählen Sie Ihr Gerät und platzieren Sie es auf der Karte.",
     search: "Nach Gerätenamen suchen",
     free: "Zum Platzieren verfügbar",
     placed: "Bereits im Grundriss",
     allPlaced: "Alle Sensoren befinden sich im Grundriss.",
-    empty: "Keine kompatiblen Sensoren gefunden. Füge über ESPHome einen Sensor zu Home Assistant hinzu.",
+    empty: "Keine kompatiblen Sensoren gefunden. Fügen Sie über ESPHome einen Sensor zu Home Assistant hinzu.",
     noResults: "Keine Geräte für diese Suche gefunden.",
     offline: "Offline",
     unknown: "Radar unbekannt",
     missing: "Verknüpftes Gerät nicht gefunden",
     unlinked: "Kein Gerät verknüpft",
     choose: "Gerät auswählen",
-    invalid: "Wähle einen verfügbaren Home-Assistant-Sensor.",
-    error: "Geräte konnten nicht geladen werden. Öffne dieses Menü erneut, um es noch einmal zu versuchen.",
-    inside: "Wähle eine Position innerhalb eines Raums.",
-    importNote: "Der Grundriss wurde geladen. Platziere deine eigenen Geräte über Sensor.",
+    invalid: "Wählen Sie einen verfügbaren Home-Assistant-Sensor.",
+    error: "Geräte konnten nicht geladen werden. Öffnen Sie dieses Menü erneut, um es noch einmal zu versuchen.",
+    inside: "Wählen Sie eine Position innerhalb eines Raums.",
+    importNote: "Der Grundriss wurde geladen. Platzieren Sie Ihre eigenen Geräte über Sensor.",
     savedPositions: "Gespeicherte Sensorpositionen",
     homeAssistantLink: "Home-Assistant-Verknüpfung",
-    homeAssistantLinkNote: "Verknüpfe diesen gezeichneten Raum mit der tatsächlichen Etage und dem Bereich in Home Assistant. Die Zeichnung wird dabei nicht verschoben.",
+    homeAssistantLinkNote: "Verknüpfen Sie diesen gezeichneten Raum mit der tatsächlichen Etage und dem Bereich in Home Assistant. Die Zeichnung wird dabei nicht verschoben.",
     homeAssistantFloor: "Home-Assistant-Etage",
     homeAssistantArea: "Home-Assistant-Bereich",
     notLinked: "Nicht verknüpft",
@@ -2037,18 +2037,18 @@ var pickerCopy = {
     showAll: "Alle Sensoren anzeigen",
     showAreaOnly: "Nur dieser Bereich",
     noAreaDevices: "In diesem Home-Assistant-Bereich wurden keine kompatiblen Sensoren gefunden.",
-    wrongArea: "Dieser Sensor gehört zu einem anderen Home-Assistant-Bereich. Wähle einen Sensor aus {area} oder zeige alle Sensoren an.",
+    wrongArea: "Dieser Sensor gehört zu einem anderen Home-Assistant-Bereich. Wählen Sie einen Sensor aus {area} oder zeigen Sie alle Sensoren an.",
     vacuumAction: "Karte des Saugroboters verwenden",
     vacuumTitle: "Karte auswählen",
-    vacuumIntro: "Diese Bilder in Home Assistant zeigen die Karte eines Saugroboters. Wähle die Karte dieses Stockwerks.",
+    vacuumIntro: "Diese Bilder in Home Assistant zeigen die Karte eines Saugroboters. Wählen Sie die Karte dieses Stockwerks.",
     vacuumLoading: "Die Karte wird aus Home Assistant geladen...",
-    vacuumRooms: "Räume aus der Karte deines Saugroboters: {count}. Prüfe sie und füge deine Sensoren hinzu.",
+    vacuumRooms: "Räume aus der Karte Ihres Saugroboters: {count}. Prüfen Sie sie und fügen Sie Ihre Sensoren hinzu.",
     vacuumNone: "In Home Assistant wurde keine Karte eines Saugroboters gefunden. Ein Roboter mit Karte zeigt sie als Bild oder Kamera.",
-    vacuumError: "Die Karte konnte nicht geladen werden. Prüfe, ob der Roboter online ist, und versuche es erneut.",
+    vacuumError: "Die Karte konnte nicht geladen werden. Prüfen Sie, ob der Roboter online ist, und versuchen Sie es erneut.",
     automationTitle: "Licht folgt der Anwesenheit",
-    automationNote: "Lass Home Assistant das Licht in diesem Raum schalten, wenn jemand da ist.",
+    automationNote: "Lassen Sie Home Assistant das Licht in diesem Raum schalten, wenn jemand da ist.",
     automationAction: "Automatisierung einrichten",
-    automationIntro: "Das Licht von {area} geht an, wenn jemand in {room} ist, und aus, wenn der Raum eine Weile leer war. Es ist eine normale Home-Assistant-Automatisierung, die du später ändern kannst.",
+    automationIntro: "Das Licht von {area} geht an, wenn jemand in {room} ist, und aus, wenn der Raum eine Weile leer war. Es ist eine normale Home-Assistant-Automatisierung, die Sie später ändern können.",
     automationLights: "Lichter in {area}: {lights}",
     automationMinutes: "Licht aus nach so vielen Minuten ohne Person",
     automationDark: "Nur einschalten, wenn es draußen dunkel ist",
@@ -2058,10 +2058,10 @@ var pickerCopy = {
     automationSaved: "Die Automatisierung ist fertig und eingeschaltet.",
     automationRemoved: "Die Automatisierung wurde entfernt.",
     automationOpen: "In Home Assistant öffnen",
-    automationNeedsSave: "Speichere zuerst den Grundriss. Danach hat Home Assistant eine Anwesenheitsentität für diesen Raum.",
-    automationNeedsArea: "Verknüpfe diesen Raum zuerst mit einem Home-Assistant-Bereich. Die Automatisierung schaltet die Lichter dieses Bereichs.",
-    automationNoLights: "In {area} wurden keine Lichter gefunden. Weise deinen Lichtern diesen Bereich in Home Assistant zu und versuche es erneut.",
-    automationError: "Home Assistant konnte die Automatisierung nicht speichern. Versuche es gleich noch einmal.",
+    automationNeedsSave: "Speichern Sie zuerst den Grundriss. Danach hat Home Assistant eine Anwesenheitsentität für diesen Raum.",
+    automationNeedsArea: "Verknüpfen Sie diesen Raum zuerst mit einem Home-Assistant-Bereich. Die Automatisierung schaltet die Lichter dieses Bereichs.",
+    automationNoLights: "In {area} wurden keine Lichter gefunden. Weisen Sie Ihren Lichtern diesen Bereich in Home Assistant zu und versuchen Sie es erneut.",
+    automationError: "Home Assistant konnte die Automatisierung nicht speichern. Versuchen Sie es gleich noch einmal.",
     automationName: "{room}: Licht folgt der Anwesenheit",
     automationDescription: "Erstellt im SmartHomeShop-Grundriss. Schaltet die Lichter von {area} nach der Anwesenheit in {room}."
   },

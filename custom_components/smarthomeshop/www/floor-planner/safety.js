@@ -46,12 +46,12 @@ var floorPlanValidationCopy = {
     zone_owner_outside_room: "Een brongebonden zone in {room} moet bij de gekoppelde sensor blijven."
   },
   de: {
-    invalid_project: "Prüfe den Grundriss und die Zonen vor dem Speichern.",
+    invalid_project: "Prüfen Sie den Grundriss und die Zonen vor dem Speichern.",
     duplicate_room: "Ein Raum kommt mehr als einmal vor.",
-    sensor_outside_room: "Platziere vor dem Speichern jeden Sensor in einem Raum.",
-    duplicate_device: "Verknüpfe jedes Home-Assistant-Gerät nur mit einem Sensor.",
+    sensor_outside_room: "Platzieren Sie vor dem Speichern jeden Sensor in einem Raum.",
+    duplicate_device: "Verknüpfen Sie jedes Home-Assistant-Gerät nur mit einem Sensor.",
     wall_opening: "Diese Wand hat eine vorhandene Öffnung, die zuerst angepasst werden muss.",
-    opening_off_wall: "Setze vor dem Speichern jede Tür, jedes Fenster und jeden Spiegel in {room} an eine Wand.",
+    opening_off_wall: "Setzen Sie vor dem Speichern jede Tür, jedes Fenster und jeden Spiegel in {room} an eine Wand.",
     calibration_device: "Das verknüpfte Gerät in {room} gehört zur gespeicherten Kalibrierung.",
     calibration_sensor: "Der Kalibrierungssensor in {room} wird für die gespeicherte Kalibrierung benötigt.",
     zone_owner_outside_room: "Eine quellgebundene Zone in {room} muss bei ihrem verknüpften Sensor bleiben."
