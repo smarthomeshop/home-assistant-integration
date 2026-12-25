@@ -1366,7 +1366,8 @@ should use. From there you can:
 
 - **Sync Home Assistant Energy** with your meters, so the Energy dashboard is
   set up for you.
-- **Plan your home battery** around prices, solar and your normal house load.
+- **Plan your home battery** around prices, solar and your normal house load,
+  on a dynamic and on a fixed contract.
 - **Charge your car with Smart EV**: up to eight vehicles, ready by a time you
   set or the next calendar event, using cheap hours and solar.
 - **Run appliances with Smart Loads**: up to sixteen washing machines,
@@ -1374,31 +1375,269 @@ should use. From there you can:
   It learns how long each one runs.
 - **Use ready-made automations** and price-based schedules for any device.
 
-### Built to be safe
+### Your home battery
 
-- Everything starts in **Advice only** and never touches your hardware. Try
-  **Shadow mode** next to see what would happen, and only then switch to
-  **Automatic**.
-- The live P1 and main fuse guard is always on. Every command is checked
-  against a fresh grid reading right before it is sent. Missing or stale data
-  stops a command instead of guessing.
-- The battery, Smart EV and Smart Loads share one control lock and one power
-  budget, so they never fight over a device or promise the same headroom
-  twice.
-- Smart EV and Smart Loads only stop what they started themselves. A charger
-  or appliance you start by hand is never taken over.
-- A decision journal explains every advice, limit and command. All learning
-  data stays in Home Assistant.
+The battery page answers three questions: what does your battery do now, why,
+and what comes next. You see the plan per hour with the electricity price, what
+it saves you and how full the battery will be. It works on a dynamic and on a
+fixed contract.
 
-Set the right number of phases for your main connection and your car before
-using automatic mode: a wrong phase count makes the fuse calculation unsafe.
+**Set it up in three steps**
 
-The current battery advice can also be applied from an automation:
+1. Go to **Energy > Settings > Sources** and choose the level sensor and the
+   power sensor of your battery, and your solar sensor. The power sensor matters:
+   without it the plan cannot learn what your house uses, and your main fuse is
+   watched less well. The page shows what your battery does now according to that
+   sensor. Is it the other way around in real life? Then turn on **Read the sensor
+   the other way around** there.
+2. Go to **Energy > Settings > Battery**, press **Set up** and fill in how much
+   fits in your battery and how fast it charges and supplies. You also see the
+   size of your main fuse there. That is 25 A until you change it, so compare it
+   with your meter cupboard. You change it in Home Assistant under **Settings >
+   Devices & services > SmartHomeShop.io**: press the gear at your P1 meter. The
+   field is called **Main fuse per phase**.
+3. Start with **Advice only**. Happy with the advice? Do a **Practice run** and
+   look in the logbook which commands would be sent. It has a new line for every
+   change, not for every check. Then choose **Automatic** and tell how your
+   battery is controlled.
+
+**The sun of the coming hours**
+
+Are your solar panels in your SmartHomeShop.io account? Then the plan uses that
+forecast by itself, and you can leave **Solar forecast** on the Sources tab empty.
+A sensor you choose there needs a value for every hour. A sensor with one number
+for the whole day cannot be used, and the page tells you so. Some services have one
+sensor for today and another one for tomorrow. Then the plan knows only that one
+day, and takes the other days from your account if your solar panels are in it.
+Without a forecast the plan does not count on sun that is still coming.
+
+**What the battery can do**
+
+Every hour the plan picks the cheapest of five things:
+
+| On the page | In the sensor | What it means |
+| --- | --- | --- |
+| Follow your house | `self_use` | Stores solar energy you have left and supplies your house, so you use as little from the grid as possible |
+| Only store solar energy | `store_solar` | Stores solar energy you have left. Your house uses the grid, so the battery stays full for more expensive hours |
+| Rest | `hold` | Does nothing and keeps its energy |
+| Charge from the grid | `charge` | Fills the battery with cheap electricity |
+| Sell stored energy | `discharge` | Supplies at a fixed power. What your house does not use goes to the grid. Is your battery not able to follow your house? Then this is called **Supply at a fixed power** |
+
+**How your battery is controlled**
+
+Look at your battery under **Settings > Devices** in Home Assistant and choose
+what you find there:
+
+| Choose | When your battery has | Follows your house | Power can be turned down |
+| --- | --- | --- | --- |
+| A list of modes | A list such as Self-use, Charge and Standby | Yes, by itself | No |
+| A power you can set | A number in W or kW: plus charges, minus supplies | Yes, with your P1 meter | Yes |
+| A charge switch | A switch for charging from the grid | Only when that is set in its own app | No |
+
+Not sure? Take the list of modes if your battery has one. In its self-use mode the
+battery goes on by itself, also when Home Assistant is off.
+
+**A list of modes**
+
+- Choose the mode for charging and the mode that follows your house, often called
+  self-use. Known names are filled in for you.
+- Also choose a mode for resting if there is one. It saves energy for later,
+  protects the part you always want to keep, and keeps the battery from emptying
+  into your car. Without it, only the lower limit in the battery itself protects
+  that part. The same goes without a level sensor.
+- No mode that follows your house? Then the mode for supplying is the only way
+  to use the battery, so selling cannot be turned off.
+
+**A power you can set**
+
+- Turn on **Follow your house**. The power is then adjusted every few seconds
+  with your P1 meter.
+- First check that your battery is made for frequent changes. Some store every
+  new value in memory that wears out. In our simulations a quiet house takes about
+  fifteen commands an hour, and a restless one up to about 200. When an induction
+  hob or passing clouds keep changing the reading, the battery leaves the peaks to
+  the grid, because it is always a moment late.
+- If Home Assistant fails suddenly, the battery keeps its last power until it is
+  told otherwise. So take a battery that has a time limit on its power setting,
+  or prefer the list of modes.
+- After every start of Home Assistant there is a check whether plus charges and
+  minus supplies. The battery then rests for about a minute, a few times. Until
+  that is sure it follows or sells with 1000 W at most. In our simulations this
+  took a quarter of an hour in a quiet house and about 25 minutes on a normal
+  evening. Another P1 sensor starts a new check.
+- Does the battery do the opposite of what is asked? Then it stays at 0 W and the
+  page tells you. **Control the battery the other way around** solves it for a
+  battery that charges with minus and supplies with plus. Did you change it in the
+  app of your battery? Then press **Check again**. With **Follow your house** on it
+  is also checked again by itself after an hour, two hours and so on.
+- Do you leave **Follow your house** off? Then this is only found with a power
+  sensor of your battery that reports at least every 30 seconds, and with a
+  battery that reacts within a minute. Otherwise nothing checks it. So watch your
+  P1 meter the first time the battery charges: your use from the grid has to go up.
+- The check can only go wrong when something else in your house changes at the
+  same moments. With a battery power sensor that is found by itself, and checked
+  again. Without that sensor it is only found after a restart of Home Assistant.
+- Choose a solar sensor that updates at least every 20 seconds and only measures
+  the panels, not the output of an inverter that the battery is connected to as
+  well. Then a cloud does not get in the way of the check.
+- When the P1 reading is more than 45 seconds old, the battery goes to 0 W. A
+  P1MeterKit or WaterP1MeterKit is read at its source. A sensor of another brand
+  has to report at least every 30 seconds, also when its value stays the same.
+  Every 10 seconds is better.
+- A number in percent or ampere cannot follow your house. The battery then
+  charges or supplies at full power, or rests. With selling turned off it hardly
+  does anything.
+
+**When your battery and its power sensor contradict each other**
+
+One says charging and the other says supplying. Then your P1 meter finds out by
+itself which one is right, because everything your battery charges comes from the
+grid. It has to see the same thing twice, so a kettle does not fool it. A battery
+with a power number rests for about a minute a few times for this. With a list of
+modes or a switch it waits until the plan changes something. A sensor that is only
+late gets a minute and a half after a command before the page says anything.
+
+- Is the sensor wrong? Then the page shows the button **Read the sensor the other
+  way around**.
+- Is it the battery with a power number? Then it stays at 0 W, as told above.
+- Is it a battery with a list of modes or a switch? Then charging from the grid
+  and selling stop. The page asks you to choose the right ones and press **Save**.
+- Does the page keep saying that nobody knows who is right? Then look in the app of
+  your battery whether it does what the plan wants. The page tells what to do next.
+
+**A charge switch**
+
+- The switch only turns charging from the grid on and off. Choose self-use in the
+  app of your battery for the rest of the time.
+- It stops a little below the level you set, and starts again when there is room
+  for at least ten minutes of charging.
+
+**When the battery waits**
+
+Your main fuse always comes first:
+
+- Charging from the grid only starts when your main fuse has room for it. With a
+  list of modes or a charge switch that is the full power, because it cannot be
+  turned down. All of it is counted on your busiest phase, also when your battery
+  uses three. So on 3x25 A, a battery of 5.5 kW or more does not charge from the
+  grid that way.
+- Selling is checked too, so your solar panels and your battery together do not
+  overload the fuse. This needs a P1 meter that gives the power of every phase,
+  or a home with one phase. When the P1 meter is gone, selling waits.
+- While your battery charges from the grid or sells, your main fuse is checked
+  every few seconds. Do you turn on the oven, or does your car start? Then the
+  battery gets less power or stops, usually within a minute. That is fast enough
+  for a main fuse, which can carry a bit too much for a while.
+- Did your car or an appliance just start? Then the battery first keeps that
+  power free. An appliance in Smart Loads without a power sensor keeps its full
+  power reserved as long as it is on, so choose a sensor if it has one.
+- Did your battery charge faster than you filled in? Then the higher power counts
+  for a day and the page tells you.
+- An old meter that gives no phase currents cannot watch the main fuse. The
+  battery then supplies your house and stores solar energy, but only charges from
+  the grid after you turn off **Check your grid connection live**. Until then the
+  plan does not count on cheap electricity from the grid either.
+- A P1 meter of another brand does not tell how busy your main fuse is either.
+  The page then asks you to fill in **Take at most from the grid**, and your
+  battery stays below that. For a main fuse of 25 A that is 5750 W, for 35 A it is
+  8050 W. With three phases you can fill in the same number, to be safe.
+- Do you have two P1 meters of SmartHomeShop.io? Then the first one is used, until
+  you choose the other one under **Energy > Settings**.
+- The battery is not used to charge your car. With a charge switch, or a list
+  without a mode for resting, your car waits while the battery supplies power,
+  unless you allow home battery support for that car.
+
+Charging and selling also stop when Home Assistant shuts down normally or when
+you turn Smart Energy off: a power number goes to 0 W, a charge switch goes off,
+and a list goes back to self-use, or to rest when it has no self-use mode.
+
+**What your house uses**
+
+The plan reads the hourly history Home Assistant already has of your P1 meter,
+solar panels and battery. So it often knows your house on the first day. Without
+history it starts with an average home and learns from there. Smart EV and Smart
+Loads plan with the same numbers.
+
+Is something not measured, such as your car, your solar panels or your battery?
+Then your house cannot be told apart from it, the history is not used, and the
+page tells you which sensor to choose.
+
+**Fixed contracts**
+
+The price is the same all day, so a battery that can follow your house simply
+does that. For a battery that cannot, there is little to gain. With a day and a
+night price the plan uses the average, because it does not know when the night
+price starts at your address.
+
+**Your own automations**
+
+The **Recommendation** sensor keeps saying `hold`, `charge` and `discharge` until
+you turn on following your house. After that your automation has to know `self_use`
+and `store_solar` as well. **Discharge recommended** then only turns on to supply
+at a fixed power, which is mostly selling, and the **Target power** sensor tells
+how much. **Self-use recommended** tells that the battery should follow your house.
+
+The advice of this moment can also be applied from an automation:
 
 ```yaml
 action: smarthomeshop.apply_battery_recommendation
 data: {}
 ```
+
+Repeat it every 5 minutes. Much faster than that gives the check of a new command
+too little time. When the last one is more than 12 minutes ago, your battery stops
+following your house with a power number. It also stops charging or selling as soon
+as the plan no longer asks for that. So your battery never keeps running on an old
+plan.
+
+You can also name what the battery has to do, for example `action: charge` under
+`data`. Charging, selling and resting then go on until something else is sent, also
+after those 12 minutes. So let your automation end it as well, for example with
+`action: self_use` or `action: hold`. Your main fuse is still watched all the time.
+
+**Did you already use the planner?** Then this is different from before:
+
+- With a charge switch on automatic, the sensor says `self_use` whenever no
+  charging from the grid is needed. It used to say `hold` or `discharge`. The
+  switch itself still only charges from the grid.
+- **Charge from the grid up to** is now a real limit. Set it to 100% if the
+  battery may be filled completely with cheap electricity.
+- Automatic now also works on a fixed contract. A battery that was on automatic
+  without doing anything there starts to be controlled.
+- A power number in kW now gets kW. It used to get watts. A number in percent or
+  ampere is only used at full power, and stays at zero when your main fuse cannot
+  carry that.
+- Your main fuse now has to have room for the full power of a charge switch or a
+  list of modes, so charging may start later.
+- Your own use is only learned when the power sensor of your battery is chosen.
+- Smart Loads keeps room on your main connection for what your battery supplies
+  to your house, because that comes back on the grid when the battery is empty.
+  So an appliance may start later.
+- **Shadow mode** is now called **Practice run**, also for your car and your
+  appliances. For your battery it now also makes its own automation, so the
+  logbook shows by itself what would be sent. Was it already on? Then press
+  **Save** once in the settings of your battery.
+- The capacity has to be between 0.5 and 500 kWh, and both powers between 100 and
+  100,000 W. Did you fill in kilowatts, such as 5? Then change it to 5000.
+
+### Built to be safe
+
+- Everything starts in **Advice only** and never touches your hardware. A
+  **Practice run** shows in the logbook what would be sent. For your battery it
+  does not look at how the battery is controlled, so it may also show rest,
+  selling or a lower power that a charge switch or a list of modes does not have.
+- The live check of your P1 meter and main fuse is on from the start. Every
+  command is checked against a fresh reading right before it is sent. A missing or
+  old reading stops a command instead of guessing.
+- The battery, Smart EV and Smart Loads share one control lock and one power
+  budget, so they never fight over a device or promise the same room twice.
+- Smart EV and Smart Loads only stop what they started themselves. A charger
+  or appliance you start by hand is never taken over.
+- A logbook explains every advice, limit and command. All learning data stays in
+  Home Assistant.
+
+Set the right number of phases for your main connection and your car before
+using automatic mode: a wrong phase count makes the fuse calculation unsafe.
 
 ## Lovelace cards
 

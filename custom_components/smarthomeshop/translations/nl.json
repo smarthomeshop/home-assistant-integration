@@ -78,7 +78,7 @@
           "price_feed_in": "Wat je ontvangt per kWh die je zonnepanelen terugleveren aan het net.",
           "price_gas": "Wat je betaalt per m³ gas.",
           "price_water": "Wat je betaalt per m³ (1000 liter) water. Gebruikt voor de waterkosten-sensor.",
-          "main_fuse_amps": "De grootte van je hoofdzekering per fase (zie je meterkast, bijv. 25A of 35A). Gebruikt voor de fasebelasting-sensor.",
+          "main_fuse_amps": "De grootte van je hoofdzekering per fase (zie je meterkast, bijv. 25A of 35A). Gebruikt voor de fasebelasting-sensor, en je batterij, auto en apparaten blijven eronder.",
           "main_connection_phases": "Kies het fysieke aantal fasen in je meterkast. Automatisch gebruikt de ingeschakelde fasen die de P1-meter echt meldt en blokkeert laden zodra een eerder gemelde fase wegvalt."
         }
       }
@@ -322,7 +322,7 @@
       "fields": {
         "action": {
           "name": "Actie overschrijven",
-          "description": "Laat leeg om het huidige advies van de planner te gebruiken."
+          "description": "Laat leeg om het huidige advies van de planner te gebruiken. Volgt de batterij je huis via een vermogensgetal, dan stopt dat na 12 minuten als deze actie niet wordt herhaald."
         }
       }
     },

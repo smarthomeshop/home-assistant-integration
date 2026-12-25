@@ -78,7 +78,7 @@
           "price_feed_in": "What you receive per kWh that your solar panels feed back into the grid.",
           "price_gas": "What you pay per m³ of gas.",
           "price_water": "What you pay per m³ (1000 litres) of water. Used for the water cost sensor.",
-          "main_fuse_amps": "The size of your main fuse per phase (see your meter cupboard, e.g. 25A or 35A). Used for the phase load sensor.",
+          "main_fuse_amps": "The size of your main fuse per phase (see your meter cupboard, e.g. 25A or 35A). Used for the phase load sensor, and your battery, car and appliances stay below it.",
           "main_connection_phases": "Select the physical number of phases in your meter cupboard. Automatic uses the enabled phases that the P1 meter actually reports and blocks charging when a phase that reported before goes missing."
         }
       }
@@ -322,7 +322,7 @@
       "fields": {
         "action": {
           "name": "Action override",
-          "description": "Leave empty to use the current planner recommendation."
+          "description": "Leave empty to use the current planner recommendation. Following the house with a power number stops after 12 minutes, unless this action is repeated."
         }
       }
     },

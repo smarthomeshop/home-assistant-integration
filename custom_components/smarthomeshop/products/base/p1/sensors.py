@@ -215,10 +215,12 @@ P1_SENSORS: tuple[P1SensorDescription, ...] = (
         attr_fn=lambda data: {
             # The state stays at 0 W or more; the guards read this signed value.
             "signed_headroom_w": data.signed_available_grid_w,
+            "export_headroom_w": data.export_headroom_w,
             "source_fresh": data.phase_source_fresh,
             "source_age_seconds": data.phase_source_age_seconds,
             "phase_count": data.phase_count,
             "observed_phase_count": data.observed_phase_count,
+            "main_fuse_a": data.main_fuse_a,
         },
     ),
 )

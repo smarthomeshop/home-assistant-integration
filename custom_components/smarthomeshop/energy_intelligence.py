@@ -19,6 +19,16 @@ MAX_SAMPLE_GAP_S = 20 * 60
 # Forty days always covers the full current capacity-tariff month while still
 # keeping the local store small (roughly 3,840 quarter-hour rows).
 MAX_LEARNING_DAYS = 40
+# One full day of measured hours is the least a load profile can be built on.
+MIN_PROFILE_HOURS = 24
+# A battery that could not give its full power, for example in the cold, is
+# only asked for less during this many days.
+POWER_LIMIT_DAYS = 7
+# How many measured days weigh as much as the general pattern of the house.
+_PROFILE_TRUST_DAYS = 2
+# A house never uses less than nothing. Measurements of the same moment differ
+# a little, so only a clear shortage counts.
+IMPOSSIBLE_LOAD_KW = -0.05
 
 
 def number(value: Any, default: float | None = None) -> float | None:
@@ -159,13 +169,17 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     return ordered[index]
 
 
-def learned_load_profile(
-    samples: list[dict[str, Any]],
-    min_days: int = 3,
-    *,
-    local_timezone: tzinfo | None = None,
-) -> dict[str, float]:
-    """Median house load per local weekday/hour after enough distinct days."""
+def _hour(item: dict[str, Any]) -> datetime | None:
+    stamp = timestamp(item.get("ts"))
+    if stamp is None:
+        return None
+    return stamp.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def _load_per_slot(
+    samples: list[dict[str, Any]], local_timezone: tzinfo | None
+) -> dict[tuple[int, int], list[float]]:
+    """Return the average house load of every measured day per weekday/hour."""
     per_hour: dict[tuple[str, int, int], list[float]] = defaultdict(list)
     for item in samples:
         stamp = timestamp(item.get("ts"))
@@ -173,25 +187,78 @@ def learned_load_profile(
         solar = number(item.get("solar_w"), 0.0)
         # Stored battery power is +charge/-discharge.  House load equals grid
         # import + solar generation - the battery's grid effect.
-        battery = number(item.get("battery_w"), 0.0)
+        battery = number(item.get("battery_w"))
         ev = number(item.get("ev_w"), 0.0)
-        if stamp is None or grid is None:
+        if stamp is None or grid is None or battery is None:
+            # A battery that is not measured hides what the house uses.
             continue
-        load = max(
-            0.0,
-            grid + (solar or 0.0) - (battery or 0.0) - (ev or 0.0),
-        ) / 1000
+        load = (grid + (solar or 0.0) - battery - (ev or 0.0)) / 1000
+        if load < IMPOSSIBLE_LOAD_KW:
+            # Panels without a sensor supplied this, not a house without use.
+            continue
         local = stamp.astimezone(local_timezone)
-        per_hour[(local.date().isoformat(), local.weekday(), local.hour)].append(load)
+        per_hour[(local.date().isoformat(), local.weekday(), local.hour)].append(
+            max(0.0, load)
+        )
 
     by_slot: dict[tuple[int, int], list[float]] = defaultdict(list)
     for (_day, weekday, hour), values in per_hour.items():
         by_slot[(weekday, hour)].append(sum(values) / len(values))
+    return by_slot
+
+
+def learned_load_profile(
+    samples: list[dict[str, Any]],
+    min_days: int = 3,
+    *,
+    local_timezone: tzinfo | None = None,
+) -> dict[str, float]:
+    """Median house load per local weekday/hour after enough distinct days."""
     return {
         f"{weekday}:{hour}": round(median(values), 3)
-        for (weekday, hour), values in by_slot.items()
+        for (weekday, hour), values in _load_per_slot(samples, local_timezone).items()
         if len(values) >= min_days
     }
+
+
+def complete_load_profile(
+    samples: list[dict[str, Any]],
+    *,
+    local_timezone: tzinfo | None = None,
+) -> dict[str, float]:
+    """Return a load for every hour of the week, also with little data.
+
+    A weekday that has not been measured often enough leans on the same hour
+    of the other days, and that hour leans on the average of the whole house.
+    The more days there are, the less it leans. Without one full day of
+    measurements there is nothing to say yet.
+    """
+    by_slot = _load_per_slot(samples, local_timezone)
+    by_hour: dict[int, list[float]] = defaultdict(list)
+    for (_weekday, hour), values in by_slot.items():
+        by_hour[hour].extend(values)
+    everything = [value for values in by_hour.values() for value in values]
+    if len(everything) < MIN_PROFILE_HOURS:
+        return {}
+    house = sum(everything) / len(everything)
+
+    def lean(values: list[float], on: float) -> float:
+        return (sum(values) + _PROFILE_TRUST_DAYS * on) / (
+            len(values) + _PROFILE_TRUST_DAYS
+        )
+
+    profile = {
+        f"{weekday}:{hour}": round(
+            lean(
+                by_slot.get((weekday, hour), []),
+                lean(by_hour.get(hour, []), house),
+            ),
+            3,
+        )
+        for weekday in range(7)
+        for hour in range(24)
+    }
+    return {**profile, **learned_load_profile(samples, local_timezone=local_timezone)}
 
 
 def learn_battery(
@@ -199,8 +266,13 @@ def learn_battery(
     configured: dict[str, Any],
     *,
     local_timezone: tzinfo | None = None,
+    history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Learn bounded battery characteristics without overriding hard limits."""
+    """Learn bounded battery characteristics without overriding hard limits.
+
+    ``history`` holds older hourly measurements. They only teach what the
+    house uses; the battery itself is judged on its own samples.
+    """
     segments = battery_segments(samples)
     charge = [item for item in segments if item["direction"] == "charge"]
     discharge = [item for item in segments if item["direction"] == "discharge"]
@@ -234,20 +306,28 @@ def learn_battery(
         ):
             usable["capacity_kwh"] = round(capacity, 2)
 
-    charge_power = [
-        float(value)
-        for item in samples
-        if (value := number(item.get("battery_w")))
-        and value > MIN_ACTIVE_POWER_W
-    ]
-    discharge_power = [
-        abs(float(value))
-        for item in samples
-        if (value := number(item.get("battery_w")))
-        and value < -MIN_ACTIVE_POWER_W
-    ]
     configured_charge = number(configured.get("charge_power"), 0.0) or 0.0
     configured_discharge = number(configured.get("max_discharge_power"), 0.0) or 0.0
+
+    stamps = [stamp for item in samples if (stamp := timestamp(item.get("ts")))]
+    since = max(stamps) - timedelta(days=POWER_LIMIT_DAYS) if stamps else None
+
+    def limits(direction: int, configured_w: float) -> list[float]:
+        # A battery that follows the house, or was asked for less, shows what
+        # was needed and not what it can do.
+        return [
+            abs(power)
+            for item in samples
+            if (power := number(item.get("battery_w")))
+            and power * direction > MIN_ACTIVE_POWER_W
+            and (asked := number(item.get("asked_w")))
+            and asked * direction >= 0.95 * configured_w
+            and (stamp := timestamp(item.get("ts")))
+            and stamp >= since
+        ]
+
+    charge_power = limits(1, configured_charge)
+    discharge_power = limits(-1, configured_discharge)
     if len(charge_power) >= 12:
         value = _percentile(charge_power, 0.95)
         if value is not None:
@@ -269,9 +349,18 @@ def learn_battery(
             ):
                 usable["discharge_power_w"] = min(round(value), round(configured_discharge))
 
-    profile = learned_load_profile(samples, local_timezone=local_timezone)
-    learned["load_profile_slots"] = len(profile)
-    if len(profile) >= 24:
+    # The recorded history is one measured hour, and it uses the sensors that
+    # are chosen now. So it replaces the own samples of the same hour.
+    recorded = {_hour(item) for item in history or []}
+    household = [
+        *(history or []),
+        *(item for item in samples if _hour(item) not in recorded),
+    ]
+    learned["load_profile_slots"] = len(
+        learned_load_profile(household, local_timezone=local_timezone)
+    )
+    profile = complete_load_profile(household, local_timezone=local_timezone)
+    if profile:
         usable["load_profile"] = profile
 
     return {"learned": learned, "use": usable}
@@ -286,17 +375,30 @@ def load_series_from_profile(
     """Map a learned weekday/hour profile to planner periods."""
     if not profile:
         return None
+    known: dict[int, list[float]] = defaultdict(list)
+    for key, raw_value in profile.items():
+        value = number(raw_value)
+        hour = str(key).partition(":")[2]
+        if value is not None and hour.isdigit():
+            known[int(hour)].append(max(0.0, value))
+    if not known:
+        return None
+    everything = [value for values in known.values() for value in values]
+    house = sum(everything) / len(everything)
     result: list[float] = []
     found = 0
     for raw in starts:
         stamp = timestamp(raw)
         if stamp is None:
-            result.append(0.0)
+            result.append(house)
             continue
         local = stamp.astimezone(local_timezone)
         value = number(profile.get(f"{local.weekday()}:{local.hour}"))
         if value is None:
-            result.append(0.0)
+            # A house never uses nothing: take this hour on the other days,
+            # or else what the house uses on average.
+            same_hour = known.get(local.hour)
+            result.append(sum(same_hour) / len(same_hour) if same_hour else house)
         else:
             result.append(max(0.0, value))
             found += 1
@@ -429,10 +531,7 @@ def guard_battery_power(
         if relevant_limit:
             return {
                 "status": "blocked",
-                "reason": (
-                    "Grid measurement is unavailable or stale; the limited "
-                    "battery action is held safely"
-                ),
+                "reason": "The P1 meter gives no fresh reading, so the battery waits",
                 "requested_power_w": round(requested),
                 "allowed_power_w": 0,
                 "grid_power_w": grid_power_w,
@@ -440,10 +539,7 @@ def guard_battery_power(
             }
         return {
             "status": "unavailable",
-            "reason": (
-                "Grid measurement is unavailable; no active grid limit applies "
-                "to this action"
-            ),
+            "reason": "The P1 meter gives no reading, but no grid limit applies now",
             "requested_power_w": round(requested),
             "allowed_power_w": round(requested),
             "grid_power_w": grid_power_w,
@@ -458,12 +554,12 @@ def guard_battery_power(
         working_limit = max(0.0, import_limit - margin)
         allowed = min(allowed, working_limit - base_grid)
         if allowed < requested - 1:
-            reasons.append("Grid import headroom limited the battery target")
+            reasons.append("The battery stays below the most you want to take from the grid")
     if export_limit and export_limit > 0:
         working_export = max(0.0, export_limit - margin)
         allowed = max(allowed, -working_export - base_grid)
         if allowed > requested + 1:
-            reasons.append("Grid export headroom limited the battery target")
+            reasons.append("The battery stays below the most you want to send to the grid")
     # A guard may reduce power or hold, but must never reverse the planner's
     # action by turning a charge request into forced discharge (or vice versa).
     if requested > 0:
@@ -476,14 +572,15 @@ def guard_battery_power(
     status = "safe"
     if abs(allowed) < 1 and abs(requested) >= 1:
         status = "blocked"
-    elif abs(allowed - requested) >= 1:
+    elif abs(requested) - abs(allowed) >= 1:
+        # More than asked, against a high use, is no limit for the battery.
         status = "limited"
     return {
         "status": status,
         "reason": (
             "; ".join(reasons)
             if reasons
-            else "Battery target fits inside the live grid limits"
+            else "There is enough room on your grid connection"
         ),
         "requested_power_w": round(requested),
         "allowed_power_w": round(allowed),

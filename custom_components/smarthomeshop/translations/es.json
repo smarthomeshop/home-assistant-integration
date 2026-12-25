@@ -78,7 +78,7 @@
           "price_feed_in": "Lo que recibe por kWh que sus paneles solares se alimentan de nuevo en la red.",
           "price_gas": "Lo que pagas por m³ de gas.",
           "price_water": "Lo que paga por m³ (1000 litros) de agua. Se utiliza para el sensor de coste de agua.",
-          "main_fuse_amps": "El tamaño de su fusible principal por fase (vea su armario medidor, por ejemplo 25A o 35A). Se utiliza para el sensor de carga de fase.",
+          "main_fuse_amps": "El tamaño de su fusible principal por fase (vea su armario medidor, por ejemplo 25A o 35A). Se utiliza para el sensor de carga de fase, y la batería, el coche y los aparatos se mantienen por debajo.",
           "main_connection_phases": "Selecciona el número físico de fases del armario del contador. El modo automático usa las fases habilitadas que el medidor P1 informa realmente y bloquea la carga en cuanto falta una fase que ya había informado."
         }
       }
@@ -322,7 +322,7 @@
       "fields": {
         "action": {
           "name": "Anulación de la acción",
-          "description": "Deja vacío para usar la recomendación del planificador actual."
+          "description": "Deja vacío para usar la recomendación del planificador actual. Si la batería sigue la casa con un número de potencia, eso termina a los 12 minutos si esta acción no se repite."
         }
       }
     },

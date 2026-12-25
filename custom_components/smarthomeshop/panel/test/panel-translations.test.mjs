@@ -171,13 +171,13 @@ test('translates the device live radar view in every supported language', () => 
 
 test('translates Smart Energy safety, simulation and learning in every supported language', () => {
   const keys = [
-    'Live grid and fuse guard',
-    'Capacity tariff & peak shaving',
-    'Safe self-learning',
+    'Check your grid connection live',
+    'Capacity tariff',
+    'Learn how much your house uses',
     'Execution mode',
     'Advice only',
-    'Simulation / shadow mode',
-    'Automatic execution',
+    'Practice run',
+    'Automatic',
     'Decision journal',
   ];
   for (const language of REQUIRED.slice(1)) {
@@ -275,7 +275,7 @@ test('translates Smart Loads planning and safety in every supported language', (
     'Feedback was lost; the non-interruptible cycle will not be stopped',
     'Run now completed; choose a new mode to run again',
     'Grid protection paused this load for five minutes',
-    'Shadow plan is ready but does not control the device',
+    'Practice run: the plan is ready, but the device is not controlled',
     'Confirm off and release',
     'Only continue after you have physically confirmed that {name} is switched off. Smart Loads will release its saved stop responsibility and will not send a stop command. Release control?',
     'Polling tolerance forced an immediate start to meet the deadline',

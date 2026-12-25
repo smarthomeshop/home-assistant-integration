@@ -102,22 +102,79 @@ def test_overloaded_phase_publishes_negative_headroom() -> None:
     assert data.phase_source_fresh is True
 
 
-def test_stale_raw_phase_marks_fresh_helper_unsafe() -> None:
+def test_the_room_to_feed_back_needs_the_direction_of_every_phase() -> None:
+    def room(net=0, phases="auto", powers=None, **currents):
+        """Currents have no sign; the power of a phase does."""
+        states = {
+            "sensor.raw_import": _state(max(0, net)),
+            "sensor.raw_export": _state(max(0, -net)),
+        }
+        for phase, amps in currents.items():
+            states[f"sensor.raw_{phase}"] = _state(amps)
+        for phase, watts in (powers or {}).items():
+            for name, value in (("consumed", watts), ("produced", -watts)):
+                state = _state(max(0, value) / 1000)
+                state.attributes["unit_of_measurement"] = "kW"
+                states[f"sensor.p1_power_{name}_phase_{phase}"] = state
+        tracker = _tracker(states, phases=phases)
+        tracker._entity_disabled = lambda _entity: True
+        return tracker.update().export_headroom_w
+
+    # One phase of 25 A: what the house uses makes room, solar takes it.
+    assert room(net=2000, l1=9) == 5750 + 2000
+    assert room(net=-4000, l1=17) == 1750
+    # On three phases the one that feeds back most counts, whatever the sum is.
+    amps = {"l1": 16, "l2": 9, "l3": 4}
+    assert room(net=-700, powers={1: -3600, 2: 2000, 3: 900}, **amps) == 2150
+    # The currents alone do not tell which way it flows.
+    assert room(net=-700, **amps) is None
+    assert room(net=-700, powers={1: -3600, 2: 2000}, **amps) is None
+    assert room(net=2000) is None
+
+
+def test_a_silent_meter_marks_fresh_helper_unsafe() -> None:
     tracker = _tracker(
         {
-            "sensor.raw_import": _state(1_000),
-            "sensor.raw_export": _state(0),
-            "sensor.raw_l1": _state(10),
-            "sensor.raw_l2": _state(10, age_seconds=180),
-            "sensor.raw_l3": _state(10),
+            "sensor.raw_import": _state(1_000, age_seconds=180),
+            "sensor.raw_export": _state(0, age_seconds=240),
+            "sensor.raw_l1": _state(10, age_seconds=190),
+            "sensor.raw_l2": _state(10, age_seconds=200),
+            "sensor.raw_l3": _state(10, age_seconds=600),
+            # The kit itself is still online.
+            "sensor.p1_wifi_signal": _state(-60),
         }
     )
 
     data = tracker.update()
 
     assert data.phase_source_fresh is False
-    assert data.phase_source_age_seconds is not None
     assert data.phase_source_age_seconds >= 180
+    assert data.net_source_fresh is False
+    assert data.net_source_age_seconds >= 180
+    assert (datetime.now(UTC) - tracker.live_net_power()[1]).total_seconds() >= 180
+
+
+def test_a_value_that_stays_the_same_is_as_new_as_its_telegram() -> None:
+    """Home Assistant drops an ESPHome value that did not change."""
+    tracker = _tracker(
+        {
+            "sensor.raw_import": _state(0, age_seconds=300),
+            "sensor.raw_export": _state(0, age_seconds=400),
+            "sensor.raw_l1": _state(1, age_seconds=500),
+            "sensor.raw_l2": _state(0, age_seconds=3600),
+            "sensor.raw_l3": _state(0, age_seconds=3600),
+            "sensor.p1_voltage_phase_2": _state(231.4, age_seconds=3),
+        }
+    )
+
+    data = tracker.update()
+
+    assert data.net_source_fresh is True
+    assert data.phase_source_fresh is True
+    assert data.phase_source_age_seconds < 10
+    power, reported = tracker.live_net_power()
+    assert power == 0
+    assert (datetime.now(UTC) - reported).total_seconds() < 10
 
 
 def test_auto_topology_waits_for_every_registered_physical_phase() -> None:
@@ -135,6 +192,8 @@ def test_auto_topology_waits_for_every_registered_physical_phase() -> None:
     assert data.observed_phase_count == 1
     assert data.available_grid_w is None
     assert data.phase_source_fresh is False
+    # Nobody filled in a size, and the page has to be able to say so.
+    assert data.main_fuse_a == 25
 
 
 def test_explicit_single_phase_topology_accepts_one_reporting_phase() -> None:
@@ -312,3 +371,23 @@ def test_available_grid_power_sensor_never_reports_below_zero() -> None:
 
     assert description.value_fn(data) == 0
     assert description.attr_fn(data)["signed_headroom_w"] == round((25 - 40) * 230)
+    assert description.attr_fn(data)["export_headroom_w"] == data.export_headroom_w
+    assert description.attr_fn(data)["main_fuse_a"] == 25
+
+
+def test_live_net_power_reads_the_meter_itself() -> None:
+    states = {
+        "sensor.raw_import": _state(0, age_seconds=20),
+        "sensor.raw_export": _state(1.5, age_seconds=2),
+    }
+    states["sensor.raw_export"].attributes["unit_of_measurement"] = "kW"
+    power, reported = _tracker(states).live_net_power()
+    assert power == -1_500
+    assert (datetime.now(UTC) - reported).total_seconds() < 5
+
+
+def test_live_net_power_never_hides_an_unreadable_export() -> None:
+    states = {"sensor.raw_import": _state(0), "sensor.raw_export": _unknown()}
+    assert _tracker(states).live_net_power() is None
+    # A meter without an export register simply has no export.
+    assert _tracker({"sensor.raw_import": _state(300)}).live_net_power()[0] == 300

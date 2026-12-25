@@ -8,7 +8,7 @@ from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
@@ -37,6 +37,27 @@ SAFETY_SOURCE_MAX_AGE_SECONDS = 90
 # In auto mode a phase entity that never reports a value within this window
 # after the meter comes online is treated as absent (a one-phase connection).
 PHASE_DETECTION_SECONDS = SAFETY_SOURCE_MAX_AGE_SECONDS
+# Sensors that the firmware publishes from every telegram of the meter. Home
+# Assistant drops an ESPHome value that did not change, so one of them can stay
+# silent for minutes while the meter is fine. The newest one tells how old all
+# of them really are.
+TELEGRAM_SENSORS = (
+    "power_consumed",
+    "power_produced",
+    *(
+        f"{name}_phase_{phase}"
+        for name in ("voltage", "current", "power_consumed", "power_produced")
+        for phase in (1, 2, 3)
+    ),
+    "energy_consumed_tariff_1",
+    "energy_consumed_tariff_2",
+    "energy_produced_tariff_1",
+    "energy_produced_tariff_2",
+    "energy_returned_tariff_1",
+    "energy_returned_tariff_2",
+    "energy_consumed_luxembourg",
+    "energy_produced_luxembourg",
+)
 
 # Maps a local price option to the matching tariff key from a connected
 # contract, so a connected contract drives the cost sensors too.
@@ -81,14 +102,25 @@ class EnergyData:
     phase_currents: dict[str, float] = field(default_factory=dict)
     phase_count: int = 0
     observed_phase_count: int = 0
+    # The size per phase that the user filled in, or else the default.
+    main_fuse_a: float | None = None
     # User-facing headroom, never below 0 W (as in 1.16.0).
     available_grid_w: float | None = None
     # Signed headroom for the guards; negative while a phase is overloaded.
     signed_available_grid_w: float | None = None
+    # How much more can flow back to the grid on the busiest phase.
+    export_headroom_w: float | None = None
     net_source_fresh: bool = False
     net_source_age_seconds: float | None = None
     phase_source_fresh: bool = False
     phase_source_age_seconds: float | None = None
+
+
+def _reported_at(state: State) -> datetime:
+    """Return when a state was last reported, also when it did not change."""
+    return max(
+        state.last_updated, getattr(state, "last_reported", state.last_updated)
+    )
 
 
 class EnergyTracker:
@@ -224,24 +256,77 @@ class EnergyTracker:
             return value * 1000
         return value
 
-    def _source_age_seconds(self, suffix: str) -> float | None:
-        """Return the age of the underlying ESPHome report, not this helper."""
-        entity_id = getattr(self, "_source_entities", {}).get(
+    def live_net_power(self) -> tuple[float, datetime] | None:
+        """Return the newest signed grid power in W and when it was reported.
+
+        The helper sensors refresh every 30 seconds. Following the house needs
+        the meter itself, which reports every few seconds.
+        """
+        consumed = self._value_watts("power_consumed")
+        if consumed is None:
+            return None
+        produced = self._value_watts("power_produced")
+        if (
+            produced is None
+            and self.hass.states.get(self._source_entity_id("power_produced"))
+            is not None
+        ):
+            # The meter has this register but it is not readable now, so the
+            # import alone would hide an export.
+            return None
+        return consumed - (produced or 0.0), max(self._telegram_reports())
+
+    def _source_entity_id(self, suffix: str) -> str:
+        """Return the entity id of one firmware sensor."""
+        return getattr(self, "_source_entities", {}).get(
             suffix, f"{self._prefix}_{suffix}"
         )
+
+    def _telegram_reports(self) -> list[datetime]:
+        """Return when each readable sensor of the telegram last reported."""
+        return [
+            _reported_at(state)
+            for suffix in TELEGRAM_SENSORS
+            if (state := self._raw_state(self._source_entity_id(suffix))) is not None
+        ]
+
+    def _source_age_seconds(self, suffix: str) -> float | None:
+        """Return the age of the telegram behind a sensor, not of this helper."""
+        entity_id = self._source_entity_id(suffix)
         state = self.hass.states.get(entity_id)
         if state is None:
             return None
-        reported_at = max(
-            state.last_updated,
-            getattr(state, "last_reported", state.last_updated),
-        )
+        reported_at = _reported_at(state)
+        if self._raw_state(entity_id) is not None:
+            reported_at = max(reported_at, *self._telegram_reports())
         return max(0.0, (dt_util.utcnow() - reported_at).total_seconds())
 
     def _entity_disabled(self, entity_id: str) -> bool:
         """Return whether the registry disabled this source entity."""
         entry = er.async_get(self.hass).async_get(entity_id)
         return entry is not None and entry.disabled_by is not None
+
+    def _export_headroom_w(
+        self, fuse: float, observed: set[str], net_power_w: float | None
+    ) -> float | None:
+        """Return what can still be fed back before the main fuse is full.
+
+        A phase current has no direction. So this needs the power of every
+        phase, or a connection with only one phase.
+        """
+        powers: list[float] = []
+        for phase in (1, 2, 3):
+            if f"L{phase}" not in observed:
+                continue
+            consumed = self._value_watts(f"power_consumed_phase_{phase}")
+            produced = self._value_watts(f"power_produced_phase_{phase}")
+            if consumed is not None and produced is not None:
+                powers.append(consumed - produced)
+        if len(powers) < self._phase_count:
+            if self._phase_count != 1 or net_power_w is None:
+                return None
+            powers = [net_power_w]
+        return round(fuse * 230 + min(powers), 0)
 
     def _phase_may_report(self, phase: int) -> bool:
         """Return whether a silent phase entity is enabled and can still report."""
@@ -418,6 +503,7 @@ class EnergyTracker:
 
         # Phase currents and load against the main fuse
         fuse = self._price(CONF_MAIN_FUSE_AMPS, DEFAULT_MAIN_FUSE_AMPS)
+        data.main_fuse_a = fuse
         currents = {}
         phase_ages: list[float] = []
         for phase in (1, 2, 3):
@@ -450,6 +536,9 @@ class EnergyTracker:
             data.signed_available_grid_w = self._last_signed_available_w
             if data.signed_available_grid_w is not None:
                 data.available_grid_w = max(0.0, data.signed_available_grid_w)
+            data.export_headroom_w = self._export_headroom_w(
+                fuse, set(currents), data.net_power_w
+            )
             data.phase_source_age_seconds = max(phase_ages) if phase_ages else None
             data.phase_source_fresh = bool(
                 len(phase_ages) == len(currents)

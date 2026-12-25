@@ -187,6 +187,7 @@ async def async_setup_energy_runtime(hass: HomeAssistant) -> None:
         return
 
     from .battery_control import async_register_battery_services
+    from .battery_follow import battery_follower
     from .battery_coordinator import BatteryPlanCoordinator
     from .ev_coordinator import SmartEVCoordinator
     from .price_coordinator import PriceCoordinator
@@ -253,6 +254,19 @@ async def async_setup_energy_runtime(hass: HomeAssistant) -> None:
         EVENT_HOMEASSISTANT_STOP,
         _async_stop_smart_loads,
     )
+
+    async def _async_stop_battery(_event: Event) -> None:
+        """Nobody steers the battery while Home Assistant is down."""
+        _stop_planner_commands(hass)
+        await battery_follower(hass).async_shutdown()
+
+    previous_battery_stop = domain_data.pop("battery_stop_unsubscribe", None)
+    if previous_battery_stop:
+        previous_battery_stop()
+    domain_data["battery_stop_unsubscribe"] = hass.bus.async_listen_once(
+        EVENT_HOMEASSISTANT_STOP,
+        _async_stop_battery,
+    )
     # A coordinator only polls while something listens. The planner reads the
     # forecast without listening, and accounts without one have no sensors.
     domain_data["solar_forecast_unsubscribe"] = solar_forecast.async_add_listener(
@@ -267,9 +281,23 @@ async def async_setup_energy_runtime(hass: HomeAssistant) -> None:
     )
 
 
+def _stop_planner_commands(hass: HomeAssistant) -> None:
+    """Keep the planner automation from starting the battery again."""
+    from .battery_control import SERVICE_APPLY_RECOMMENDATION
+
+    if hass.services.has_service(DOMAIN, SERVICE_APPLY_RECOMMENDATION):
+        hass.services.async_remove(DOMAIN, SERVICE_APPLY_RECOMMENDATION)
+    watch = hass.data.get(DOMAIN, {}).pop("battery_watch", None)
+    if watch is not None:
+        watch.stop()
+
+
 async def async_stop_energy_runtime(hass: HomeAssistant) -> None:
     """Stop Energy background work while retaining the user's configuration."""
+    from .battery_follow import battery_follower
+
     domain_data = hass.data.setdefault(DOMAIN, {})
+    _stop_planner_commands(hass)
     for key in ("initial_energy_refresh_task", _ACCOUNT_REFRESH_TASK):
         task = domain_data.pop(key, None)
         if task is not None and not task.done():
@@ -277,6 +305,7 @@ async def async_stop_energy_runtime(hass: HomeAssistant) -> None:
 
     for key in (
         "battery_price_unsubscribe",
+        "battery_stop_unsubscribe",
         "ev_price_unsubscribe",
         "loads_price_unsubscribe",
         "solar_forecast_unsubscribe",
@@ -297,6 +326,8 @@ async def async_stop_energy_runtime(hass: HomeAssistant) -> None:
     if prices is not None:
         prices.async_shutdown()
     domain_data.pop("battery_plan", None)
+    await battery_follower(hass).async_shutdown()
+    domain_data.pop("battery_follower", None)
     smart_ev = domain_data.pop("smart_ev", None)
     if smart_ev is not None:
         await smart_ev.async_shutdown()
@@ -304,11 +335,6 @@ async def async_stop_energy_runtime(hass: HomeAssistant) -> None:
     if smart_loads is not None:
         await smart_loads.async_shutdown()
     domain_data.pop("account_host", None)
-
-    from .battery_control import SERVICE_APPLY_RECOMMENDATION
-
-    if hass.services.has_service(DOMAIN, SERVICE_APPLY_RECOMMENDATION):
-        hass.services.async_remove(DOMAIN, SERVICE_APPLY_RECOMMENDATION)
 
 
 def remove_account_energy_registry_entries(hass: HomeAssistant) -> None:

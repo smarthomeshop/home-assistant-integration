@@ -65,7 +65,7 @@
           "price_feed_in": "Compensation de l'alimentation animale",
           "price_gas": "Prix du gaz",
           "price_water": "Prix de l'eau",
-          "main_fuse_amps": "Fusée principale par phase",
+          "main_fuse_amps": "Fusible principal par phase",
           "main_connection_phases": "Raccordement physique au réseau"
         },
         "data_description": {
@@ -78,7 +78,7 @@
           "price_feed_in": "Ce que vous recevez par kWh que vos panneaux solaires retournent dans la grille.",
           "price_gas": "Ce que vous payez par m³ de gaz.",
           "price_water": "Ce que vous payez par m³ (1000 litres) d'eau. Utilisé pour le capteur de coût d'eau.",
-          "main_fuse_amps": "La taille de votre fusible principal par phase (voir votre armoire de compteur, p. ex. 25A ou 35A). Utilisé pour le capteur de charge de phase.",
+          "main_fuse_amps": "La taille de votre fusible principal par phase (voir votre armoire de compteur, p. ex. 25A ou 35A). Utilisée pour le capteur de charge de phase ; la batterie, la voiture et les appareils restent en dessous.",
           "main_connection_phases": "Sélectionnez le nombre physique de phases dans le coffret du compteur. Le mode automatique utilise les phases activées que le compteur P1 transmet réellement et bloque la charge dès qu'une phase déjà transmise disparaît."
         }
       }
@@ -322,7 +322,7 @@
       "fields": {
         "action": {
           "name": "Décision",
-          "description": "Laisser vide pour utiliser la recommandation actuelle du planificateur."
+          "description": "Laisser vide pour utiliser la recommandation actuelle du planificateur. Si la batterie suit la maison avec un nombre de puissance, cela s'arrête après 12 minutes si cette action n'est pas répétée."
         }
       }
     },

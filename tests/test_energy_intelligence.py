@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from custom_components.smarthomeshop.energy_intelligence import (
     battery_segments,
     capacity_tariff_limit,
+    complete_load_profile,
     guard_battery_power,
     learn_battery,
     learned_load_profile,
@@ -44,6 +45,19 @@ def test_grid_guard_limits_export_and_never_turns_discharge_into_charge():
     assert result["status"] == "limited"
     assert result["allowed_power_w"] == -2300
     assert result["allowed_power_w"] <= 0
+
+
+def test_grid_guard_does_not_call_more_power_a_limit():
+    # The house takes more than you want, so more from the battery is welcome.
+    selling = guard_battery_power(
+        -2500, grid_power_w=6500, import_limit_w=4000, safety_margin_w=250
+    )
+    assert (selling["status"], selling["allowed_power_w"]) == ("safe", -2750)
+    # And with this much sun it may take more than was asked.
+    charging = guard_battery_power(
+        2500, grid_power_w=-6500, export_limit_w=4000, safety_margin_w=250
+    )
+    assert (charging["status"], charging["allowed_power_w"]) == ("safe", 2750)
 
 
 def test_stale_grid_only_blocks_actions_with_a_relevant_live_limit():
@@ -135,12 +149,83 @@ def test_battery_learning_requires_repeated_complete_runs_and_stays_bounded():
     )
     assert model["use"]["roundtrip_efficiency"] == 0.8
     assert 7 < model["use"]["capacity_kwh"] < 8
+    # Nobody asked for full power here, so this says nothing about the limits.
+    assert not {"charge_power_w", "discharge_power_w"} & set(model["use"])
+
+    asked = [
+        {**item, "asked_w": 3000 if item["battery_w"] > 0 else -3000}
+        for item in samples
+    ]
+    model = learn_battery(
+        asked,
+        {"capacity_kwh": 10, "charge_power": 3000, "max_discharge_power": 3000},
+    )
     # Learned observed power can only reduce, never raise, configured limits.
     assert model["use"]["charge_power_w"] == 1000
     assert model["learned"]["discharge_power_w"] == 800
     # A low observed value is reported but not treated as a proven hardware
     # maximum until it is representative enough compared with configuration.
     assert "discharge_power_w" not in model["use"]
+
+
+def test_only_a_battery_at_full_power_shows_its_limits():
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    config = {"charge_power": 2500, "max_discharge_power": 2500}
+
+    def limits(asked_w, battery_w):
+        samples = [
+            {
+                **_sample(start + timedelta(minutes=15 * step), battery_w=battery_w),
+                "asked_w": asked_w,
+            }
+            for step in range(20)
+        ]
+        return learn_battery(samples, config)["use"]
+
+    # Following a house of 900 W, or charging the last bit, needs no more.
+    assert limits(None, -900) == {}
+    assert limits(1000, 950) == {}
+    # Told to give everything, and this is what came.
+    assert limits(2500, 2100) == {"charge_power_w": 2100}
+    assert limits(-2500, -2000) == {"discharge_power_w": 2000}
+    # The last command was the other way around.
+    assert limits(2500, -900) == {}
+
+
+def test_a_battery_that_was_cold_gets_another_chance():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    config = {"charge_power": 2500, "max_discharge_power": 2500}
+    cold = [
+        {
+            **_sample(start + timedelta(minutes=15 * step), battery_w=1000),
+            "asked_w": 2500,
+        }
+        for step in range(20)
+    ]
+
+    def limits(days):
+        later = _sample(start + timedelta(days=days), battery_w=0)
+        return learn_battery([*cold, later], config)["use"]
+
+    assert limits(5) == {"charge_power_w": 1000}
+    # From then on it was only asked for 1000 W, so nothing else can show it.
+    assert limits(8) == {}
+
+
+def test_what_unmeasured_panels_supply_is_no_house_without_use():
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    samples = [
+        _sample(
+            start + timedelta(hours=hour),
+            grid_w=-1100 if 10 <= hour % 24 < 15 else 400,
+            battery_w=0,
+        )
+        for hour in range(24 * 4)
+    ]
+    profile = learn_battery(samples, {}, local_timezone=timezone.utc)["use"][
+        "load_profile"
+    ]
+    assert {profile[f"{day}:{hour}"] for day in range(7) for hour in range(24)} == {0.4}
 
 
 def test_load_profile_and_forecast_mapping_need_three_matching_days():
@@ -188,3 +273,92 @@ def test_trim_samples_discards_old_rows_and_keeps_a_bounded_order():
     ]
     result = trim_samples(rows, _sample(now, grid_w=3), now=now, maximum=2)
     assert [row["grid_w"] for row in result] == [2, 3]
+
+
+def _day(start: datetime, load_w) -> list[dict]:
+    return [
+        _sample(start + timedelta(hours=hour), grid_w=load_w(hour), battery_w=0)
+        for hour in range(24)
+    ]
+
+
+def test_one_measured_day_already_gives_a_load_for_the_whole_week():
+    monday = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    evening = _day(monday, lambda hour: 1000 if hour == 19 else 200)
+
+    assert complete_load_profile(evening[:20], local_timezone=timezone.utc) == {}
+    profile = complete_load_profile(evening, local_timezone=timezone.utc)
+
+    assert len(profile) == 7 * 24
+    # The pattern of the day is recognised, also on days without measurements,
+    # but one day is not believed completely.
+    assert profile["0:19"] > profile["3:19"] > profile["3:4"] >= 0.2
+    assert profile["0:19"] < 1.0
+
+
+def test_a_battery_without_measurement_teaches_nothing_about_the_house():
+    monday = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    # The battery supplies the house, so the meter shows next to nothing.
+    hidden = [{**row, "battery_w": None} for row in _day(monday, lambda _hour: 10)]
+    assert complete_load_profile(hidden, local_timezone=timezone.utc) == {}
+    measured = _day(monday + timedelta(days=1), lambda _hour: 400)
+    profile = complete_load_profile(hidden + measured, local_timezone=timezone.utc)
+    assert profile["0:12"] == 0.4
+
+
+def test_enough_days_replace_the_general_pattern():
+    monday = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    samples = []
+    for week in range(3):
+        samples += _day(monday + timedelta(days=7 * week), lambda hour: 100 * hour)
+
+    profile = complete_load_profile(samples, local_timezone=timezone.utc)
+
+    assert profile["0:12"] == 1.2
+    assert profile["0:23"] == 2.3
+
+
+def test_history_replaces_own_samples_of_the_same_hour():
+    monday = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    history = _day(monday, lambda _hour: 400)
+    # Taken before the solar sensor was chosen: the sun hides most of the use.
+    samples = [
+        _sample(monday + timedelta(minutes=15 * step), grid_w=100, battery_w=0)
+        for step in range(96)
+    ]
+    later = _day(monday + timedelta(days=1), lambda _hour: 800)
+
+    def noon(own):
+        return learn_battery(
+            own, {}, local_timezone=timezone.utc, history=history
+        )["use"]["load_profile"]["0:12"]
+
+    assert noon([]) == noon(samples) == 0.4
+    # What Home Assistant has not recorded yet still counts.
+    assert noon([*samples, *later]) > 0.4
+
+
+def test_history_teaches_the_house_but_not_the_battery():
+    monday = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    history = [
+        {**row, "battery_w": 3000, "grid_w": row["grid_w"] + 3000}
+        for row in _day(monday, lambda _hour: 400)
+    ]
+    model = learn_battery(
+        [], {"charge_power": 3000}, local_timezone=timezone.utc, history=history
+    )
+
+    assert model["use"]["load_profile"]["0:12"] == 0.4
+    assert "charge_power_w" not in model["learned"]
+
+
+def test_an_hour_without_a_profile_is_never_planned_as_an_empty_house():
+    series = load_series_from_profile(
+        {"0:8": 0.6, "1:8": 0.4, "0:9": 0.2},
+        [
+            datetime(2026, 10, 5, 8, tzinfo=timezone.utc).isoformat(),
+            datetime(2026, 10, 7, 8, tzinfo=timezone.utc).isoformat(),
+        ],
+        local_timezone=timezone.utc,
+    )
+    assert series == [0.6, 0.5]

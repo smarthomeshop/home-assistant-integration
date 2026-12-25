@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .battery_planner import committed_power_w
 from .const import DOMAIN, LOGGER
 from .energy_guard import (
     current_battery_power_w,
@@ -498,10 +499,22 @@ class SmartLoadCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for item in plan.get("timeline", []):
             start, end = timestamp(item.get("start")), timestamp(item.get("end"))
             if start and end and start <= reference < end:
-                target = max(0.0, number(item.get("power_w"), 0.0) or 0.0)
+                target = max(0.0, committed_power_w(item))
                 break
         actual = max(0.0, current_battery_power_w(self.hass) or 0.0)
         return max(0.0, target - actual)
+
+    def _battery_supply_w(self) -> float:
+        """Return what a battery under our control supplies at this moment."""
+        store = self._store()
+        config = getattr(store, "get_battery", dict)() if store else {}
+        automatic = bool(config.get("enabled")) and (
+            str(config.get("execution_mode") or "advice") == "automatic"
+            or bool(config.get("automatic_control"))
+        )
+        if not automatic:
+            return 0.0
+        return max(0.0, -(current_battery_power_w(self.hass) or 0.0))
 
     def _overlap_series(
         self,
@@ -531,7 +544,7 @@ class SmartLoadCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for item in timeline:
             start, end = timestamp(item.get("start")), timestamp(item.get("end"))
             if start and end and end > start:
-                periods.append((start, end, number(item.get("power_w"), 0.0) or 0.0))
+                periods.append((start, end, committed_power_w(item)))
         values: list[float] = []
         for row in rows:
             start, end = timestamp(row.get("start")), timestamp(row.get("end"))
@@ -657,6 +670,11 @@ class SmartLoadCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         current = max(0.0, number(state.get("power_w"), 0.0) or 0.0)
         additional = max(0.0, requested - current)
+        if not (state.get("running") or state.get("control_active")):
+            # When the battery is empty, all it supplies comes back on the grid.
+            # A device that runs already is judged on the meter when that time
+            # comes, but one that cannot be stopped has to fit from the start.
+            reserved_w += self._battery_supply_w()
         grid = grid_measurement(self.hass, config)
         fuse = fuse_headroom_measurement(self.hass, config)
         if not grid.get("fresh") or not fuse.get("fresh"):
@@ -2129,7 +2147,7 @@ class SmartLoadCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "action": "simulate_start",
                         "status": "would_start" if shadow_ready else "blocked",
                         "reason": (
-                            "Shadow plan is ready but does not control the device"
+                            "Practice run: the plan is ready, but the device is not controlled"
                             if shadow_ready
                             else str(
                                 state.get("reason")

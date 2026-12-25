@@ -107,7 +107,7 @@ async def async_setup_entry(
 
         entities.extend(
             SmartHomeShopBatteryActionBinarySensor(battery_plan, action)
-            for action in ("charge", "discharge")
+            for action in ("charge", "discharge", "self_use")
         )
 
     if is_account_host or is_room_host:

@@ -162,5 +162,96 @@ class TestCachedPricesAfterFailedPoll(unittest.TestCase):
         self.assertTrue(PriceCoordinator.has_usable_prices(state))
 
 
+def _fixed_contract(
+    imports: dict[str, float], exports: dict[str, float], **current
+) -> PriceCoordinator:
+    """A real price coordinator that holds one fixed contract."""
+    coordinator = object.__new__(PriceCoordinator)
+    coordinator.status = "ok"
+    coordinator.data = {
+        "schema_version": 2,
+        "electricity": {
+            "import": {
+                "mode": "fixed",
+                "effective_resolution": "tariff",
+                "today": [],
+                "tomorrow": [],
+                "current": current,
+            },
+            "export": {"mode": "fixed", "current": {"price": exports.get("t1")}},
+        },
+        "contract": {
+            "type": "fixed",
+            "commodities": {
+                "electricity": {
+                    "import": {
+                        "mode": "fixed",
+                        "tariffs": [
+                            {"code": code, "price": price}
+                            for code, price in imports.items()
+                        ],
+                    },
+                    "export": {
+                        "mode": "fixed",
+                        "tariffs": [
+                            {"code": code, "price": price}
+                            for code, price in exports.items()
+                        ],
+                    },
+                }
+            },
+        },
+    }
+    return coordinator
+
+
+class TestBatteryPricesOnAFixedContract(unittest.TestCase):
+    def test_one_price_is_repeated_for_two_days(self) -> None:
+        rows = _fixed_contract(
+            {"t1": 0.27}, {"t1": 0.06}, price=0.27
+        ).battery_forecast()
+
+        self.assertEqual(len(rows), 49)
+        self.assertEqual({row["consumer"] for row in rows}, {0.27})
+        self.assertEqual({row["feed_in"] for row in rows}, {0.06})
+        self.assertEqual(rows[0]["end"], rows[1]["start"])
+
+    def test_day_and_night_are_averaged_instead_of_guessed(self) -> None:
+        rows = _fixed_contract(
+            {"t1": 0.24, "t2": 0.28},
+            {"t1": 0.04, "t2": 0.06},
+            price=None,
+            requires_tariff_selection=True,
+        ).battery_forecast()
+
+        self.assertEqual({round(row["consumer"], 4) for row in rows}, {0.26})
+        self.assertEqual({round(row["feed_in"], 4) for row in rows}, {0.05})
+
+    def test_an_hour_without_a_feed_in_price_gets_the_price_of_now(self) -> None:
+        coordinator = _fixed_contract({"t1": 0.27}, {"t1": 0.06}, price=0.27)
+        rows = [{"consumer": 0.2}, {"consumer": 0.3, "feed_in": 0.01}]
+        coordinator.forecast = lambda: rows
+        coordinator.supports_price_optimisation = lambda: True
+        coordinator.electricity_feed_in = lambda: 0.06
+        found = [row["feed_in"] for row in coordinator.battery_forecast()]
+        self.assertEqual(found, [0.06, 0.01])
+        coordinator.electricity_feed_in = lambda: None
+        self.assertEqual(coordinator.battery_forecast(), rows)
+
+    def test_a_feed_in_price_that_moves_is_not_guessed(self) -> None:
+        coordinator = _fixed_contract({"t1": 0.27}, {"t1": 0.06}, price=0.27)
+        coordinator.data["electricity"]["export"]["mode"] = "dynamic"
+        rows = [{"consumer": 0.2}, {"consumer": 0.3, "feed_in": -0.01}]
+        coordinator.forecast = lambda: rows
+        coordinator.supports_price_optimisation = lambda: True
+        # Now it pays 20 cents, but at noon tomorrow it may cost money.
+        coordinator.electricity_feed_in = lambda: 0.20
+        self.assertEqual(coordinator.battery_forecast(), rows)
+
+    def test_a_contract_without_a_price_gives_no_rows(self) -> None:
+        self.assertEqual(_fixed_contract({}, {}, price=None).battery_forecast(), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()

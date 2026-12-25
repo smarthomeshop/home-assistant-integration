@@ -232,6 +232,32 @@ def test_grid_guard_uses_conservative_learned_plan_power(monkeypatch) -> None:
     assert result["requested_w"] == 1500
 
 
+@pytest.mark.parametrize(
+    ("mode", "running", "allowed"),
+    [("automatic", False, False), ("automatic", True, True), ("advice", False, True)],
+)
+def test_a_start_must_fit_without_the_battery_too(
+    monkeypatch, mode, running, allowed
+) -> None:
+    item, store = coordinator()
+    store.get_battery = lambda: {"enabled": True, "execution_mode": mode}
+    # The battery supplies 4 kW, so the meter shows nothing of the house.
+    monkeypatch.setattr(module, "current_battery_power_w", lambda _hass: -4000)
+    monkeypatch.setattr(
+        module,
+        "grid_measurement",
+        lambda _hass, _config: {"fresh": True, "power_w": 0},
+    )
+    monkeypatch.setattr(
+        module,
+        "fuse_headroom_measurement",
+        lambda _hass, _config: {"fresh": True, "power_w": 5750},
+    )
+    state = {"power_w": 0, "running": running, "control_active": running}
+    result = item._guard(appliance(power_w=2000), {}, state, 0, None)
+    assert result["allowed"] is allowed
+
+
 def test_start_failure_retains_stop_responsibility_until_feedback_confirms_off() -> (
     None
 ):

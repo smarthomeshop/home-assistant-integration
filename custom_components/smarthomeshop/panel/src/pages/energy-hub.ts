@@ -2788,7 +2788,7 @@ export class EnergyHub extends LitElement {
           <div class="smart-item">
             <div class="smart-icon ${batteryOn ? 'good' : ''}"><ha-icon icon="mdi:home-battery-outline"></ha-icon></div>
             <div><div class="smart-name">Battery control</div><div class="smart-detail">${batteryOn ? this._batterySummary() : 'Not configured'}</div></div>
-            ${!batteryOn && this.hass.user?.is_admin ? html`<button class="cta-btn ghost" @click=${() => this._openSettings('battery')}>Set up</button>` : nothing}
+            ${this.hass.user?.is_admin ? html`<button class="cta-btn ghost" @click=${() => this._openSettings('battery')}>${batteryOn ? 'Open' : 'Set up'}</button>` : nothing}
           </div>
           <div class="smart-item">
             <div class="smart-icon"><ha-icon icon="mdi:car-electric"></ha-icon></div>
@@ -3275,8 +3275,8 @@ export class EnergyHub extends LitElement {
           <div class="settings-intro">
             <div class="settings-intro-icon"><ha-icon icon="mdi:solar-power-variant-outline"></ha-icon></div>
             <div>
-              <div class="settings-intro-title">Energy sources</div>
-              <div class="settings-intro-text">Map your solar and battery entities so live flow, surplus and state of charge are calculated correctly.</div>
+              <div class="settings-intro-title">Solar panels and battery</div>
+              <div class="settings-intro-text">Your P1 meter only sees what goes in and out of your house. Choose the sensors of your solar panels and battery here, so the plan also knows what those do.</div>
             </div>
           </div>
           <shs-energy-sources
@@ -3376,7 +3376,7 @@ export class EnergyHub extends LitElement {
           <div class="settings-intro-icon"><ha-icon icon="mdi:home-battery-outline"></ha-icon></div>
           <div>
             <div class="settings-intro-title">Home battery</div>
-            <div class="settings-intro-text">Configure planning, limits, forecasts and automatic execution for your battery.</div>
+            <div class="settings-intro-text">See what your battery does now, why, and what comes next.</div>
           </div>
         </div>
         <shs-energy-battery
@@ -3472,10 +3472,12 @@ export class EnergyHub extends LitElement {
   }
 
   private _batterySummary(): string {
-    const config = this._battery || {};
-    const target = config.target_soc;
-    const mode = config.automatic_control ? 'Automatic execution on' : 'Advice only';
-    return `${mode}${typeof target === 'number' ? ` - target ${target}%` : ''}`;
+    const mode = this._battery?.execution_mode || (this._battery?.automatic_control ? 'automatic' : 'advice');
+    return mode === 'automatic'
+      ? 'Your battery is controlled automatically.'
+      : mode === 'shadow'
+        ? 'This is a practice run. The logbook shows what would be sent, but your battery is not controlled.'
+        : 'You only get advice. Your battery is not controlled.';
   }
 
   private _shortPower(watts: number): string {

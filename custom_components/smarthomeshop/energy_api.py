@@ -152,6 +152,11 @@ def _is_dynamic_mode(mode: Any) -> bool:
     return str(mode or "").strip().lower() in ("dynamic", "dynamic_auto")
 
 
+def is_dynamic_flow(data: dict[str, Any] | None, direction: str) -> bool:
+    """Whether this direction (import or export) follows the market price."""
+    return _is_dynamic_mode(electricity_flow(data, direction).get("mode"))
+
+
 def contract_tariffs(data: dict[str, Any] | None) -> dict[str, float]:
     item = contract(data)
     # The flat tariffs dict is what the server resolved for this request: on a

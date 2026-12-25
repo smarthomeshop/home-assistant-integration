@@ -142,6 +142,13 @@ class SmartHomeShopBatterySensor(
         }
 
 
+_ACTION_NAMES = {
+    "charge": ("Charge recommended", "mdi:battery-arrow-up-outline"),
+    "discharge": ("Discharge recommended", "mdi:battery-arrow-down-outline"),
+    "self_use": ("Self-use recommended", "mdi:home-battery-outline"),
+}
+
+
 class SmartHomeShopBatteryActionBinarySensor(
     CoordinatorEntity[BatteryPlanCoordinator], BinarySensorEntity
 ):
@@ -152,13 +159,8 @@ class SmartHomeShopBatteryActionBinarySensor(
     def __init__(self, coordinator: BatteryPlanCoordinator, action: str) -> None:
         super().__init__(coordinator)
         self._action = action
-        self._attr_name = f"{action.title()} recommended"
+        self._attr_name, self._attr_icon = _ACTION_NAMES[action]
         self._attr_unique_id = f"{DOMAIN}_battery_{action}_recommended"
-        self._attr_icon = (
-            "mdi:battery-arrow-up-outline"
-            if action == "charge"
-            else "mdi:battery-arrow-down-outline"
-        )
         self._attr_device_info = battery_device_info()
 
     @property

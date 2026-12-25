@@ -56,6 +56,7 @@ from .device_linking import (
     resolve_source_device,
     source_device_storage_key,
 )
+from .energy_guard import battery_sensor_finding, main_fuse
 from .energy_runtime import async_schedule_energy_reconfigure
 from .floor_plan_recognition import (
     MAX_IMAGE_CHARACTERS,
@@ -1313,7 +1314,7 @@ def _config_fields(
             {
                 "key": CONF_MAIN_FUSE_AMPS,
                 "label": "Main fuse",
-                "help": "Your main fuse rating, used for the phase-load percentage.",
+                "help": "The size per phase, see your meter cupboard. Your battery, car and appliances stay below it.",
                 "type": "number",
                 "unit": "A",
                 "min": 10,
@@ -2043,9 +2044,15 @@ def ws_get_battery(hass: HomeAssistant, connection, msg: dict) -> None:
 def ws_get_battery_plan(hass: HomeAssistant, connection, msg: dict) -> None:
     """Return the latest account-wide battery recommendation."""
     planner = hass.data.get(DOMAIN, {}).get("battery_plan")
+    follower = hass.data.get(DOMAIN, {}).get("battery_follower")
     connection.send_result(
         msg["id"],
-        {"plan": dict(planner.data or {}) if planner is not None else {}},
+        {
+            "plan": dict(planner.data or {}) if planner is not None else {},
+            "follow": follower.snapshot() if follower is not None else {},
+            "sensor_finding": battery_sensor_finding(hass),
+            "main_fuse": main_fuse(hass),
+        },
     )
 
 
@@ -2094,12 +2101,22 @@ _BATTERY_SCHEMA = vol.Schema(
         vol.Optional("enabled"): bool,
         vol.Optional("control_kind"): vol.In(["switch", "number", "select"]),
         vol.Optional("control_entity"): str,
-        vol.Optional("charge_power"): vol.Any(None, vol.Coerce(float)),
-        vol.Optional("max_discharge_power"): vol.Any(None, vol.Coerce(float)),
+        # Turned around for a battery that supplies with a positive number.
+        vol.Optional("control_invert"): bool,
+        # In watts: 5 is a battery of 5 kW that was filled in wrong.
+        vol.Optional("charge_power"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=100, max=100000))
+        ),
+        vol.Optional("max_discharge_power"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=100, max=100000))
+        ),
         vol.Optional("off_min"): vol.Any(None, vol.Coerce(float)),
         vol.Optional("charge_option"): vol.Any(None, str),
         vol.Optional("idle_option"): vol.Any(None, str),
         vol.Optional("discharge_option"): vol.Any(None, str),
+        vol.Optional("self_use_option"): vol.Any(None, str),
+        vol.Optional("follow_house"): bool,
+        vol.Optional("allow_grid_discharge"): bool,
         vol.Optional("soc_sensor"): vol.Any(None, str),
         vol.Optional("target_soc"): vol.Any(
             None, vol.All(vol.Coerce(float), vol.Range(min=0, max=100))
@@ -2110,7 +2127,9 @@ _BATTERY_SCHEMA = vol.Schema(
         vol.Optional("charge_hours"): vol.Any(
             None, vol.All(vol.Coerce(int), vol.Range(min=1, max=6))
         ),
-        vol.Optional("capacity_kwh"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("capacity_kwh"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0.5, max=500))
+        ),
         vol.Optional("pv_forecast_sensor"): vol.Any(None, str),
         vol.Optional("load_forecast_sensor"): vol.Any(None, str),
         vol.Optional("charge_efficiency"): vol.Any(
@@ -2213,6 +2232,9 @@ async def ws_set_battery(hass: HomeAssistant, connection, msg: dict) -> None:
             saved = await store.async_set_battery(config)
     else:
         saved = await store.async_set_battery(config)
+    follower = hass.data.get(DOMAIN, {}).get("battery_follower")
+    if follower is not None:
+        follower.settings_saved(saved)
     planner = hass.data.get(DOMAIN, {}).get("battery_plan")
     if planner is not None:
         await planner.async_request_refresh()
@@ -3281,6 +3303,9 @@ async def ws_set_energy_sources(hass: HomeAssistant, connection, msg: dict) -> N
     prices = hass.data.get(DOMAIN, {}).get("prices")
     if prices is not None:
         prices.async_refresh_tariff_source()
+    planner = hass.data.get(DOMAIN, {}).get("battery_plan")
+    if planner is not None:
+        await planner.async_request_refresh()
     connection.send_result(msg["id"], {"sources": saved})
 
 

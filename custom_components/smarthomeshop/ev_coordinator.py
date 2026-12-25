@@ -15,14 +15,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .battery_planner import FOLLOWING_ACTIONS, committed_power_w, spares_the_car
 from .const import DOMAIN, LOGGER
 from .energy_guard import (
     battery_power_measurement,
     current_battery_power_w,
     energy_dispatch_lock,
+    fresh_power_w,
     fuse_headroom_measurement,
     grid_measurement,
     solar_power_w,
+    vehicle_phases,
 )
 from .energy_intelligence import load_series_from_profile
 from .ev_planner import number, plan_household, timestamp
@@ -379,7 +382,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 (
                     start.astimezone(UTC),
                     end.astimezone(UTC),
-                    float(number(item.get("power_w"), 0.0) or 0.0),
+                    committed_power_w(item),
                 )
             )
 
@@ -1058,6 +1061,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         expected_power_w: float | None = None,
         *,
         ownership_state: str | None = None,
+        command: dict[str, float] | None = None,
     ) -> None:
         entity_id = str(config.get("control_entity") or "")
         getattr(self, "_confirmed_stopped_controls", set()).discard(entity_id)
@@ -1077,12 +1081,45 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             owner.update(
                 expected_power_w=round(max(0.0, expected_power_w)),
                 commanded_at=dt_util.utcnow().isoformat(),
+                **(command or {}),
             )
         else:
-            for key in ("expected_power_w", "commanded_at"):
+            for key in (
+                "expected_power_w",
+                "commanded_at",
+                "power_before_w",
+                "set_power_w",
+            ):
                 if key in previous:
                     owner[key] = previous[key]
         self._owned_controls[entity_id] = owner
+
+    def _command_powers(
+        self,
+        config: dict[str, Any],
+        owner: dict[str, Any],
+        targets: list[tuple[str, str, Any]],
+    ) -> dict[str, float]:
+        """Return what the car takes before a command, and at most after it.
+
+        The battery uses this to tell which part of the car the meter does not
+        show yet. A sensor can be ahead of the meter right after a command.
+        """
+        power = fresh_power_w(self.hass, config.get("power_entity"), 1800) or 0.0
+        commanded_at = timestamp(owner.get("commanded_at"))
+        if (
+            commanded_at is not None
+            and (dt_util.utcnow() - commanded_at).total_seconds() < 30
+        ):
+            power = min(power, number(owner.get("power_before_w"), 0.0) or 0.0)
+        powers = {"power_before_w": round(power)}
+        for entity_id, kind, desired in targets:
+            if kind == "number" and entity_id == config.get("control_entity"):
+                voltage = max(100.0, number(config.get("voltage"), 230.0) or 230.0)
+                powers["set_power_w"] = round(
+                    max(0.0, float(desired)) * vehicle_phases(config) * voltage
+                )
+        return powers
 
     def _owner_matches_config(self, config: dict[str, Any]) -> bool:
         entity_id = str(config.get("control_entity") or "")
@@ -1207,6 +1244,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Send and confirm each step, persisting ownership before start."""
         control_entity = str(config.get("control_entity") or "")
         previous_owner = self._owned_controls.get(control_entity)
+        command = self._command_powers(config, previous_owner or {}, targets)
         if (previous_owner or {}).get("ownership_state") == "provisional":
             # Provisional means no hardware call was reached. Never carry such
             # an interrupted local claim into a retry or shared transfer.
@@ -1255,6 +1293,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         config,
                         expected_power_w,
                         ownership_state=ownership_state,
+                        command=command,
                     )
                 try:
                     await self._persist_owners()
@@ -1310,6 +1349,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     config,
                     expected_power_w,
                     ownership_state="dispatching",
+                    command=command,
                 )
                 try:
                     await self._persist_owners()
@@ -1382,6 +1422,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     config,
                     expected_power_w,
                     ownership_state="command_sent",
+                    command=command,
                 )
                 try:
                     await self._persist_owners()
@@ -1411,6 +1452,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 config,
                 expected_power_w,
                 ownership_state=ownership_state,
+                command=command,
             )
             try:
                 await self._persist_owners()
@@ -3054,6 +3096,7 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return 0.0, 0.0, False, False
         timeline = live_plan.get("timeline", [])
         planned_now: float | None = None
+        running_w = 0.0
         for item in timeline:
             start = timestamp(item.get("start"))
             end = timestamp(item.get("end"))
@@ -3062,8 +3105,21 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and end
                 and start.astimezone(UTC) <= now.astimezone(UTC) < end.astimezone(UTC)
             ):
-                planned = float(number(item.get("power_w"), 0.0) or 0.0)
-                planned_now = planned
+                if item.get("action") in FOLLOWING_ACTIONS:
+                    # A following battery stops charging as soon as the car
+                    # starts. What it supplies to the house comes back on the
+                    # grid when it is empty, so that much room stays free.
+                    # Its discharge only blocks the car when it cannot be kept
+                    # from charging that car.
+                    supplied = max(0.0, -actual)
+                    return (
+                        supplied,
+                        supplied,
+                        True,
+                        measured_discharging and not spares_the_car(battery_config),
+                    )
+                planned_now = committed_power_w(item)
+                running_w = number(item.get("running_power_w"), 0.0) or 0.0
                 break
         if planned_now is None:
             return 0.0, 0.0, False, measured_discharging
@@ -3074,7 +3130,14 @@ class SmartEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Battery phase topology is not part of the source mapping.
         # Conservatively reserve the full additional load on the tightest
         # phase rather than assuming a balanced 3-phase unit.
-        return additional, additional, True, discharging
+        phase = additional
+        if running_w > 0:
+            # It only runs when the main fuse has its full power and this
+            # margin left. With less, both the car and the battery would lose.
+            phase += max(
+                0.0, number(battery_config.get("grid_safety_margin"), 250.0) or 0.0
+            )
+        return additional, phase, True, discharging
 
     def _smart_load_dispatch_reservation_w(self) -> float:
         """Reserve unresolved Smart Load demand not already visible by sensor."""

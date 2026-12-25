@@ -93,3 +93,17 @@ def test_user_named_energy_sensor_cannot_be_mistaken_for_water_pulses(monkeypatc
     entities = mock_registry(monkeypatch)
     entities.insert(0, SimpleNamespace(entity_id="sensor.total_consumption", unique_id="mac-energy_consumed_tariff_1", original_name="Energy consumed tariff 1", platform="esphome", domain="sensor", disabled_by=None))
     assert utility_sources.meter_sources(SimpleNamespace(), entry())["water_total_consumption"] == entities[1].entity_id
+
+
+def test_the_whole_telegram_is_found_after_a_rename(monkeypatch):
+    entities = mock_registry(monkeypatch)
+    names = ("power_consumed", "power_produced", "current_phase_2", "voltage_phase_2")
+    entities += [
+        SimpleNamespace(
+            entity_id=f"sensor.meter_{index}", unique_id=f"aabbccf06384-{name}",
+            original_name=name.replace("_", " "), domain="sensor", platform="esphome", disabled_by=None,
+        )
+        for index, name in enumerate(names)
+    ]
+    sources = utility_sources.meter_sources(SimpleNamespace(), entry())
+    assert [sources[name] for name in names] == [f"sensor.meter_{index}" for index in range(4)]

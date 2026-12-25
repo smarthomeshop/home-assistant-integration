@@ -489,6 +489,73 @@ class PriceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the confirmed and predicted hourly price horizon."""
         return energy_api.electricity_forecast(self.data)
 
+    def battery_forecast(self) -> list[dict[str, Any]]:
+        """Return the prices a battery is planned on, whatever the contract.
+
+        A dynamic contract has its own hourly forecast. On a fixed contract the
+        price does not move, but storing the own solar energy still pays off,
+        so the same price is repeated for the coming two days.
+        """
+        if self.supports_price_optimisation():
+            # A fixed price for what goes back is the same in every hour. One
+            # that moves with the market is not known when it is missing.
+            feed_in = (
+                None
+                if energy_api.is_dynamic_flow(self.data, "export")
+                else self.electricity_feed_in()
+            )
+            return [
+                {**row, "feed_in": feed_in}
+                if feed_in is not None
+                and self._float_or_none(row.get("feed_in")) is None
+                else row
+                for row in self.forecast()
+            ]
+        price = self._fixed_price("import")
+        if price is None:
+            return []
+        feed_in = self._fixed_price("export") or 0.0
+        hourly_feed_in: dict[str, float] = {}
+        if energy_api.is_dynamic_flow(self.data, "export"):
+            for row in self.forecast():
+                moment = dt_util.parse_datetime(str(row.get("start") or ""))
+                value = self._float_or_none(row.get("feed_in"))
+                if moment is not None and value is not None:
+                    hourly_feed_in[f"{dt_util.as_utc(moment):%Y-%m-%dT%H}"] = value
+        start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+        return [
+            {
+                "start": moment.isoformat(),
+                "end": (moment + timedelta(hours=1)).isoformat(),
+                "consumer": price,
+                "feed_in": hourly_feed_in.get(f"{moment:%Y-%m-%dT%H}", feed_in),
+                "kind": "confirmed",
+                "confidence": 1.0,
+            }
+            for hour in range(49)
+            if (moment := start + timedelta(hours=hour))
+        ]
+
+    def _fixed_price(self, direction: str) -> float | None:
+        """Return one price for a fixed contract, averaging day and night.
+
+        The hours of the night tariff differ per region and are not part of
+        the contract, so the planner never pretends to know them.
+        """
+        if self.requires_tariff_selection():
+            tariffs = [
+                value
+                for code in ("t1", "t2")
+                if (value := self.tariff_price(direction, code)) is not None
+            ]
+            if tariffs:
+                return sum(tariffs) / len(tariffs)
+        return (
+            self.electricity_price()
+            if direction == "import"
+            else self.electricity_feed_in()
+        )
+
     def forecast_meta(self) -> dict[str, Any]:
         """Return metadata describing the available forecast horizon."""
         return self._elec().get("forecast_meta") or {}

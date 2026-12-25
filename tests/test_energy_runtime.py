@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
@@ -247,6 +247,7 @@ def test_home_assistant_stop_event_releases_owned_ev_chargers(monkeypatch) -> No
     from custom_components.smarthomeshop import (
         battery_control,
         battery_coordinator,
+        battery_follow,
         ev_coordinator,
         price_coordinator,
         savings_tracker,
@@ -304,12 +305,65 @@ def test_home_assistant_stop_event_releases_owned_ev_chargers(monkeypatch) -> No
     hass.bus = bus
     hass.async_create_task = lambda coro, *_args: asyncio.create_task(coro)
 
+    registered = {"apply_battery_recommendation"}
+    hass.services = SimpleNamespace(
+        has_service=lambda _domain, service: service in registered,
+        async_remove=lambda _domain, service: registered.discard(service),
+    )
+    follower = battery_follow.battery_follower(hass)
+
+    async def rest() -> None:
+        # Nothing may start the battery again after this.
+        assert not registered
+
+    follower.async_shutdown = AsyncMock(side_effect=rest)
+
     async def scenario():
         await energy_runtime.async_setup_energy_runtime(hass)
         assert listeners[0][0] == EVENT_HOMEASSISTANT_STOP
         await listeners[0][1](SimpleNamespace())
         await asyncio.sleep(0)
+        follower.async_shutdown.assert_not_awaited()
+        for event, callback in listeners[1:]:
+            assert event == EVENT_HOMEASSISTANT_STOP
+            await callback(SimpleNamespace())
 
     asyncio.run(scenario())
 
     smart_ev.async_shutdown.assert_awaited_once()
+    follower.async_shutdown.assert_awaited_once()
+
+
+def test_turning_energy_off_leaves_no_battery_charging() -> None:
+    store = _Store(sources={"energy_dashboard_enabled": True})
+    store.get_battery = lambda: {
+        "enabled": True,
+        "execution_mode": "automatic",
+        "control_kind": "switch",
+        "control_entity": "switch.grid_charge",
+    }
+    hass = _hass(store, PRODUCT_ULTIMATESENSOR)
+    calls = []
+    registered = {"apply_battery_recommendation"}
+
+    async def call(domain, service, data, blocking=False):
+        # Nothing may start the battery again after this.
+        assert not registered
+        calls.append((domain, service, data["entity_id"]))
+
+    hass.services = SimpleNamespace(
+        async_call=call,
+        has_service=lambda _domain, service: service in registered,
+        async_remove=lambda _domain, service: registered.discard(service),
+    )
+    hass.states = SimpleNamespace(
+        get={"switch.grid_charge": SimpleNamespace(state="on", attributes={})}.get
+    )
+
+    watch = hass.data[DOMAIN]["battery_watch"] = Mock()
+
+    asyncio.run(energy_runtime.async_stop_energy_runtime(hass))
+
+    watch.stop.assert_called_once_with()
+    assert calls == [("switch", "turn_off", "switch.grid_charge")]
+    assert "battery_follower" not in hass.data[DOMAIN]

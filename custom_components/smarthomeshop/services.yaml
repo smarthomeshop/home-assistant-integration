@@ -4,12 +4,15 @@ apply_battery_recommendation:
   fields:
     action:
       name: Action override
-      description: Leave empty to use the current planner recommendation.
+      description: >-
+        Leave empty to use the current planner recommendation. Following the house with a power number stops after 12 minutes, unless this action is repeated.
       selector:
         select:
           options:
-            - charge
+            - self_use
+            - store_solar
             - hold
+            - charge
             - discharge
 
 mark_room_aired:

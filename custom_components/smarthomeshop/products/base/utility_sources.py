@@ -22,11 +22,13 @@ def meter_sources(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
     if device is None:
         return {}
     suffixes = (
-        "power_consumed", "energy_consumed_tariff_1", "energy_consumed_tariff_2",
+        "power_consumed", "power_produced",
+        "energy_consumed_tariff_1", "energy_consumed_tariff_2",
         "energy_returned_tariff_1", "energy_returned_tariff_2",
         "energy_produced_tariff_1", "energy_produced_tariff_2",
         "gas_consumed", "gas_consumed_belgium", "water_total_consumption",
         "current_phase_1", "current_phase_2", "current_phase_3",
+        "voltage_phase_1", "voltage_phase_2", "voltage_phase_3",
     )
     result = {}
     for entity in er.async_entries_for_device(registry, device.id):

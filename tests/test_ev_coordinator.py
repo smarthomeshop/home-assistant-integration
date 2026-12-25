@@ -9,7 +9,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from custom_components.smarthomeshop import ev_coordinator
+import pytest
+
+from custom_components.smarthomeshop import (
+    energy_guard,
+    ev_coordinator,
+)
 from custom_components.smarthomeshop.ev_coordinator import (
     SmartEVCoordinator,
     _defer_to_active_shared_control,
@@ -855,6 +860,226 @@ def test_battery_transition_from_discharge_to_idle_reserves_full_swing(
         True,
         True,
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "blocks"),
+    [
+        ({"control_kind": "number", "follow_house": True}, False),
+        (
+            {
+                "control_kind": "select",
+                "self_use_option": "Self-use",
+                "idle_option": "Standby",
+            },
+            False,
+        ),
+        # These batteries follow the car as well, so the car has to wait.
+        ({"control_kind": "select", "self_use_option": "Self-use"}, True),
+        ({"control_kind": "switch"}, True),
+    ],
+)
+def test_a_following_battery_only_blocks_the_car_when_it_would_charge_it(
+    monkeypatch, config, blocks
+) -> None:
+    coordinator = _coordinator()
+    now = datetime(2026, 11, 9, 12, tzinfo=UTC)
+
+    class Store:
+        def get_battery(self):
+            return {"enabled": True, "execution_mode": "automatic", **config}
+
+    coordinator.hass.data = {
+        ev_coordinator.DOMAIN: {
+            "store": Store(),
+            "battery_plan": SimpleNamespace(
+                data={
+                    "execution_mode": "automatic",
+                    "status": "ready",
+                    "calculated_at": ev_coordinator.dt_util.utcnow().isoformat(),
+                    "timeline": [
+                        {
+                            "start": (now.replace(hour=11)).isoformat(),
+                            "end": (now.replace(hour=13)).isoformat(),
+                            "action": "self_use",
+                            "power_w": -500,
+                        }
+                    ],
+                }
+            ),
+        }
+    }
+    monkeypatch.setattr(
+        ev_coordinator,
+        "battery_power_measurement",
+        lambda _hass, _max_age: {"power_w": -600, "fresh": True},
+    )
+
+    assert coordinator._current_battery_reservation_w(now) == (
+        600,
+        600,
+        True,
+        blocks,
+    )
+
+
+@pytest.mark.parametrize("house_w", [350, 460, 560])
+@pytest.mark.parametrize("drawn", [1.0, 0.97, 0.94, 0.8, 0.0])
+@pytest.mark.parametrize("changed", ["now", "2020-01-01T00:00:00+00:00"])
+def test_the_car_leaves_a_battery_the_room_it_asks_for(
+    monkeypatch, house_w, drawn, changed
+) -> None:
+    """Three phases of 25 A, and a battery of 3 kW behind a switch."""
+    battery_power = 3000
+    now = datetime(2026, 11, 9, 12, tzinfo=UTC)
+    running = {"car": 0.0, "battery": 0.0}
+    car = {
+        "id": "car",
+        "control_kind": "number",
+        "control_entity": "number.car",
+        "power_entity": "sensor.car",
+        "charge_power_kw": 11,
+        "phases": 3,
+        "voltage": 230,
+        "min_current_a": 6,
+        "max_current_a": 16,
+        "grid_guard": True,
+        "grid_safety_margin_w": 250,
+    }
+    owner = {}
+    battery = {
+        "enabled": True,
+        "execution_mode": "automatic",
+        "grid_safety_margin": 250,
+    }
+    store = SimpleNamespace(
+        get_battery=lambda: battery,
+        get_energy_sources=dict,
+        get_smart_ev=lambda: {"vehicles": [car], "control_owners": {"car": owner}},
+        get_smart_loads=dict,
+    )
+    coordinator = _coordinator()
+    coordinator.hass.data = {
+        ev_coordinator.DOMAIN: {
+            "store": store,
+            "battery_plan": SimpleNamespace(
+                data={
+                    "execution_mode": "automatic",
+                    "status": "ready",
+                    "calculated_at": ev_coordinator.dt_util.utcnow().isoformat(),
+                    "timeline": [
+                        {
+                            "start": now.isoformat(),
+                            "end": (now + timedelta(hours=1)).isoformat(),
+                            "action": "charge",
+                            "power_w": 1200,
+                            "running_power_w": battery_power,
+                        }
+                    ],
+                }
+            ),
+        }
+    }
+
+    def fuse(*_args):
+        used = house_w + running["car"] / 3 + running["battery"]
+        return {
+            "entity_id": "sensor.fuse",
+            "power_w": 5750 - used,
+            "fresh": True,
+            "phase_count": 3,
+        }
+
+    def grid(*_args):
+        used = house_w + running["car"] + running["battery"]
+        return {
+            **_safe_measurement(used),
+            "age_seconds": 1,
+            "max_age_seconds": 90,
+        }
+
+    for guard in (ev_coordinator, energy_guard):
+        monkeypatch.setattr(guard, "grid_measurement", grid)
+    for guard in (ev_coordinator, energy_guard):
+        monkeypatch.setattr(guard, "fuse_headroom_measurement", fuse)
+    monkeypatch.setattr(
+        ev_coordinator,
+        "battery_power_measurement",
+        lambda *_args: {"power_w": running["battery"], "fresh": True},
+    )
+    monkeypatch.setattr(
+        energy_guard, "current_battery_power_w", lambda _hass: running["battery"]
+    )
+
+    def show(current):
+        """The charger shows its current, and its sensor what the car takes."""
+        coordinator.hass.states = _States(
+            {"number.car": (str(current), {"min": 0, "max": 16, "step": 1})}
+        )
+        sensor = SimpleNamespace(
+            state=str(running["car"]),
+            attributes={"unit_of_measurement": "W"},
+            last_updated=datetime.now(UTC) - timedelta(seconds=30),
+        )
+        known = coordinator.hass.states.get
+        coordinator.hass.states.get = lambda entity: (
+            sensor if entity == "sensor.car" else known(entity)
+        )
+
+    currents = []
+    for _round in range(5):
+        grid_w, phase_w, fresh, discharging = (
+            coordinator._current_battery_reservation_w(now)
+        )
+        guard = coordinator._guard(
+            car,
+            {"power_w": running["car"], "power_fresh": True},
+            "charge",
+            reserved_grid_w=grid_w,
+            reserved_phase_w=phase_w,
+            battery_data_fresh=fresh,
+            battery_discharging=discharging,
+        )
+        show(0)
+        _kind, current = coordinator._desired_control(car, "charge", guard)
+        owner.update(
+            expected_power_w=guard["allowed_power_w"],
+            commanded_at=(
+                ev_coordinator.dt_util.utcnow().isoformat()
+                if changed == "now"
+                else changed
+            ),
+            power_before_w=running["car"],
+            set_power_w=current * 3 * 230,
+        )
+        running["car"] = current * 3 * 230 * drawn
+        currents.append(current)
+        show(current)
+
+        waiting_w, waiting_phase_w = energy_guard.waiting_power_w(
+            coordinator.hass
+        )
+        allowed = energy_guard.evaluate_battery_guard(
+            coordinator.hass,
+            battery,
+            battery_power,
+            without_w=-waiting_w,
+            without_phase_w=-waiting_phase_w,
+        )["allowed_power_w"]
+        # A switch only knows its full power.
+        fits = allowed >= battery_power - 1
+        running["battery"] = battery_power if fits else 0.0
+        # It charges, whatever the car really takes.
+        assert fits
+        assert fuse()["power_w"] > 0
+    assert min(currents) >= 6
+    assert len(set(currents[1:])) == 1
+
+    # A battery that does not fit at all has given its room to the car.
+    timeline = coordinator.hass.data[ev_coordinator.DOMAIN]["battery_plan"].data
+    timeline["timeline"][0]["running_power_w"] = 0
+    running["battery"] = 0.0
+    assert coordinator._current_battery_reservation_w(now) == (0, 0, True, False)
 
 
 def test_missing_automatic_battery_power_is_fail_safe(monkeypatch) -> None:
@@ -5201,3 +5426,25 @@ def test_planner_failure_still_releases_an_owned_charger(monkeypatch) -> None:
 
     coordinator._release_owner.assert_awaited_once_with("switch.charger")
     assert result["plans"]["car"]["execution"]["status"] == "stopped"
+
+
+def test_the_power_around_a_command_is_remembered(monkeypatch):
+    """The battery uses this until the meter shows what the car takes."""
+    power = {"now": 2000.0}
+    monkeypatch.setattr(
+        ev_coordinator, "fresh_power_w", lambda *_args: power["now"]
+    )
+    car = {"control_entity": "number.amps", "phases": 3, "voltage": 230}
+    now = ev_coordinator.dt_util.utcnow()
+
+    def powers(owner, targets=(("number.amps", "number", 10),)):
+        return _coordinator()._command_powers(car, owner, list(targets))
+
+    assert powers({}) == {"power_before_w": 2000, "set_power_w": 6900}
+    # A sensor that is ahead of the meter does not hide the last command.
+    recent = {"power_before_w": 500, "commanded_at": now.isoformat()}
+    assert powers(recent)["power_before_w"] == 500
+    older = {**recent, "commanded_at": (now - timedelta(seconds=40)).isoformat()}
+    assert powers(older)["power_before_w"] == 2000
+    # A switch has no current to calculate with.
+    assert powers({}, [("switch.car", "switch", True)]) == {"power_before_w": 2000}
